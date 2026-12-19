@@ -9,6 +9,7 @@
 
     Copyright 2022-2023 Cesare Corrado (c.corrado@imperial.ac.uk)
 """
+import gc
 import os
 import sys
 os.environ.setdefault('TF_CPP_MIN_LOG_LEVEL', '3')
@@ -55,6 +56,12 @@ if __name__ == '__main__':
     device = 'GPU' if tf.config.list_physical_devices('GPU') else 'CPU'
     for n in [int(a) for a in sys.argv[1:]] or (8, 16, 24):
         for problem in (block, cavity):
+            # the solver of the previous case must leave the device first, or it
+            # counts in the peak of this one
+            solver = run = A = N = None
+            gc.collect()
+            if device == 'GPU':
+                tf.config.experimental.reset_memory_stats('GPU:0')
             solver, run = problem(n)
             start       = perf_counter()
             solver.finalize_for_run()
