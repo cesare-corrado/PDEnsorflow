@@ -62,6 +62,9 @@ same sparsity pattern (a Newton iteration), `solve_precond_system(residual)` app
   elasticity, the six rigid body modes as `near_nullspace`.
 * `LUPrecond`: exact sparse LU on the host. GMRES then converges in one iteration for any
   matrix, saddle points included; meant for small and 2D problems.
+  `{'symmetric_pattern': True}` keeps the pivots on the diagonal, with a suitable ordering.
+  On the steady flow around a profile (74,368 unknowns) the factorisation takes 0.9 s
+  instead of 7.5 s; the factors are less accurate, which GMRES corrects.
 
 GMRES iterations to a relative residual of 1e-8:
 

@@ -180,7 +180,7 @@ def test_cavity_iterations_do_not_grow_with_the_mesh():
         assert count[(precond, 16)] <= 1.35 * count[(precond, 8)] + 2 and count[(precond, 16)] <= 45
 
 
-@pytest.mark.parametrize('precond', ['lu', 'amg'])
+@pytest.mark.parametrize('precond', ['lu', 'amg', 'direct'])
 def test_channel_with_an_open_end(precond):
     """Poiseuille flow from rest to the steady state in one solve; no pressure is fixed."""
     solver = NavierStokesSolver({'mu': 0.1, 'rho': 2.0, 'symmetric_stress': False, 'preconditioner': precond, 'toll': 1.0e-10, 'toll_rel': 0.0})
@@ -200,6 +200,18 @@ def test_channel_with_an_open_end(precond):
     np.testing.assert_allclose(solver.reaction(None), 2.0 * (0.0 * force), atol=1.0e-6)
     print(precond, solver.NonlinearSolver().linear_history(), force)
     assert max(solver.NonlinearSolver().linear_history()) <= 45
+
+
+def test_direct_solver_on_a_closed_cavity():
+    """The whole matrix factorised, with the pressure fixed at one point: the same
+    flow as with the block preconditioner, and one iteration per linear solve."""
+    flow = []
+    for precond in ('lu', 'direct'):
+        solver = _cavity(8, 0.01, preconditioner=precond)
+        assert solver.solve_steady()
+        flow.append(solver.velocity())
+    assert max(solver.NonlinearSolver().linear_history()) == 1
+    np.testing.assert_allclose(flow[1], flow[0], atol=1.0e-7)
 
 
 def test_inflow_past_a_step():

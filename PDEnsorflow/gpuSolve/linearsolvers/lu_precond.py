@@ -34,6 +34,15 @@ class LUPrecond(AbstractPrecond):
     def __init__(self, config: dict = None):
         # ordering of the columns that limits the fill-in, see scipy splu
         self._ordering : str = 'COLAMD'
+        # True keeps the pivots on the diagonal unless they are smaller than pivot
+        # times the largest entry of their column, with an ordering for a matrix
+        # whose pattern is symmetric (the one of any Galerkin matrix). On the steady
+        # flow around a profile, 74,000 unknowns: 0.9 s against 7.5 s, and 3.6 times
+        # less fill-in. The factors are less accurate (relative residual 6e-10
+        # against 8e-12), which an iteration of GMRES corrects. A larger pivot is
+        # dangerous: with 0.01 the same matrix takes longer than with COLAMD
+        self._symmetric_pattern : bool = False
+        self._pivot : float  = 1.0e-6
         if config is not None:
             for attribute in self.__dict__.keys():
                 if attribute[1:] in config.keys():
@@ -44,7 +53,11 @@ class LUPrecond(AbstractPrecond):
         """ build_preconditioner(I,J,V,msize): factorises the matrix in sparse coo
             form; raises RuntimeError when it is singular """
         A = sp.csc_matrix((np.asarray(V, dtype=np.float64), (I, J)), shape=(msize, msize))
-        self._factors = spla.splu(A, permc_spec=self._ordering)
+        if self._symmetric_pattern:
+            self._factors = spla.splu(A, permc_spec='MMD_AT_PLUS_A', diag_pivot_thresh=self._pivot,
+                                      options={'SymmetricMode': True})
+        else:
+            self._factors = spla.splu(A, permc_spec=self._ordering)
 
     def fill(self) -> int:
         """ fill() returns the number of entries of the two factors """
