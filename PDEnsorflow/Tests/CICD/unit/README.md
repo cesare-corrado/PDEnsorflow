@@ -51,6 +51,17 @@ level against dense Galerkin products and against a hierarchy built from
 scratch. LU: one GMRES iteration on non-symmetric and saddle-point matrices,
 and the factors of a nearby matrix reused.
 
+### `test_nonlinear_assembly.py` &mdash; the nonlinear finite element core
+Quadrature rules on every monomial, shape functions, numbering of `FunctionSpace`,
+Jacobian against finite differences of the residual (two fields, boundary forms,
+imposed values), and orders of convergence to a manufactured solution in 1D, 2D and
+3D, order 1 and 2. Meshes and problems shared with the next files are in
+`nonlinear_helpers.py`.
+
+### `test_nonlinear_solvers.py` &mdash; `Newton` and `Broyden`
+Order of convergence, `Broyden` against its textbook formula with a dense matrix,
+line searches, reported failures, inexact solves and reuse of the preconditioner.
+
 ### `test_matrices.py` &mdash; `gpuSolve.matrices.assemble_matrices_dict`
 Assembles the mass and stiffness matrices of uniform 1D edge meshes and checks
 them entry by entry against their closed tridiagonal forms, plus symmetry,

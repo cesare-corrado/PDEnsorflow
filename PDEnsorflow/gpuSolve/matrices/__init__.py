@@ -8,6 +8,11 @@ Contains:
   * globalMatrices: a collection of functions to assemble global sparse matrices
   * matrixcache:    a cache of the assembled matrices on disk, to skip the assembly
                     when several runs share the same mesh and the same conductivities
+  * referenceElement: quadrature rules and shape functions of order 1 and 2
+  * localForms:     local vectors and matrices of a general nonlinear problem
+  * abstractForm:   the pointwise terms that a nonlinear problem must provide
+  * scalarForm:     linear reaction, diffusion and convection
+  * nonlinearAssembler: residual and Jacobian of a nonlinear problem
 """
 
 from gpuSolve._version import __version__
@@ -32,3 +37,6 @@ from gpuSolve.matrices.globalMatrices import assemble_matrices_csr_arrays
 from gpuSolve.matrices.globalMatrices import csr_matrices_from_arrays
 from gpuSolve.matrices.matrixcache import MatrixCache
 from gpuSolve.matrices.matrixcache import MATRIX_CACHE_FORMAT_VERSION
+from gpuSolve.matrices.abstractForm import AbstractForm
+from gpuSolve.matrices.scalarForm import ScalarForm
+from gpuSolve.matrices.nonlinearAssembler import NonlinearAssembler

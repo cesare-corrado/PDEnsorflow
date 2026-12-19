@@ -1,0 +1,205 @@
+#!/usr/bin/env python
+"""
+    Tier-1 unit test for gpuSolve.nonlinearsolvers (Newton, Broyden).
+
+    Copyright 2022-2023 Cesare Corrado (c.corrado@imperial.ac.uk)
+"""
+import os
+os.environ.setdefault('TF_CPP_MIN_LOG_LEVEL', '2')
+
+import numpy as np
+import tensorflow as tf
+from tensorflow.python.ops.linalg.sparse.sparse_csr_matrix_ops import CSRSparseMatrix
+import pytest
+
+from nonlinear_helpers import NonlinearDiffusion, cube_mesh, newton_order
+from gpuSolve.entities.functionspace import FunctionSpace
+from gpuSolve.linearsolvers import AMGPrecond, GMRES, JacobiPrecond, LUPrecond
+from gpuSolve.matrices.nonlinearAssembler import NonlinearAssembler
+from gpuSolve.nonlinearsolvers import Broyden, Newton
+
+
+class _Algebraic:
+    """n independent equations f(u) = 0, plus a linear coupling to the neighbour."""
+    def __init__(self, f, df, n=6, coupling=0.0):
+        self._f, self._df, self._n, self._c = f, df, n, coupling
+        i = np.arange(n)
+        self._rows = np.concatenate([i, i[:-1]])
+        self._cols = np.concatenate([i, i[1:]])
+        order      = np.argsort(self._rows * n + self._cols)
+        self._rows, self._cols, self._order = self._rows[order], self._cols[order], order
+
+    def size(self):
+        return(self._n)
+
+    def pattern(self):
+        return(self._rows, self._cols)
+
+    def residual(self, U):
+        up = tf.concat([U[1:], tf.zeros((1, 1), U.dtype)], axis=0)
+        return(self._f(U) + self._c * up)
+
+    def jacobian_values(self, U):
+        values = tf.concat([self._df(U)[:, 0], tf.fill((self._n - 1,), tf.constant(self._c, U.dtype))], axis=0)
+        return(tf.gather(values, self._order))
+
+    def matrix(self, values):
+        return(CSRSparseMatrix(tf.sparse.SparseTensor(
+            np.stack([self._rows, self._cols], axis=1).astype(np.int64), values, (self._n, self._n))))
+
+
+def _linear(precond=None):
+    return(GMRES({'precond': precond, 'maxiter': 400, 'restart': 60}))
+
+
+def _diffusion(n=16, dim=2, order=1):
+    space     = FunctionSpace(cube_mesh(dim, n, distort=0.03), {'order': order})
+    problem   = NonlinearAssembler([space], NonlinearDiffusion(), {'quad_degree': 5})
+    exact     = np.sin(space.coordinates() @ np.array([1.0, 2.0, 3.0]))[:, None]
+    nodes     = space.boundary_nodes()
+    problem.set_fixed_dofs(nodes)
+    U         = np.zeros_like(exact)
+    U[nodes]  = exact[nodes]
+    return(problem, tf.constant(U), exact)
+
+
+@pytest.mark.parametrize('solver', [Newton, Broyden])
+def test_algebraic_system(solver):
+    """u^3 + u - b + 0.2 u_next = 0, with b for the solution 1, 1.1, 1.2..."""
+    n     = 6
+    exact = 1.0 + 0.1 * np.arange(n)[:, None]
+    b     = exact**3 + exact + 0.2 * np.vstack([exact[1:], [[0.0]]])
+    prob  = _Algebraic(lambda u: u**3 + u - b, lambda u: 3 * u**2 + 1.0, n, coupling=0.2)
+    s     = solver(prob, _linear(), {'toll': 1.0e-12, 'toll_rel': 0.0, 'linear_toll': 1.0e-12})
+    U     = s.solve(tf.zeros((n, 1), tf.float64))
+    assert s.converged()
+    np.testing.assert_allclose(U.numpy(), exact, rtol=1.0e-12)
+    assert len(s.residual_history()) == s.niters() + 1
+
+
+def test_line_search_is_needed_and_sufficient():
+    """Newton on atan(u) = 0 diverges from |u| > 1.39 with full steps."""
+    prob = _Algebraic(tf.atan, lambda u: 1.0 / (1.0 + u**2))
+    U0   = tf.fill((6, 1), tf.constant(3.0, tf.float64))
+    full = Newton(prob, _linear(), {'line_search_on': 'none', 'maxiter': 8})
+    full.solve(U0)
+    assert not full.converged()
+    safe = Newton(prob, _linear(), {'toll': 1.0e-10, 'toll_rel': 0.0})
+    U    = safe.solve(U0)
+    assert safe.converged() and np.abs(U.numpy()).max() < 1.0e-9
+
+
+def test_steps_to_a_residual_that_is_not_finite_are_refused():
+    """log(u) = 0 from u = 4: the full Newton step leaves the domain of log."""
+    prob = _Algebraic(tf.math.log, lambda u: 1.0 / u)
+    s    = Newton(prob, _linear())
+    U    = s.solve(tf.fill((6, 1), tf.constant(4.0, tf.float64)))
+    assert s.converged()
+    np.testing.assert_allclose(U.numpy(), 1.0, rtol=1.0e-9)
+
+
+@pytest.mark.parametrize('solver', [Newton, Broyden])
+def test_failure_is_reported(solver):
+    """u^2 + 1 = 0 has no real solution."""
+    s = solver(_Algebraic(lambda u: u**2 + 1.0, lambda u: 2.0 * u), _linear(), {'maxiter': 15})
+    U = s.solve(tf.fill((6, 1), tf.constant(0.7, tf.float64)))
+    assert not s.converged() and np.all(np.isfinite(U.numpy()))
+
+
+def test_newton_is_quadratic():
+    problem, U0, _ = _diffusion()
+    newton = Newton(problem, _linear(LUPrecond()), {'toll': 1.0e-12, 'toll_rel': 0.0, 'linear_toll': 1.0e-12})
+    newton.solve(U0)
+    assert newton.converged() and newton.njacobian() == newton.niters()
+    assert newton_order(newton.residual_history()) > 1.8, newton.residual_history()
+
+
+def test_broyden_follows_the_textbook_formula():
+    """The same residuals as B <- B + (y - B s) s^T / (s^T s) with a dense matrix."""
+    n     = 6
+    b     = np.arange(1.0, n + 1.0)[:, None]
+    prob  = _Algebraic(lambda u: u**3 + 2.0 * u - b, lambda u: 3 * u**2 + 2.0, n, coupling=0.5)
+    s     = Broyden(prob, _linear(), {'toll': 1.0e-10, 'toll_rel': 0.0, 'linear_toll': 1.0e-14, 'line_search_on': 'none'})
+    U     = np.full((n, 1), 1.0)
+    s.solve(tf.constant(U))
+    B     = np.zeros((n, n))
+    B[prob.pattern()] = prob.jacobian_values(tf.constant(U)).numpy()
+    R     = prob.residual(tf.constant(U)).numpy()
+    norms = [np.linalg.norm(R)]
+    for _ in range(s.niters()):
+        step = -np.linalg.solve(B, R)
+        U    = U + step
+        Rnew = prob.residual(tf.constant(U)).numpy()
+        B   += (Rnew - R - B @ step) @ step.T / np.sum(step * step)
+        R    = Rnew
+        norms.append(np.linalg.norm(R))
+    assert s.converged() and s.njacobian() == 1 and s.niters() >= 6
+    np.testing.assert_allclose(s.residual_history(), norms, rtol=1.0e-5, atol=1.0e-13)
+
+
+def test_broyden_restarts_when_the_memory_is_full():
+    problem, U0, _ = _diffusion()
+    config  = {'toll': 1.0e-10, 'toll_rel': 0.0}
+    newton  = Newton(problem, _linear(LUPrecond()), config)
+    Un      = newton.solve(U0)
+    for memory, jacobians in ((40, 1), (6, 2)):
+        s  = Broyden(problem, _linear(LUPrecond()), {'memory': memory, **config})
+        U  = s.solve(U0)
+        assert s.converged() and s.njacobian() >= jacobians and (memory < 40 or s.njacobian() == 1)
+        assert s.niters() > newton.niters()
+        np.testing.assert_allclose(U.numpy(), Un.numpy(), atol=1.0e-9)
+
+
+def test_broyden_needs_fewer_iterations_than_a_frozen_jacobian():
+    """Without the corrections the method is the chord method, only linear."""
+    problem, U0, _ = _diffusion()
+    count = {}
+    for memory in (20, 0):
+        s = Broyden(problem, _linear(LUPrecond()), {'toll': 1.0e-11, 'toll_rel': 0.0, 'memory': max(memory, 1)})
+        if memory == 0:
+            # chord method: keep the first Jacobian and drop every correction
+            s._set_jacobian(U0)
+            U, R, k = U0, problem.residual(U0), 0
+            s._residual_history = [float(tf.norm(R))]
+            while float(tf.norm(R)) > 1.0e-11 and k < 200:
+                U  = U - s._solve_linear(R, 1.0e-12)
+                R  = problem.residual(U)
+                k += 1
+            count[memory] = k
+        else:
+            s.solve(U0)
+            assert s.converged()
+            count[memory] = s.niters()
+    assert count[20] < 0.7 * count[0], count
+
+
+@pytest.mark.parametrize('precond', ['jacobi', 'amg', 'lu'])
+def test_inexact_newton_and_preconditioner_reuse(precond):
+    """Adaptive linear tolerances and a preconditioner kept between iterations
+    change the cost, not the solution."""
+    problem, U0, _ = _diffusion(24)
+    make   = {'jacobi': lambda: JacobiPrecond({'dtype': tf.float64}),
+              'amg': lambda: AMGPrecond({'dtype': tf.float64, 'coarse_size': 60}), 'lu': LUPrecond}[precond]
+    exact  = Newton(problem, _linear(make()), {'linear_toll': 1.0e-10, 'precond_growth': 0.0, 'toll': 1.0e-10, 'toll_rel': 0.0})
+    Ue     = exact.solve(U0)
+    cheap  = Newton(problem, _linear(make()), {'adaptive_toll': True, 'linear_toll': 1.0e-10, 'toll': 1.0e-10, 'toll_rel': 0.0})
+    Uc     = cheap.solve(U0)
+    assert exact.converged() and cheap.converged()
+    np.testing.assert_allclose(Uc.numpy(), Ue.numpy(), atol=1.0e-9)
+    print(precond, 'exact', exact.niters(), exact.linear_history(), exact.nprecond(),
+          'inexact', cheap.niters(), cheap.linear_history(), cheap.nprecond())
+    assert exact.nprecond() == exact.niters()
+    assert cheap.nprecond() < exact.nprecond()
+    if precond != 'lu':
+        assert sum(cheap.linear_history()) < sum(exact.linear_history())
+
+
+def test_solver_can_be_used_again():
+    """A time loop calls the same solver at every step."""
+    problem, U0, _ = _diffusion()
+    s  = Newton(problem, _linear(AMGPrecond({'dtype': tf.float64, 'coarse_size': 60})))
+    U1 = s.solve(U0)
+    n1 = s.niters()
+    U2 = s.solve(U0 + 0.5 * (U1 - U0))
+    assert s.converged() and s.niters() <= n1
+    np.testing.assert_allclose(U1.numpy(), U2.numpy(), atol=1.0e-6)

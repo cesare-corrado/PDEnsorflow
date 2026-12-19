@@ -1,0 +1,399 @@
+#!/usr/bin/env python
+"""
+    NonlinearAssembler: residual and Jacobian of a nonlinear problem, assembled
+    on the device at every iteration.
+
+    Copyright 2022-2023 Cesare Corrado (c.corrado@imperial.ac.uk)
+"""
+import numpy as np
+import tensorflow as tf
+from tensorflow.python.ops.linalg.sparse.sparse_csr_matrix_ops import CSRSparseMatrix
+from gpuSolve.matrices.abstractForm import AbstractForm
+from gpuSolve.matrices.globalMatrices import _batch_contrabasis_dispatch
+from gpuSolve.matrices.localForms import local_matrix, local_vector
+from gpuSolve.matrices.referenceElement import ELEMENT_DIM, quadrature, shape_functions
+
+
+class NonlinearAssembler:
+    """
+    Class NonlinearAssembler
+    This class assembles the problem described by an AbstractForm on one or more
+    FunctionSpace (the fields) defined on the same mesh. The unknowns of the
+    fields follow each other in one global vector of shape (size,1).
+
+    The sparsity pattern never changes during a run: everything that depends on
+    it only (which entry of the matrix every element entry goes to, the order of
+    the CSR format) is computed once, on the host. An assembly computes values.
+
+    Memory of the device: it holds the entries of the matrix, never those of all
+    the elements, which are 3 to 16 times more. The arrays with a row per element
+    stay on the host; each batch is sent, integrated, and added in place to the
+    global entries. The peak of an assembly is twice the entries of the matrix
+    plus one batch (batch_mb).
+
+    add_boundary_form adds the integral of another AbstractForm on a part of the
+    boundary, such as a pressure on the deformed surface.
+    """
+
+    def __init__(self, spaces: list, form: AbstractForm, config: dict = None):
+        # degree of the polynomials that the quadrature integrates exactly; None
+        # takes twice the highest order of the spaces
+        self._quad_degree : int      = None
+        # float64: in float32 the residual of a Newton iteration stops at about
+        # 1e-6 of its terms, before the quadratic convergence can be seen
+        self._dtype : tf.DType       = tf.float64
+        # elements assembled in one batch; None takes as many as fit in batch_mb.
+        # The local matrices of a whole mesh do not fit the device: 9 GB for 1M
+        # P2-P1 tetrahedra in float64, before any index
+        self._batch : int            = None
+        # device memory, in MiB, that the local matrices of a batch may take
+        self._batch_mb : float       = 256.0
+        if config is not None:
+            for attribute in self.__dict__.keys():
+                if attribute[1:] in config.keys():
+                    setattr(self, attribute, config[attribute[1:]])
+
+        self._spaces : list          = list(spaces)
+        self._Form : AbstractForm    = form
+        self._offsets : np.ndarray   = None
+        self._old : list             = []
+        self._fixed : np.ndarray     = None
+        self._free_mask : tf.Tensor  = None
+        self._rows : np.ndarray      = None
+        self._cols : np.ndarray      = None
+        self._pattern : dict         = None
+        self._degree : int           = None
+        # the integrals to add: the form on all the elements, then the boundary
+        # forms, whose facets are grouped by their place in the element
+        self._groups : list          = []
+        self.__setup_geometry()
+
+    # ---- set-up (host) ------------------------------------------------------
+    def __setup_geometry(self):
+        first = self._spaces[0]
+        for space in self._spaces:
+            if space.Domain() is not first.Domain() or space.elemtype() != first.elemtype():
+                raise ValueError('NonlinearAssembler: the fields must share the mesh and the element type')
+        elemtype = first.elemtype()
+        degree   = self._quad_degree
+        if degree is None:
+            degree = 2 * max(space.order() for space in self._spaces)
+        self._degree  = degree
+        pts           = np.asarray(first.Domain().Pts(), dtype=np.float64)
+        basis         = _batch_contrabasis_dispatch[elemtype](pts, first.vertices())
+        dim           = ELEMENT_DIM[elemtype]
+        sdim          = first.space_dim()
+        self._contra  = np.stack([basis[name] for name in ('v1', 'v2', 'v3')[:dim]], axis=1)[:, :, :sdim]
+        self._meas    = basis['meas'].reshape(-1, 1)
+        self._xvert   = pts[first.vertices()][:, :, :sdim]
+        self._nelem   = first.vertices().shape[0]
+        self._offsets = np.concatenate([[0], np.cumsum([space.size() for space in self._spaces])])
+        points, weights = quadrature(elemtype, degree)
+        self._groups.append(self.__new_group(self._Form, np.arange(self._nelem), points, self._meas * weights))
+
+    def __new_group(self, form: AbstractForm, elements: np.ndarray, points: np.ndarray,
+                    wdx: np.ndarray, extra: dict = None) -> dict:
+        """ everything needed to integrate form on the given elements, all of them
+            with the same quadrature points """
+        elemtype = self._spaces[0].elemtype()
+        data     = {}
+        for name, value in form.element_data().items():
+            value = np.asarray(value)
+            if value.shape[0] != self._nelem:
+                raise ValueError('NonlinearAssembler: element data {} has {} rows for {} elements'.format(
+                    name, value.shape[0], self._nelem))
+            data[name] = value[elements]
+        data.update({} if extra is None else extra)
+        shapes = [shape_functions(elemtype, space.order(), points) for space in self._spaces]
+        real   = lambda value: tf.constant(value, dtype=self._dtype)
+        # one row per element: on the host, see the memory note of the class
+        host   = lambda value: np.asarray(value, dtype=self._dtype.as_numpy_dtype)
+        return({'form':     form,
+                'elements': elements,
+                'shapes':   [(real(N), real(dN)) for N, dN in shapes],
+                'Nvert':    real(shape_functions(elemtype, 1, points)[0]),
+                'slots':    {},
+                'batch':    self.__batch_size(points.shape[0]),
+                'arrays':   {'contra': host(self._contra[elements]), 'wdx': host(wdx), 'xvert': host(self._xvert[elements]),
+                             'nodes':  [space.element_nodes()[elements].astype(np.int32) for space in self._spaces],
+                             'data':   {name: host(value) if np.issubdtype(value.dtype, np.floating) else value
+                                        for name, value in data.items()}}})
+
+    def __batch_size(self, nq: int) -> int:
+        """ elements per batch, from the memory of the local matrices and of the
+            tangent at the nq quadrature points """
+        if self._batch is not None:
+            return(self._batch)
+        dim    = ELEMENT_DIM[self._spaces[0].elemtype()]
+        ndofs  = sum(space.element_nodes().shape[1] * space.ncomp() for space in self._spaces)
+        ngrad  = dim * sum(space.ncomp() for space in self._spaces)
+        # each is held a few times at once: the factors and the partial sums
+        nbytes = 4 * self._dtype.size * (ndofs**2 + nq * ngrad**2)
+        return(max(1, int(self._batch_mb * 2**20 / nbytes)))
+
+    def add_boundary_form(self, form: AbstractForm, select=None):
+        """ add_boundary_form(form,select) adds to the residual and to the Jacobian
+            the integral of form on the boundary facets chosen by select (all of
+            them by default, see FunctionSpace.facet_nodes). The fields and their
+            full gradients are those of the element behind the facet; data also
+            holds `normal`, shape (e,J): the outer unit normal of the mesh. """
+        space   = self._spaces[0]
+        dim     = ELEMENT_DIM[space.elemtype()]
+        facets  = space.boundary_facets()
+        owner   = space.facet_owner()
+        if select is not None:
+            owner = owner[np.asarray(select(np.mean(space.coordinates()[facets], axis=1)), dtype=bool)]
+        if owner.shape[0] == 0:
+            raise ValueError('NonlinearAssembler: no boundary facet selected')
+        if dim == 1:
+            points, weights = np.zeros((1, 0)), np.ones(1)
+        else:
+            points, weights = quadrature({2: 'Edges', 3: 'Trias'}[dim], self._degree)
+        onfacet = np.hstack([1.0 - np.sum(points, axis=1, keepdims=True), points])
+        for opposite in np.unique(owner[:, 1]):
+            elements = owner[owner[:, 1] == opposite, 0]
+            # barycentric coordinates of the points in the element
+            bary     = np.insert(onfacet, opposite, 0.0, axis=1)
+            # the gradient of the shape function of the opposite vertex points
+            # inwards, with length facet measure / (dim * element measure)
+            contra   = self._contra[elements]
+            grad     = -np.sum(contra, axis=1) if opposite == 0 else contra[:, opposite - 1]
+            length   = np.linalg.norm(grad, axis=1, keepdims=True)
+            self._groups.append(self.__new_group(form, elements, bary[:, 1:],
+                                                 dim * self._meas[elements] * length * weights,
+                                                 {'normal': -grad / length}))
+        # the pattern may gain a block
+        self._pattern = None
+
+    def __setup_pattern(self, blocks: list):
+        """ for every block: the node pairs, and the one of every element entry;
+            then the place of all the entries in one global CSR matrix """
+        self._pattern = {}
+        rows, cols    = [], []
+        start         = 0
+        for r, c in self.__missing_diagonals(blocks):
+            # zero in the problem; the fixed unknowns of the field need a 1 there
+            rows.append(np.arange(self._offsets[r], self._offsets[r + 1]))
+            cols.append(rows[-1])
+            start += rows[-1].shape[0]
+        self._nzeros = start
+        for r, c in blocks:
+            ar, ac        = self._spaces[r].element_nodes(), self._spaces[c].element_nodes()
+            nc            = self._spaces[c].nnodes()
+            keys          = (ar[:, :, np.newaxis] * nc + ac[:, np.newaxis, :]).ravel()
+            pairs, slot   = np.unique(keys, return_inverse=True)
+            cr, cc        = self._spaces[r].ncomp(), self._spaces[c].ncomp()
+            I, J          = pairs // nc, pairs % nc
+            shape         = (pairs.shape[0], cr, cc)
+            rows.append(np.broadcast_to(self._offsets[r] + (I * cr)[:, None, None] + np.arange(cr)[None, :, None], shape).ravel())
+            cols.append(np.broadcast_to(self._offsets[c] + (J * cc)[:, None, None] + np.arange(cc)[None, None, :], shape).ravel())
+            self._pattern[(r, c)] = {'npairs': pairs.shape[0]}
+            slot                  = slot.reshape(ar.shape[0], -1)
+            for group in self._groups:
+                group['slots'][(r, c)] = slot[group['elements']].astype(np.int32)
+        rows, cols = np.concatenate(rows), np.concatenate(cols)
+        order      = np.argsort(rows * self.size() + cols, kind='stable')
+        self._rows, self._cols = rows[order], cols[order]
+        self._order   = tf.constant(order, dtype=tf.int32 if order.shape[0] < 2**31 else tf.int64)
+        self._indices = np.stack([self._rows, self._cols], axis=1).astype(np.int64)
+        self.__setup_fixed_entries()
+
+    def __missing_diagonals(self, blocks: list) -> list:
+        """ the fields with a fixed unknown and no block on the diagonal, such as
+            the pressure of an incompressible flow """
+        out = []
+        for f in range(len(self._spaces)):
+            inside = np.logical_and(self.fixed_dofs() >= self._offsets[f], self.fixed_dofs() < self._offsets[f + 1])
+            if (f, f) not in blocks and np.any(inside):
+                out.append((f, f))
+        return(out)
+
+    def __setup_fixed_entries(self):
+        """ the entries in the row or the column of a fixed unknown are replaced
+            by those of the identity """
+        if self._rows is None or self._fixed is None:
+            return
+        fixed   = np.zeros(self.size(), dtype=bool)
+        fixed[self._fixed] = True
+        keep    = ~np.logical_or(fixed[self._rows], fixed[self._cols])
+        unit    = np.logical_and(self._rows == self._cols, fixed[self._rows])
+        if np.count_nonzero(unit) != np.count_nonzero(fixed):
+            # fixed for the first time in a field without a diagonal block
+            self._pattern = None
+            return
+        # only the replaced entries: two masks of the size of the matrix would
+        # take twice its memory for the whole run
+        changed             = np.flatnonzero(~keep)
+        self._fixed_entries = tf.constant(changed[:, np.newaxis], dtype=self._order.dtype)
+        self._fixed_values  = tf.constant(unit[changed], dtype=self._dtype)
+
+    # ---- setters and accessors ----------------------------------------------
+    def set_fixed_dofs(self, dofs: np.ndarray):
+        """ set_fixed_dofs(dofs) declares the unknowns with an imposed value
+            (Dirichlet). Their value is the one already in the vector given to the
+            assembler: their residual is 0 and their row and column those of the
+            identity, so that a Newton correction leaves them unchanged and a
+            symmetric matrix stays symmetric. """
+        self._fixed     = np.unique(np.asarray(dofs, dtype=np.int64))
+        mask            = np.ones((self.size(), 1))
+        mask[self._fixed] = 0.0
+        self._free_mask = tf.constant(mask, dtype=self._dtype)
+        self.__setup_fixed_entries()
+
+    def set_old_states(self, states: list):
+        """ set_old_states(states) assigns the global vectors that the form
+            receives as `old`, e.g. the solution at the previous time step """
+        self._old = [tf.cast(tf.convert_to_tensor(state), self._dtype) for state in states]
+
+    def fixed_dofs(self) -> np.ndarray:
+        """ fixed_dofs() returns the unknowns with an imposed value """
+        return(np.zeros(0, dtype=np.int64) if self._fixed is None else self._fixed)
+
+    def Form(self) -> AbstractForm:
+        """ Form() returns the pointwise description of the problem """
+        return(self._Form)
+
+    def spaces(self) -> list:
+        """ spaces() returns the spaces of the fields """
+        return(self._spaces)
+
+    def offsets(self) -> np.ndarray:
+        """ offsets() returns the first unknown of every field, and the total """
+        return(self._offsets)
+
+    def size(self) -> int:
+        """ size() returns the number of unknowns of all the fields """
+        return(int(self._offsets[-1]))
+
+    def dtype(self) -> tf.DType:
+        """ dtype() returns the precision of the assembly """
+        return(self._dtype)
+
+    def pattern(self) -> tuple:
+        """ pattern() returns the row and the column of every entry, in CSR order """
+        return(self._rows, self._cols)
+
+    # ---- assembly (device) --------------------------------------------------
+    def _evaluate(self, U: tf.Tensor, group: dict, nodes: list, grads: list) -> list:
+        """ values and gradients of every field of U at the quadrature points """
+        fields = []
+        for f, space in enumerate(self._spaces):
+            local = tf.reshape(U[self._offsets[f]:self._offsets[f + 1]], (-1, space.ncomp()))
+            local = tf.gather(local, nodes[f])
+            fields.append((tf.einsum('qa,eai->eqi', group['shapes'][f][0], local),
+                           tf.einsum('eqaJ,eai->eqiJ', grads[f], local)))
+        return(fields)
+
+    def _batch_terms(self, what: str, group: dict, part: dict, U: tf.Tensor, old: list, params: dict) -> dict:
+        """ local vectors or local matrices of a batch of elements """
+        shapes = group['shapes']
+        wdx    = part['wdx']
+        grads  = [tf.einsum('qad,edJ->eqaJ', dN, part['contra']) for _, dN in shapes]
+        fields = self._evaluate(U, group, part['nodes'], grads)
+        before = [self._evaluate(V, group, part['nodes'], grads) for V in old]
+        x      = tf.einsum('qa,eaJ->eqJ', group['Nvert'], part['xvert'])
+        if what == 'residual':
+            terms = group['form'].residual(fields, before, x, part['data'], params)
+            return({f: local_vector(f0, f1, shapes[f][0], grads[f], wdx) for f, (f0, f1) in terms.items()})
+        terms = group['form'].tangent(fields, before, x, part['data'], params)
+        return({(r, c): local_matrix(*coef, shapes[r][0], grads[r], shapes[c][0], grads[c], wdx)
+                for (r, c), coef in terms.items()})
+
+    @tf.function(reduce_retracing=True)
+    def _residual_batch(self, g: int, part: dict, U: tf.Tensor, old: list, params: dict, sums: list) -> list:
+        out = list(sums)
+        for f, local in self._batch_terms('residual', self._groups[g], part, U, old, params).items():
+            out[f] = out[f] + tf.math.unsorted_segment_sum(
+                tf.reshape(local, (-1, self._spaces[f].ncomp())), tf.reshape(part['nodes'][f], (-1,)),
+                self._spaces[f].nnodes())
+        return(out)
+
+    @tf.function(reduce_retracing=True)
+    def _jacobian_batch(self, g: int, part: dict, U: tf.Tensor, old: list, params: dict) -> dict:
+        """ local matrices of a batch: (e,a,i,b,k) -> one row of values per pair of nodes """
+        terms = self._batch_terms('tangent', self._groups[g], part, U, old, params)
+        return({block: tf.reshape(tf.transpose(local, (0, 1, 3, 2, 4)), (-1, local.shape[2] * local.shape[4]))
+                for block, local in terms.items()})
+
+    def _parameters(self) -> list:
+        # tensors, so that a new value (a time, a load) does not trace again
+        return([{name: tf.constant(value, dtype=self._dtype) for name, value in group['form'].parameters().items()}
+                for group in self._groups])
+
+    def _batches(self):
+        """ (group number, arrays of the batch, slice of the group) """
+        for g, group in enumerate(self._groups):
+            count = group['elements'].shape[0]
+            for first in range(0, count, group['batch']):
+                piece = slice(first, min(first + group['batch'], count))
+                yield(g, tf.nest.map_structure(lambda value: tf.constant(value[piece]), group['arrays']), piece)
+
+    def residual(self, U: tf.Tensor) -> tf.Tensor:
+        """ residual(U) returns the residual, shape (size,1), 0 on the fixed unknowns """
+        R = self.reactions(U)
+        return(R if self._free_mask is None else R * self._free_mask)
+
+    def reactions(self, U: tf.Tensor) -> tf.Tensor:
+        """ reactions(U) returns the residual without the imposed values. At a solution
+            it is 0 on the free unknowns, and on the fixed ones it is the force that
+            holds them: the sum on a wall is the total force on the body, more accurate
+            than the integral of the stress. """
+        U    = tf.convert_to_tensor(U)
+        sums = [tf.zeros((space.nnodes(), space.ncomp()), dtype=self._dtype) for space in self._spaces]
+        prm  = self._parameters()
+        for g, part, _ in self._batches():
+            sums = self._residual_batch(g, part, U, self._old, prm[g], sums)
+        return(tf.concat([tf.reshape(s, (-1, 1)) for s in sums], axis=0))
+
+    def integrate(self, function, U: tf.Tensor) -> float:
+        """ integrate(function,U) returns the integral on the mesh of function(fields),
+            shape (e,q), with fields as in AbstractForm """
+        U     = tf.cast(tf.convert_to_tensor(U), self._dtype)
+        total = 0.0
+        for g, part, _ in self._batches():
+            if g > 0:
+                break
+            group  = self._groups[g]
+            grads  = [tf.einsum('qad,edJ->eqaJ', dN, part['contra']) for _, dN in group['shapes']]
+            total += float(tf.reduce_sum(part['wdx'] * function(self._evaluate(U, group, part['nodes'], grads))))
+        return(total)
+
+    def _find_blocks(self, U: tf.Tensor) -> list:
+        """ the blocks that the forms fill, found on one element of each group """
+        blocks = set()
+        for group, params in zip(self._groups, self._parameters()):
+            part  = tf.nest.map_structure(lambda value: tf.constant(value[:1]), group['arrays'])
+            local = self._batch_terms('tangent', group, part, U, self._old, params)
+            blocks.update(block for block, value in local.items() if value is not None)
+        return(sorted(blocks))
+
+    def jacobian_values(self, U: tf.Tensor) -> tf.Tensor:
+        """ jacobian_values(U) returns the entries of the Jacobian in the order of pattern() """
+        U = tf.convert_to_tensor(U)
+        if self._pattern is None:
+            self.__setup_pattern(self._find_blocks(U))
+        # variables, to add every batch in place: a sum of tensors needs three
+        # times the matrix at each batch
+        sums = {(r, c): tf.Variable(tf.zeros((p['npairs'], self._spaces[r].ncomp() * self._spaces[c].ncomp()), dtype=self._dtype))
+                for (r, c), p in self._pattern.items()}
+        prm  = self._parameters()
+        for g, part, piece in self._batches():
+            for block, local in self._jacobian_batch(g, part, U, self._old, prm[g]).items():
+                slots = tf.constant(self._groups[g]['slots'][block][piece].ravel())
+                sums[block].scatter_add(tf.IndexedSlices(local, slots))
+                del local
+        values = tf.concat([tf.zeros((self._nzeros,), dtype=self._dtype)] + [tf.reshape(s, (-1,)) for s in sums.values()], axis=0)
+        del sums
+        values = tf.gather(values, self._order)
+        if self._fixed is not None:
+            values = tf.tensor_scatter_nd_update(values, self._fixed_entries, self._fixed_values)
+        return(values)
+
+    def matrix(self, values: tf.Tensor) -> CSRSparseMatrix:
+        """ matrix(values) returns the sparse matrix with the given entries, in the
+            order of pattern() """
+        return(CSRSparseMatrix(tf.sparse.SparseTensor(self._indices, values, (self.size(), self.size()))))
+
+    def jacobian(self, U: tf.Tensor) -> CSRSparseMatrix:
+        """ jacobian(U) returns the derivative of the residual as a sparse matrix """
+        return(self.matrix(self.jacobian_values(U)))

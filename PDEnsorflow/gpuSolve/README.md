@@ -8,5 +8,8 @@ This is the main directory of the PDEnsorflow library and contains the submodule
 * The forcing terms (`force_terms`)
 * the data  input/output (`IO`)
 * The ionic models (`ionic`)
+* The linear solvers and their preconditioners (`linearsolvers`)
+* The nonlinear solvers, Newton and Broyden (`nonlinearsolvers`)
+* The physics: heat, monodomain (`physics`)
 
 

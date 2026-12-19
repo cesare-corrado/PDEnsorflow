@@ -113,3 +113,12 @@ Other attributes:
 * `element_property_type(pname)`: returns the type of the element material property `pname`; `None` if `pname` does not exist
 * `nodal_property_type(pname)`: returns the type of the nodal material property `pname`; `None` if `pname` does not exist
 
+## FunctionSpace
+Continuous finite elements of order 1 or 2 on a `Triangulation`, for a scalar or a vector field: `FunctionSpace(domain, {'order': 2, 'ncomp': 3})`, from `gpuSolve.entities.functionspace`. The first nodes are the mesh points; order 2 adds the middle of the edges. Component `i` of node `a` is the unknown `a*ncomp + i`. Two fields of different order on the same mesh make a mixed problem (P2-P1).
+
+* `element_nodes()`, `coordinates()`, `nnodes()`, `size()`, `order()`, `ncomp()`, `space_dim()`
+* `boundary_facets()`, `facet_nodes(select)`, `boundary_nodes(select)`: `select` receives the centres of the boundary facets
+* `dofs(nodes, components)`: the unknowns of some nodes
+
+## box_mesh
+`box_mesh(cells, lengths, transform)` returns a `Triangulation` of a segment, a rectangle or a box, with edges, triangles or tetrahedra; `transform` moves its points.
