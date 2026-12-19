@@ -5,6 +5,14 @@ This folder contains tests for development and testing. They are useful to debug
 ## matrixAssembly
 This test is used to profile the performances of matrix assembly
 
+## GMRES
+`gmres_convection_diffusion.py` measures the GMRES solver with the Jacobi
+preconditioner on a non-symmetric system, in float32 and float64, with SciPy's
+GMRES as the reference. It needs an **idle** GPU. On an RTX A2000 (restart 50,
+relative tolerance 1e-4): 62,500 unknowns, 651 iterations, 1.36 s in float64
+(SciPy on the CPU: 651 iterations, 2.26 s); 1,000,000 unknowns, 2238
+iterations, 13.6 s in float64 and 7.3 s in float32.
+
 ## ionic
 Single-cell 100-beat pacing test for the ionic models (Fenton4v, ModifiedMS2v, CourtemancheRamirezNattel, TenTusscherPanfilov). Saves the last beat trace as numpy arrays. `tomek.py` paces the Tomek model (ENDO, EPI, MCELL) and can compare the last beat with the reference single-cell tool. `singlecell_vs_bench.py` compares the `singlecell` executable with the reference single-cell tool on every shared model, and swaps state files between the two.
 
