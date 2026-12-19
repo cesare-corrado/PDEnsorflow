@@ -79,8 +79,11 @@ with the upper triangle of the block factorisation; `primal` is a preconditioner
 block (`AMGPrecond` or `LUPrecond`) and `schur` one of the pressure:
 
 * `MassSchur`: scaled mass matrix of the pressure, for a solid or a Stokes flow.
+* `PCDSchur` (in `gpuSolve.physics.fluids`): pressure convection-diffusion, for Navier-Stokes.
 
 Incompressible neo-Hooke block: 20 to 25 GMRES iterations from 2,312 to 49,072 unknowns with `AMGPrecond`.
+`AMGPrecond` is not suited to a velocity block where convection dominates (steady flow at
+Reynolds 500): use `LUPrecond` there.
 
 ### Which preconditioner for a heat step with `ConjGrad`
 AMG and LU work with both loops of `ConjGrad`. For the matrix `M + 0.5 dt D K` of a

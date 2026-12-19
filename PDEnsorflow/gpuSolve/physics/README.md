@@ -8,6 +8,7 @@ It contains the following modules:
 * `MonodomainSolver`: Solves the heat monodomain Problem. In inherints from HeatSolver for the solution of the diffusion.
 
 * `ElasticitySolver`: equilibrium of a hyperelastic solid in large deformations (see below).
+* `NavierStokesSolver`: incompressible flow, viscous (Navier-Stokes) or not (Euler) (see below).
 
 `HeatSolver` and `MonodomainSolver` can save and resume their state:
 
@@ -25,7 +26,7 @@ It also contains two monitoring / conditioning classes:
 
 ## Nonlinear problems
 
-`ElasticitySolver` derives from `NonlinearPhysics`: the mesh, the imposed values (`impose(select, value, components)`), the Newton or Broyden solver, GMRES and its preconditioner (`'preconditioner': 'amg'` or `'lu'`). `U()`, `field(number)` and `reaction(select)` give the results.
+`ElasticitySolver` and `NavierStokesSolver` derive from `NonlinearPhysics`: the mesh, the imposed values (`impose(select, value, components)`), the Newton or Broyden solver, GMRES and its preconditioner (`'preconditioner': 'amg'` or `'lu'`). `U()`, `field(number)` and `reaction(select)` give the results.
 
 ### ElasticitySolver
 Sub-module `mechanics`: `HyperelasticForm`, `PressureLoad` (a pressure that follows the deformed surface) and the materials `NeoHooke`, `MooneyRivlin`, `Guccione`. The default formulation has two fields, displacement (order 2) and pressure (order 1), and includes the incompressible limit (`'kappa': None`). `solve(load)` increases the loads in steps, shorter after a failure. A new material derives from `AbstractMaterial` and gives its energy and the two derivatives of it.
@@ -40,4 +41,10 @@ solver.solve()
 u = solver.displacement()
 ```
 
-Example: `Tests/FEM/Elasticity`.
+### NavierStokesSolver
+Sub-module `fluids`: `NavierStokesForm`, `SlipWall`, and `PCDSchur` with `InflowForm` for the preconditioner. Velocity of order 2 and pressure of order 1 (Taylor-Hood), on a fixed mesh. `step()` advances by `dt` (BDF2), `solve_steady()` finds the steady flow.
+
+* Euler flow (`'mu': 0`): use slip walls, and give `graddiv` a value; add the Smagorinsky model (`cs`) when the mesh does not resolve the flow.
+* The `'amg'` preconditioner suits the time steps. For a steady flow where convection dominates use `'lu'`.
+
+Examples: `Tests/FEM/Elasticity` and `Tests/FEM/NavierStokes`.
