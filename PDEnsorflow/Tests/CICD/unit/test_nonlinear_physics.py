@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-    Tier-1 unit test for ElasticitySolver and for the block
+    Tier-1 unit test for ElasticitySolver, NavierStokesSolver and for the block
     preconditioner of their saddle-point matrices.
 
     Copyright 2022-2023 Cesare Corrado (c.corrado@imperial.ac.uk)
@@ -19,7 +19,7 @@ from gpuSolve.entities.functionspace import FunctionSpace
 from gpuSolve.linearsolvers import AbstractPrecond, BlockPrecond, GMRES, LUPrecond, MassSchur
 from gpuSolve.matrices.nonlinearAssembler import NonlinearAssembler
 from gpuSolve.matrices.scalarForm import ScalarForm
-from gpuSolve.physics import ElasticitySolver
+from gpuSolve.physics import ElasticitySolver, NavierStokesSolver
 from gpuSolve.physics.mechanics import Guccione, NeoHooke
 
 
@@ -153,3 +153,125 @@ def test_configuration_errors():
     solver.impose(lambda x: x[:, 0] > 7.0)
     with pytest.raises(ValueError, match='selects no node'):
         solver.solve()
+
+
+def _cavity(n, mu, dim=2, **config):
+    solver = NavierStokesSolver({'mu': mu, 'toll': 1.0e-9, 'toll_rel': 0.0, **config})
+    solver.set_mesh(box_mesh((n,) * dim))
+    solver.impose(None)
+    solver.impose(lambda x: x[:, dim - 1] > 1.0 - 1.0e-9, (1.0,) + (0.0,) * (dim - 1))
+    return(solver)
+
+
+def test_cavity_iterations_do_not_grow_with_the_mesh():
+    """Steady flow: an enclosed domain, the pressure is set at one inner node."""
+    count, flow = {}, {}
+    for precond in ('lu', 'amg'):
+        for n in (8, 16):
+            solver = _cavity(n, 0.05, preconditioner=precond)
+            assert solver.solve_steady()
+            count[(precond, n)] = max(solver.NonlinearSolver().linear_history())
+            flow[(precond, n)]  = solver.velocity()
+        assert solver.pressure()[solver._pinned[0]] == 0.0 and solver._open_nodes.shape[0] == 0
+        np.testing.assert_allclose(solver.Assembler().integrate(lambda f: tf.linalg.trace(f[0][1]), solver.U()), 0.0, atol=1.0e-12)
+    print('linear iterations', count)
+    np.testing.assert_allclose(flow[('amg', 16)], flow[('lu', 16)], atol=1.0e-5)
+    for precond in ('lu', 'amg'):
+        assert count[(precond, 16)] <= 1.35 * count[(precond, 8)] + 2 and count[(precond, 16)] <= 45
+
+
+@pytest.mark.parametrize('precond', ['lu', 'amg'])
+def test_channel_with_an_open_end(precond):
+    """Poiseuille flow from rest to the steady state in one solve; no pressure is fixed."""
+    solver = NavierStokesSolver({'mu': 0.1, 'rho': 2.0, 'symmetric_stress': False, 'preconditioner': precond, 'toll': 1.0e-10, 'toll_rel': 0.0})
+    solver.set_mesh(box_mesh((8, 4), (2.0, 1.0)))
+    solver.impose(_left, lambda x, t: np.stack([x[:, 1] * (1.0 - x[:, 1]), 0.0 * x[:, 1]], axis=1))
+    solver.impose(lambda x: np.minimum(x[:, 1], 1.0 - x[:, 1]) < 1.0e-9)
+    assert solver.solve_steady()
+    x      = solver.space().coordinates()
+    np.testing.assert_allclose(solver.velocity(), np.stack([x[:, 1] * (1.0 - x[:, 1]), 0.0 * x[:, 1]], axis=1), atol=1.0e-8)
+    np.testing.assert_allclose(solver.pressure(), 0.2 * (2.0 - solver.Domain().Pts()[:, 0]), atol=1.0e-7)
+    np.testing.assert_allclose(solver.Domain().Pts()[solver._open_nodes, 0], 2.0)
+    assert solver._pinned.shape[0] == 0
+    # force of the wall on the fluid: minus 2 walls * 2 long * mu du/dy = 0.1
+    force  = solver.reaction(lambda x: np.logical_and(np.minimum(x[:, 1], 1.0 - x[:, 1]) < 1.0e-9, x[:, 0] > 0.0))
+    assert force[0] < 0.0
+    # balance of the whole domain: walls + inlet = momentum flux through the ends (equal) = 0
+    np.testing.assert_allclose(solver.reaction(None), 2.0 * (0.0 * force), atol=1.0e-6)
+    print(precond, solver.NonlinearSolver().linear_history(), force)
+    assert max(solver.NonlinearSolver().linear_history()) <= 45
+
+
+def test_inflow_past_a_step():
+    """The fluid enters, separates behind a step and leaves: the pressure operator
+    of the preconditioner is singular here without its inflow term."""
+    solver = NavierStokesSolver({'mu': 0.01, 'preconditioner': 'lu', 'symmetric_stress': False})
+    mesh   = box_mesh((24, 8), (3.0, 1.0))
+    centre = mesh.Pts()[mesh.Elems()['Trias'][:, :3]].mean(axis=1)
+    keep   = np.logical_or(centre[:, 0] > 0.5, centre[:, 1] > 0.5)
+    used, new = np.unique(mesh.Elems()['Trias'][keep][:, :3], return_inverse=True)
+    mesh._Pts    = mesh.Pts()[used]
+    mesh._Elems  = {'Trias': np.hstack([new.reshape(-1, 3), np.ones((keep.sum(), 1), dtype=int)])}
+    mesh._Fibres = mesh.Fibres()[keep]
+    solver.set_mesh(mesh)
+    solver.impose(lambda x: x[:, 0] < 3.0 - 1.0e-9)
+    solver.impose(_left, lambda x, t: np.stack([16.0 * (x[:, 1] - 0.5) * (1.0 - x[:, 1]), 0.0 * x[:, 1]], axis=1))
+    assert solver.solve_steady()
+    print('step', solver.NonlinearSolver().linear_history(), 'smallest velocity', solver.velocity()[:, 0].min())
+    assert max(solver.NonlinearSolver().linear_history()) <= 100
+    # the recirculation behind the step
+    assert solver.velocity()[:, 0].min() < -0.02
+    # what enters leaves: int div u = 0
+    assert abs(solver.Assembler().integrate(lambda f: tf.linalg.trace(f[0][1]), solver.U())) < 1.0e-8
+
+
+def test_steady_flow_by_continuation():
+    """With few iterations allowed Newton fails at the target viscosity from rest;
+    solve_steady goes through larger ones."""
+    solver = _cavity(8, 0.004, preconditioner='lu', maxiter=4)
+    assert solver.solve_steady()
+    assert solver.Form().mu() == 0.004
+    assert float(tf.norm(solver.Assembler().residual(solver.U()))) < 1.0e-8
+
+
+def _vortex(x):
+    """Taylor-Green vortex on the unit square; steady for the Euler equations."""
+    return(np.stack([np.sin(np.pi * x[:, 0]) * np.cos(np.pi * x[:, 1]), -np.cos(np.pi * x[:, 0]) * np.sin(np.pi * x[:, 1])], axis=1))
+
+
+@pytest.mark.parametrize('wall', ['component', 'weak'])
+def test_euler_vortex_is_steady_and_keeps_its_energy(wall):
+    """mu = 0. The exact energy is 1/4. BDF2 dissipates a little and creates
+    nothing; the walls are slip walls of the two kinds."""
+    solver = NavierStokesSolver({'mu': 0.0, 'graddiv': 0.1, 'dt': 0.02, 'toll': 1.0e-10, 'toll_rel': 0.0, 'preconditioner': 'lu'})
+    solver.set_mesh(box_mesh((8, 8)))
+    if wall == 'component':
+        for i in range(2):
+            solver.impose(lambda x, i=i: np.minimum(x[:, i], 1.0 - x[:, i]) < 1.0e-9, 0.0, i)
+    else:
+        solver.add_slip_wall(None, 10.0)
+    solver.set_initial_condition(_vortex)
+    energy = [solver.kinetic_energy()]
+    for _ in range(10):
+        assert solver.step()
+        energy.append(solver.kinetic_energy())
+    assert abs(solver.ctime() - 0.2) < 1.0e-12 and solver._open_nodes.shape[0] == 0
+    print(wall, 'energy', energy[0], energy[-1], 'error', np.abs(solver.velocity() - _vortex(solver.space().coordinates())).max())
+    assert abs(energy[0] - 0.25) < 1.0e-3
+    assert abs(energy[-1] - energy[0]) < 2.0e-3 and max(energy) < energy[0] * (1.0 + 1.0e-4)
+    assert np.abs(solver.velocity() - _vortex(solver.space().coordinates())).max() < 0.03
+
+
+def test_viscous_decay_of_the_vortex():
+    """Slip walls: the Taylor-Green vortex decays as exp(-2 pi^2 nu t)."""
+    solver = NavierStokesSolver({'mu': 0.05, 'dt': 0.02, 'toll': 1.0e-9, 'toll_rel': 0.0})
+    solver.set_mesh(box_mesh((8, 8)))
+    for i in range(2):
+        solver.impose(lambda x, i=i: np.minimum(x[:, i], 1.0 - x[:, i]) < 1.0e-9, 0.0, i)
+    solver.set_initial_condition(_vortex)
+    start  = solver.kinetic_energy()
+    for _ in range(10):
+        assert solver.step()
+    ratio  = solver.kinetic_energy() / start
+    print('energy ratio', ratio, 'exact', np.exp(-4.0 * np.pi**2 * 0.05 * 0.2), solver.NonlinearSolver().linear_history())
+    assert abs(ratio - np.exp(-4.0 * np.pi**2 * 0.05 * 0.2)) < 0.01

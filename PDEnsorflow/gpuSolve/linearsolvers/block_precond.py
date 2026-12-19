@@ -26,7 +26,7 @@ class BlockPrecond(AbstractPrecond):
             p = S^-1 r_p,   u = A^-1 (r_u - B p),   S = D - C A^-1 B
     With the exact A^-1 and S^-1 GMRES needs two iterations. Here `primal` is a
     preconditioner of A, e.g. AMGPrecond, and `schur` one of S, e.g. MassSchur
-    for a solid. S is never formed.
+    for a solid and PCDSchur for a flow. S is never formed.
     The matrix is not symmetric: use it with GMRES.
     """
 

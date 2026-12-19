@@ -1,0 +1,222 @@
+#!/usr/bin/env python
+"""
+    NavierStokesSolver: incompressible flow on a fixed mesh, viscous or not.
+
+    Copyright 2022-2023 Cesare Corrado (c.corrado@imperial.ac.uk)
+"""
+import numpy as np
+import tensorflow as tf
+from gpuSolve.entities.functionspace import FunctionSpace
+from gpuSolve.linearsolvers import AbstractPrecond, AMGPrecond, BlockPrecond, LUPrecond
+from gpuSolve.matrices.nonlinearAssembler import NonlinearAssembler
+from gpuSolve.physics.fluids import NavierStokesForm, PCDSchur, SlipWall
+from gpuSolve.physics.nonlinearPhysics import NonlinearPhysics
+
+
+class NavierStokesSolver(NonlinearPhysics):
+    """
+    Class NavierStokesSolver
+    Velocity of order 2 and pressure of order 1 (Taylor-Hood). step() advances the
+    flow by dt; solve_steady() finds the steady flow. mu = 0 solves the Euler
+    equations: use add_slip_wall, or impose the normal component of the velocity
+    alone, on the walls, and give graddiv a value (about 0.1 times a velocity times
+    a length): without viscosity nothing else limits the error that the pressure
+    makes on the divergence. On a steady vortex the error at t = 2 is 0.9 without it
+    and 0.003 with graddiv = 0.1 and cs = 0.1.
+
+    The default preconditioner, 'amg', suits the time steps: the iterations do not
+    grow with the mesh. It fails for a steady flow where convection dominates
+    (Reynolds 500 in a cavity): use 'lu', or advance in time to the steady state.
+
+    A boundary without a condition is open: its normal stress is zero. If there
+    is none, the pressure is defined up to a constant, and this class sets it to
+    zero at one inner mesh point.
+
+    Example: the lid-driven cavity at Reynolds 100
+        solver = NavierStokesSolver({'mu': 0.01})
+        solver.set_mesh(box_mesh((32, 32)))
+        solver.impose(None)
+        solver.impose(lambda x: x[:, 1] > 1.0 - 1.0e-9, (1.0, 0.0))
+        solver.solve_steady()
+        u, p = solver.velocity(), solver.pressure()
+    """
+
+    def __init__(self, config: dict = None):
+        # see NavierStokesForm
+        self._rho : float             = 1.0
+        self._mu : float              = 1.0
+        self._skew : bool             = True
+        self._cs : float              = 0.0
+        self._graddiv : float         = 0.0
+        self._symmetric_stress : bool = True
+        self._body_force : tuple      = None
+        self._dt : float              = 0.01
+        # 1 implicit Euler, 2 BDF2 (the first step is implicit Euler)
+        self._time_order : int        = 2
+        super().__init__(config)
+
+        self._Form : NavierStokesForm = None
+        self._slip : list             = []
+        self._open_nodes : np.ndarray = None
+        self._pinned : np.ndarray     = None
+        self._time : float            = 0.0
+        self._Uold : tf.Tensor        = None
+
+    def impose(self, select, value=0.0, components=None):
+        """ impose(select,value,components) imposes the velocity, see
+            NonlinearPhysics.impose; select None is the whole boundary """
+        super().impose((lambda x: np.ones(x.shape[0], dtype=bool)) if select is None else select, value, components)
+
+    def add_slip_wall(self, select, penalty: float):
+        """ add_slip_wall(select,penalty) adds a wall without friction, see SlipWall """
+        self._slip.append((select, penalty))
+        self._ready_for_run = False
+
+    def _setup_problem(self):
+        if self._mu == 0.0 and self._graddiv == 0.0:
+            print('WARNING: NavierStokesSolver with mu = 0 and graddiv = 0: the flow loses accuracy with time')
+        field        = FunctionSpace(self._Domain, {'order': 2})
+        dim          = field.space_dim()
+        self._spaces = [FunctionSpace(self._Domain, {'order': 2, 'ncomp': dim}), FunctionSpace(self._Domain, {'order': 1})]
+        self._Form   = NavierStokesForm({name: getattr(self, '_' + name) for name in (
+            'rho', 'mu', 'skew', 'cs', 'graddiv', 'symmetric_stress', 'body_force')})
+        x            = self._spaces[0].coordinates()[self._spaces[0].vertices()][:, :, :dim]
+        volume       = np.abs(np.linalg.det(x[:, 1:] - x[:, :1])) / (2.0 if dim == 2 else 6.0)
+        self._Form.set_element_size(volume**(1.0 / dim))
+        self._Assembler = NonlinearAssembler(self._spaces, self._Form, {'quad_degree': self._quad_degree, 'batch_mb': self._batch_mb})
+        for select, penalty in self._slip:
+            self._Assembler.add_boundary_form(SlipWall(penalty, self._rho, self._skew), select)
+
+    def _find_open_facets(self, fixed: np.ndarray) -> np.ndarray:
+        """ the boundary facets that the fluid can cross freely: not a slip wall, and
+            the normal velocity is not imposed on all the nodes """
+        field   = self._spaces[0]
+        dim     = field.ncomp()
+        facets  = field.boundary_facets()
+        x       = field.coordinates()
+        centre  = np.mean(x[facets], axis=1)
+        is_open = np.ones(facets.shape[0], dtype=bool)
+        for select, _ in self._slip:
+            is_open &= ~(np.ones(facets.shape[0], dtype=bool) if select is None else np.asarray(select(centre), dtype=bool))
+        edges   = x[facets[:, 1:]] - x[facets[:, :1]]
+        normal  = np.stack([edges[:, 0, 1], -edges[:, 0, 0]], axis=1) if dim == 2 else np.cross(edges[:, 0], edges[:, 1])
+        matters = np.abs(normal) > 1.0e-8 * np.linalg.norm(normal, axis=1, keepdims=True)
+        mask    = np.zeros(self._Assembler.size(), dtype=bool)
+        mask[fixed] = True
+        held    = mask[:field.size()].reshape(-1, dim)[field.facet_nodes()]
+        return(facets[np.logical_and(is_open, ~np.all(np.logical_or(held, ~matters[:, None, :]), axis=(1, 2)))])
+
+    def _complete_conditions(self, fixed: np.ndarray) -> np.ndarray:
+        self._open_nodes = np.unique(self._find_open_facets(fixed))
+        self._pinned     = np.zeros(0, dtype=np.int64)
+        if self._open_nodes.shape[0] == 0:
+            inner        = np.setdiff1d(self._spaces[1].vertices(), self._spaces[1].boundary_nodes())
+            # not on the boundary: the pressure error is largest in the corners
+            self._pinned = (inner if inner.shape[0] > 0 else np.unique(self._spaces[1].vertices()))[:1]
+        return(np.union1d(fixed, self._spaces[0].size() + self._pinned))
+
+    def _new_preconditioner(self, fixed: np.ndarray) -> AbstractPrecond:
+        velocity, pressure = self._spaces
+        primal = LUPrecond() if self._preconditioner == 'lu' else AMGPrecond({'dtype': tf.float64, 'block_size': velocity.ncomp()})
+        schur  = PCDSchur(velocity, pressure, self._Form, self._open_nodes if self._open_nodes.shape[0] > 0 else None)
+        schur.set_fixed(self._pinned)
+        return(BlockPrecond(velocity.size(), primal, schur))
+
+    def set_initial_condition(self, velocity, time: float = 0.0):
+        """ set_initial_condition(velocity,time): an array (nnodes,ncomp) on the nodes of
+            space(), or a function of their position (n,3) that returns it """
+        self._require_ready()
+        u          = velocity(self._spaces[0].coordinates()) if callable(velocity) else velocity
+        U          = np.zeros((self._Assembler.size(), 1))
+        U[:self._spaces[0].size(), 0] = np.asarray(u, dtype=np.float64).ravel()
+        self._U    = tf.constant(U)
+        self._Uold = None
+        self._time = time
+
+    def _with_imposed(self, U: tf.Tensor, time: float) -> tf.Tensor:
+        dofs, values  = self._imposed_values(time, 1.0)
+        U             = U.numpy().copy()
+        U[dofs, 0]    = values
+        U[self._spaces[0].size() + self._pinned] = 0.0
+        return(tf.constant(U))
+
+    def step(self) -> bool:
+        """ step() advances the flow by dt; returns False, and keeps the present state,
+            if the nonlinear solver does not converge """
+        self._require_ready()
+        order = 1 if self._Uold is None else self._time_order
+        self._Form.set_time_scheme(self._dt, order)
+        self._Form.set_time(self._time + self._dt)
+        self._Assembler.set_old_states([self._U] if order == 1 else [self._U, self._Uold])
+        guess = self._U if self._Uold is None else 2.0 * self._U - self._Uold
+        new   = self._NonlinearSolver.solve(self._with_imposed(guess, self._time + self._dt))
+        if not self._NonlinearSolver.converged():
+            return(False)
+        self._Uold, self._U = self._U, new
+        self._time         += self._dt
+        return(True)
+
+    def solve_steady(self) -> bool:
+        """ solve_steady() finds the steady flow from the present state. Newton
+            converges only near the solution when the Reynolds number is high: after
+            a failure the problem is solved with a larger viscosity first. """
+        self._require_ready()
+        self._Form.set_time_scheme(1.0, 0)
+        self._Form.set_time(self._time)
+        self._Assembler.set_old_states([])
+        self._Uold = None
+        # the Jacobian changes too much between two iterations to keep the factors
+        growth = self._NonlinearSolver.precond_growth()
+        self._NonlinearSolver.set_precond_growth(0.0)
+        try:
+            return(self._continuation())
+        finally:
+            self._NonlinearSolver.set_precond_growth(growth)
+
+    def _continuation(self) -> bool:
+        """ the steady flow at viscosity mu, through larger ones when needed """
+        target, mu = self._mu, self._mu
+        done       = None
+        ratio      = 4.0
+        for _ in range(30):
+            self._Form.set_mu(mu)
+            new = self._NonlinearSolver.solve(self._with_imposed(self._U, self._time))
+            if self._NonlinearSolver.converged():
+                self._U = new
+                if mu == target:
+                    return(True)
+                done = mu
+                mu   = max(target, mu / ratio)
+            elif done is None:
+                if mu == 0.0:
+                    break
+                mu *= ratio
+            else:
+                ratio = np.sqrt(ratio)
+                mu    = max(target, done / ratio)
+                if ratio < 1.02:
+                    break
+        self._Form.set_mu(target)
+        print('WARNING: NavierStokesSolver found no steady flow at viscosity {}'.format(target))
+        return(False)
+
+    # ---- results ------------------------------------------------------------
+    def ctime(self) -> float:
+        """ ctime() returns the time of the present state """
+        return(self._time)
+
+    def velocity(self) -> np.ndarray:
+        """ velocity() returns the velocity at the nodes of space() """
+        return(self.field(0))
+
+    def pressure(self) -> np.ndarray:
+        """ pressure() returns the pressure at the mesh points """
+        return(self.field(1)[:, 0])
+
+    def Form(self) -> NavierStokesForm:
+        """ Form() returns the equations """
+        return(self._Form)
+
+    def kinetic_energy(self) -> float:
+        """ kinetic_energy() returns the integral of rho/2 |u|^2 """
+        return(self._Assembler.integrate(lambda fields: 0.5 * self._rho * tf.reduce_sum(fields[0][0]**2, axis=-1), self._U))

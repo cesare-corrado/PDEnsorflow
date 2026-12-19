@@ -1,0 +1,205 @@
+#!/usr/bin/env python
+"""
+    Tier-1 unit test for gpuSolve.physics.fluids.
+
+    Copyright 2022-2023 Cesare Corrado (c.corrado@imperial.ac.uk)
+"""
+import os
+os.environ.setdefault('TF_CPP_MIN_LOG_LEVEL', '2')
+
+import numpy as np
+import scipy.sparse.linalg as spla
+import tensorflow as tf
+import pytest
+
+from nonlinear_helpers import cube_mesh, newton_order, scipy_jacobian
+from gpuSolve.entities.boxmesh import box_mesh
+from gpuSolve.entities.functionspace import FunctionSpace
+from gpuSolve.matrices.nonlinearAssembler import NonlinearAssembler
+from gpuSolve.matrices.referenceElement import quadrature, shape_functions
+from gpuSolve.physics.fluids import NavierStokesForm, SlipWall
+
+
+def _problem(mesh, form, **config):
+    dim    = {'Trias': 2, 'Tetras': 3}[list(mesh.Elems())[0]]
+    spaces = [FunctionSpace(mesh, {'order': 2, 'ncomp': dim}), FunctionSpace(mesh, {'order': 1})]
+    form.set_element_size(np.full(spaces[0].vertices().shape[0], 0.2))
+    return(NonlinearAssembler(spaces, form, {'quad_degree': 5, **config}))
+
+
+def _newton(problem, U, toll=1.0e-11, maxiter=15):
+    norms = []
+    for _ in range(maxiter):
+        R = problem.residual(U).numpy()
+        norms.append(np.linalg.norm(R))
+        if norms[-1] < toll:
+            return(U, norms)
+        U = U - spla.spsolve(scipy_jacobian(problem, U).tocsc(), R)[:, None]
+    raise AssertionError(norms)
+
+
+@pytest.mark.parametrize('dim', [2, 3])
+@pytest.mark.parametrize('config', [{'mu': 0.3}, {'mu': 0.0, 'cs': 0.4, 'graddiv': 0.7},
+                                    {'mu': 0.2, 'rho': 2.0, 'skew': False, 'symmetric_stress': False}],
+                         ids=['viscous', 'euler', 'plain'])
+def test_jacobian(dim, config):
+    form    = NavierStokesForm(config)
+    problem = _problem(cube_mesh(dim, 2, distort=0.03), form)
+    problem.add_boundary_form(SlipWall(3.0, form.rho()), lambda x: x[:, 0] > 1.0 - 1.0e-9)
+    rng     = np.random.default_rng(0)
+    U, V, A, B = rng.standard_normal((4, problem.size(), 1))
+    form.set_time_scheme(0.1, 2)
+    problem.set_old_states([A, B])
+    JV      = scipy_jacobian(problem, U) @ V
+    h       = 1.0e-6
+    diff    = (problem.residual(U + h * V).numpy() - problem.residual(U - h * V).numpy()) / (2.0 * h)
+    assert np.abs(JV - diff).max() < 1.0e-7 * np.abs(diff).max()
+
+
+def test_smagorinsky_at_rest_is_finite():
+    problem = _problem(cube_mesh(2, 2), NavierStokesForm({'mu': 0.0, 'cs': 0.1}))
+    assert np.all(np.isfinite(scipy_jacobian(problem, np.zeros((problem.size(), 1))).data))
+
+
+@pytest.mark.parametrize('dim', [2, 3])
+def test_convection_conserves_the_energy(dim):
+    """u . convection(u) = 0 for ANY velocity whose normal component is 0 on the
+    boundary (skew form), also one that is not free of divergence; and with the
+    slip wall for a velocity that crosses it. Not so without the skew term."""
+    mesh = cube_mesh(dim, 2, distort=0.03)
+    rng  = np.random.default_rng(1)
+    work = {}
+    for skew in (True, False):
+        problem = _problem(mesh, NavierStokesForm({'mu': 0.0, 'skew': skew}), **{'quad_degree': 8})
+        space   = problem.spaces()[0]
+        U       = np.zeros((problem.size(), 1))
+        U[:problem.offsets()[1]] = rng.standard_normal((problem.offsets()[1], 1))
+        if skew:
+            problem.add_boundary_form(SlipWall(0.0))
+            work['leaking'] = float(tf.reduce_sum(problem.residual(U) * U))
+            problem = _problem(mesh, NavierStokesForm({'mu': 0.0}), **{'quad_degree': 8})
+        U[space.dofs(space.boundary_nodes())] = 0.0
+        work[skew] = float(tf.reduce_sum(problem.residual(U) * U))
+    assert abs(work[True]) < 1.0e-12 and abs(work['leaking']) < 1.0e-11 and abs(work[False]) > 1.0e-4, work
+
+
+def test_poiseuille_flow_is_exact():
+    """The parabolic profile and the linear pressure are in the Taylor-Hood space."""
+    mesh    = box_mesh((6, 3), (2.0, 1.0))
+    problem = _problem(mesh, NavierStokesForm({'mu': 0.1, 'rho': 2.0, 'symmetric_stress': False}))
+    vel, pr = problem.spaces()
+    x       = vel.coordinates()
+    exact   = np.stack([x[:, 1] * (1.0 - x[:, 1]), np.zeros(x.shape[0])], axis=1)
+    fixed   = vel.dofs(vel.boundary_nodes(lambda c: c[:, 0] < 2.0 - 1.0e-9))
+    problem.set_fixed_dofs(fixed)
+    U       = np.zeros((problem.size(), 1))
+    U[fixed, 0] = exact.ravel()[fixed]
+    U, _    = _newton(problem, U)
+    np.testing.assert_allclose(U[:problem.offsets()[1], 0], exact.ravel(), atol=1.0e-12)
+    # dp/dx = -2 mu, zero at the outlet
+    np.testing.assert_allclose(U[problem.offsets()[1]:, 0], 0.2 * (2.0 - pr.coordinates()[:, 0]), atol=1.0e-11)
+
+
+class _Manufactured(NavierStokesForm):
+    """Divergence-free velocity and the force that makes it a solution, from
+    automatic differentiation. Time enters as a factor."""
+    @staticmethod
+    def exact(x, t):
+        a, b = 2.0 * x[..., 0] + 0.3, 2.0 * x[..., 1] + 0.1
+        g    = 1.0 + tf.sin(t)
+        if x.shape[-1] == 2:
+            return(g * tf.stack([tf.sin(a) * tf.cos(b), -tf.cos(a) * tf.sin(b)], axis=-1), g * tf.cos(a + b)[..., None])
+        c = 2.0 * x[..., 2]
+        return(g * tf.stack([tf.sin(a) * tf.cos(b) * tf.cos(c), tf.cos(a) * tf.sin(b) * tf.cos(c),
+                             -2.0 * tf.cos(a) * tf.cos(b) * tf.sin(c)], axis=-1)
+               + 0.0 * x, g * tf.cos(a + b + c)[..., None])
+
+    def body_force(self, x, params):
+        dim  = x.shape[-1]
+        flat = tf.reshape(x, (-1, dim))
+        t    = params['time']
+        with tf.GradientTape(persistent=True) as outer:
+            outer.watch(flat)
+            with tf.GradientTape(persistent=True) as inner:
+                inner.watch(flat)
+                u, p = self.exact(flat, t)
+            du = inner.batch_jacobian(u, flat)
+            dp = inner.gradient(p, flat)
+        lap    = tf.einsum('nijj->ni', outer.batch_jacobian(du, flat))
+        # (1 + sin t)' / (1 + sin t) u
+        dudt   = tf.cos(t) / (1.0 + tf.sin(t)) * u if self._a0 != 0.0 else 0.0
+        return(tf.reshape(self._rho * (dudt + tf.linalg.matvec(du, u)) - self._mu * lap + dp, tf.shape(x)))
+
+
+def _errors(problem, U, time):
+    vel, pr = problem.spaces()
+    dim     = vel.ncomp()
+    x, _    = quadrature(vel.elemtype(), 5)
+    N, Nv   = [shape_functions(vel.elemtype(), k, x)[0] for k in (2, 1)]
+    xq      = np.einsum('qa,eaJ->eqJ', Nv, vel.coordinates()[vel.vertices()][:, :, :dim])
+    u, p    = _Manufactured.exact(tf.constant(xq), tf.constant(time, tf.float64))
+    n       = problem.offsets()[1]
+    uq      = np.einsum('qa,eai->eqi', N, U[:n].reshape(-1, dim)[vel.element_nodes()])
+    pq      = np.einsum('qa,ea->eq', Nv, U[n:, 0][pr.element_nodes()]) - p[..., 0]
+    dx      = np.asarray(problem._groups[0]['arrays']['wdx'])
+    # the pressure is defined up to a constant, set here by the error of one node
+    pq      = pq - np.sum(dx * pq) / np.sum(dx)
+    return(np.sqrt(np.sum(dx[..., None] * (uq - u)**2)), np.sqrt(np.sum(dx * pq**2)))
+
+
+def _exact_vector(problem, time):
+    vel, pr = problem.spaces()
+    t       = tf.constant(time, tf.float64)
+    u       = _Manufactured.exact(tf.constant(vel.coordinates()[:, :vel.ncomp()]), t)[0]
+    p       = _Manufactured.exact(tf.constant(pr.coordinates()[:, :vel.ncomp()]), t)[1]
+    return(np.concatenate([np.ravel(u), np.ravel(p)])[:, None])
+
+
+@pytest.mark.parametrize('dim,sizes,mu', [(2, (6, 12), 0.05), (3, (2, 4), 0.2)])
+def test_steady_convergence(dim, sizes, mu):
+    """Velocity h^3, pressure h^2, quadratic Newton."""
+    err = []
+    for n in sizes:
+        problem = _problem(cube_mesh(dim, n, distort=0.03), _Manufactured({'mu': mu, 'rho': 1.5}))
+        vel     = problem.spaces()[0]
+        exact   = _exact_vector(problem, 0.0)
+        # the velocity on the whole boundary leaves the pressure free: fix one value
+        fixed   = np.append(vel.dofs(vel.boundary_nodes()), problem.offsets()[1])
+        problem.set_fixed_dofs(fixed)
+        U        = np.zeros_like(exact)
+        U[fixed] = exact[fixed]
+        U, norms = _newton(problem, U)
+        # a linear method gives 1; few iterations before the round-off here
+        assert newton_order(norms) > 1.5, norms
+        err.append(_errors(problem, U, 0.0))
+    rate = np.log2(np.array(err[0]) / np.array(err[1]))
+    print('dim {}: errors {} rates {}'.format(dim, err, rate))
+    assert rate[0] > 2.6 and rate[1] > 1.6
+
+
+@pytest.mark.parametrize('order,expect', [(1, 1.0), (2, 2.0)])
+def test_time_convergence(order, expect):
+    """BDF1 and BDF2 against the exact solution at t = 1, on a mesh fine enough
+    for the error in time to dominate."""
+    form    = _Manufactured({'mu': 0.1})
+    problem = _problem(cube_mesh(2, 10), form)
+    vel     = problem.spaces()[0]
+    fixed   = np.append(vel.dofs(vel.boundary_nodes()), problem.offsets()[1])
+    problem.set_fixed_dofs(fixed)
+    err     = []
+    for nt in (4, 8):
+        dt     = 1.0 / nt
+        U, Old = _exact_vector(problem, 0.0), _exact_vector(problem, -dt)
+        form.set_time_scheme(dt, order)
+        for k in range(nt):
+            t        = (k + 1) * dt
+            form.set_time(t)
+            problem.set_old_states([U, Old][:order])
+            exact    = _exact_vector(problem, t)
+            new      = U.copy()
+            new[fixed] = exact[fixed]
+            new, _   = _newton(problem, new, 1.0e-10)
+            U, Old   = new, U
+        err.append(_errors(problem, U, 1.0)[0])
+    print('order', order, 'errors', err, 'rate', np.log2(err[0] / err[1]))
+    assert abs(np.log2(err[0] / err[1]) - expect) < 0.35

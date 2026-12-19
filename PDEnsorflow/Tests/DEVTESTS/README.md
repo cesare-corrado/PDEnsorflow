@@ -13,6 +13,25 @@ relative tolerance 1e-4): 62,500 unknowns, 651 iterations, 1.36 s in float64
 (SciPy on the CPU: 651 iterations, 2.26 s); 1,000,000 unknowns, 2238
 iterations, 13.6 s in float64 and 7.3 s in float32.
 
+## Nonlinear
+`nonlinear_scaling.py` times every part of a nonlinear solve: an incompressible neo-Hooke block
+(elasticity) and one time step of the flow in a 3D lid-driven cavity, P2-P1 tetrahedra, float64,
+multigrid preconditioner. It needs an **idle** machine.
+
+**Time and device memory of a nonlinear solve, RTX A2000 (12 GB) against a 24-core CPU**
+
+| Problem | Unknowns | Jacobian | Newton iterations | GMRES iterations, largest | Solve, GPU | Solve, CPU | Peak memory, GPU |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Block  |  15,468 | 0.10 s | 4 | 20 |  2.2 s |  3.2 s | 0.3 GB |
+| Block  | 112,724 | 0.66 s | 4 | 22 |  8.3 s | 14.0 s | 1.0 GB |
+| Block  | 368,572 | 2.24 s | 4 | 23 | 25.8 s | not run | 3.4 GB |
+| Block  | 859,812 | 5.60 s | 4 | 24 | 61.5 s | not run | 7.9 GB |
+| Cavity |  15,468 | 0.07 s | 3 | 37 |  2.4 s |  3.7 s | 0.4 GB |
+| Cavity | 112,724 | 0.51 s | 3 | 43 |  6.9 s | 14.7 s | 1.2 GB |
+| Cavity | 368,572 | 1.74 s | 3 | 43 | 19.9 s | not run | 4.3 GB |
+
+The cavity with 859,812 unknowns does not fit the 12 GB card.
+
 ## ionic
 Single-cell 100-beat pacing test for the ionic models (Fenton4v, ModifiedMS2v, CourtemancheRamirezNattel, TenTusscherPanfilov). Saves the last beat trace as numpy arrays. `tomek.py` paces the Tomek model (ENDO, EPI, MCELL) and can compare the last beat with the reference single-cell tool. `singlecell_vs_bench.py` compares the `singlecell` executable with the reference single-cell tool on every shared model, and swaps state files between the two.
 

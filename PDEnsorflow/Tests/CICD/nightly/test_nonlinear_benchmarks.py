@@ -1,11 +1,13 @@
 #!/usr/bin/env python
 """
-    Tier-2 nightly GPU regression for the nonlinear problems: the bending of a
-    beam of myocardium.
+    Tier-2 nightly GPU regression for the nonlinear problems: the flow around a
+    cylinder against published values, and the bending of a beam of myocardium.
 
-    The unit tests check orders of convergence on small meshes; this one runs the
+    The unit tests check orders of convergence on small meshes; these two run the
     whole chain (assembly, Newton, GMRES, block preconditioner) at a useful size.
 
+      * Cylinder (Tests/FEM/NavierStokes/cylinder.py): drag, lift and pressure
+        difference of the benchmark 2D-1 of Schafer and Turek.
       * Beam (Tests/FEM/Elasticity/beam.py): problem 1 of Land et al. (2015). That
         paper gives its results in figures only, so the number checked is this
         library's own converged value. The equations were checked apart, once:
@@ -24,11 +26,22 @@ import numpy as np
 import pytest
 
 FEM = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'FEM')
+sys.path.insert(0, os.path.join(FEM, 'NavierStokes'))
 sys.path.insert(0, os.path.join(FEM, 'Elasticity'))
 
 from beam import beam
+from cylinder import REFERENCE, cylinder
 
 pytestmark = [pytest.mark.nightly, pytest.mark.gpu]
+
+
+def test_flow_around_a_cylinder():
+    result = cylinder(32)
+    error  = {name: abs(result[name] / exact - 1.0) for name, exact in REFERENCE.items()}
+    print(error, result['solver'].NonlinearSolver().linear_history())
+    assert error['drag'] < 1.0e-3 and error['lift'] < 1.0e-2 and error['dp'] < 1.0e-3
+    # the preconditioner does not depend on the mesh
+    assert max(result['solver'].NonlinearSolver().linear_history()) < 100
 
 
 def test_bending_of_a_beam():

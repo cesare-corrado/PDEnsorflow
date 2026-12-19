@@ -66,8 +66,13 @@ line searches, reported failures, inexact solves and reuse of the preconditioner
 Stress and tangent against automatic differentiation of the energy, rigid rotation,
 a block in closed form, manufactured solutions with one and two fields.
 
-### `test_nonlinear_physics.py` &mdash; `ElasticitySolver`, `BlockPrecond`
-The same beam with every solver, imposed displacements, load stepping.
+### `test_navierstokes.py` &mdash; `NavierStokesForm`, `SlipWall`
+Jacobian, conservation of the kinetic energy by the convection, Poiseuille flow,
+orders of convergence in space and in time.
+
+### `test_nonlinear_physics.py` &mdash; `ElasticitySolver`, `NavierStokesSolver`, `BlockPrecond`
+The same beam with every solver, imposed displacements, load stepping, GMRES
+iterations that do not grow with the mesh, inflow and open boundaries, Euler vortex.
 
 ### `test_matrices.py` &mdash; `gpuSolve.matrices.assemble_matrices_dict`
 Assembles the mass and stiffness matrices of uniform 1D edge meshes and checks
