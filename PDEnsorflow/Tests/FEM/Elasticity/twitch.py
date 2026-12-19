@@ -60,7 +60,7 @@ def electrics(mesh: Triangulation, duration: float) -> MonodomainSolver:
     prepacer = Prepacer({'bcl': BCL, 'beats': BEATS, 'stimdur': 1.0, 'stimstr': 60.0, 'dt': DT, 'tend': duration})
     prepacer.set_model_factory(lambda: TenTusscherPanfilov(dt=DT))
     prepacer.set_lats(np.zeros(npt))
-    # one cell and a million steps: the CPU is ten times faster than the GPU
+    # one cell and a million steps: the CPU is about 8 times faster than the GPU
     with tf.device('/CPU:0'):
         prepacer.prepace(model)
     print('cells paced for {} beats in {:.0f} s'.format(BEATS, prepacer.elapsed()), flush=True)

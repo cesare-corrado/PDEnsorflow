@@ -18,7 +18,7 @@ The paper gives its results in figures only, so there is no published number to 
 
 `twitch.py`: a slab of 10 x 4 x 2 mm, held at one end. The action potential travels along the fibres, the calcium of every cell (ten Tusscher-Panfilov, after 20 beats at 1 Hz) drives the tension of Land et al. (2017), and the slab shortens. Incompressible Guccione material, 19,764 unknowns. The deformation does not act on the cells.
 
-Usage: `python twitch.py [duration (ms)] [mechanical step (ms)]`. With the default values (300 and 2) it takes about 7 minutes on an RTX A2000: 107 s to pace the cell (on the CPU, which is ten times faster there), 99 s for the electrical steps and 186 s for 150 equilibria.
+Usage: `python twitch.py [duration (ms)] [mechanical step (ms)]`. With the default values (300 and 2) it takes about 7 minutes on an RTX A2000: 107 s to pace the cell (on the CPU, which is about 8 times faster there), 99 s for the electrical steps and 186 s for 150 equilibria.
 
 **Largest shortening of the slab against the mechanical time step**
 
