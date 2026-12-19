@@ -23,14 +23,13 @@ multigrid preconditioner. It needs an **idle** machine.
 | Problem | Unknowns | Jacobian | Newton iterations | GMRES iterations, largest | Solve, GPU | Solve, CPU | Peak memory, GPU |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Block  |  15,468 | 0.10 s | 4 | 20 |  2.2 s |  3.2 s | 0.3 GB |
-| Block  | 112,724 | 0.66 s | 4 | 22 |  8.3 s | 14.0 s | 1.0 GB |
-| Block  | 368,572 | 2.24 s | 4 | 23 | 25.8 s | not run | 3.4 GB |
-| Block  | 859,812 | 5.60 s | 4 | 24 | 61.5 s | not run | 7.9 GB |
-| Cavity |  15,468 | 0.07 s | 3 | 37 |  2.4 s |  3.7 s | 0.4 GB |
-| Cavity | 112,724 | 0.51 s | 3 | 43 |  6.9 s | 14.7 s | 1.2 GB |
-| Cavity | 368,572 | 1.74 s | 3 | 43 | 19.9 s | not run | 4.3 GB |
-
-The cavity with 859,812 unknowns does not fit the 12 GB card.
+| Block  | 112,724 | 0.67 s | 4 | 22 |  8.3 s | 14.0 s | 0.9 GB |
+| Block  | 368,572 | 2.25 s | 4 | 23 | 25.9 s | not run | 2.8 GB |
+| Block  | 859,812 | 5.83 s | 4 | 24 | 61.2 s | not run | 6.6 GB |
+| Cavity |  15,468 | 0.07 s | 3 | 37 |  2.4 s |  3.7 s | 0.3 GB |
+| Cavity | 112,724 | 0.52 s | 3 | 43 |  6.9 s | 14.7 s | 0.9 GB |
+| Cavity | 368,572 | 1.75 s | 3 | 43 | 19.9 s | not run | 2.3 GB |
+| Cavity | 859,812 | 4.76 s | 4 | 50 | 53.0 s | not run | 5.3 GB |
 
 ## ionic
 Single-cell 100-beat pacing test for the ionic models (Fenton4v, ModifiedMS2v, CourtemancheRamirezNattel, TenTusscherPanfilov). Saves the last beat trace as numpy arrays. `tomek.py` paces the Tomek model (ENDO, EPI, MCELL) and can compare the last beat with the reference single-cell tool. `singlecell_vs_bench.py` compares the `singlecell` executable with the reference single-cell tool on every shared model, and swaps state files between the two.
