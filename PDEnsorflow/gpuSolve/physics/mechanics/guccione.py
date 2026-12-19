@@ -1,0 +1,79 @@
+#!/usr/bin/env python
+"""
+    Guccione: transversely isotropic exponential material of the myocardium.
+
+    J.M. Guccione, A.D. McCulloch, L.K. Waldman, "Passive material properties of
+    intact ventricular myocardium determined from a cylindrical model",
+    J. Biomech. Eng. 113 (1991).
+
+    Copyright 2022-2023 Cesare Corrado (c.corrado@imperial.ac.uk)
+"""
+import numpy as np
+import tensorflow as tf
+from gpuSolve.physics.mechanics.abstract_material import AbstractMaterial
+
+
+class Guccione(AbstractMaterial):
+    """
+    Class Guccione
+    W = c/2 (exp Q - 1), Ebar = (Cbar - I)/2, f the direction of the fibre:
+        Q = bf Eff^2 + bt (Ess^2 + Enn^2 + 2 Esn^2) + 2 bfs (Efs^2 + Efn^2)
+    Q = Ebar : A(Ebar), and with M = f x f the operator A needs no sheet direction:
+        A(E) = bt E + (bfs - bt) (M E + E M) + (bf - 2 bfs + bt) (E : M) M
+    fibres holds one vector per element, e.g. Domain().Fibres().
+    """
+
+    def __init__(self, config: dict = None):
+        self._c : float             = 0.876
+        self._bf : float            = 18.48
+        self._bt : float            = 3.58
+        self._bfs : float           = 1.627
+        self._fibres : np.ndarray   = None
+        super().__init__(config)
+        if self._fibres is None:
+            raise ValueError('Guccione: one fibre direction per element is required')
+        fibres = np.asarray(self._fibres, dtype=np.float64)
+        length = np.linalg.norm(fibres, axis=1, keepdims=True)
+        if np.any(length == 0.0):
+            raise ValueError('Guccione: a fibre has length zero')
+        self._fibres = fibres / length
+
+    def element_data(self) -> dict:
+        return({'fibre': self._fibres})
+
+    def _operator(self, E: tf.Tensor, M: tf.Tensor) -> tf.Tensor:
+        ME = tf.linalg.matmul(M, E)
+        EM = tf.reduce_sum(E * M, axis=(-2, -1), keepdims=True)
+        return(self._bt * E + (self._bfs - self._bt) * (ME + tf.linalg.matrix_transpose(ME))
+               + (self._bf - 2.0 * self._bfs + self._bt) * EM * M)
+
+    def _strain(self, Cbar: tf.Tensor, data: dict) -> tuple:
+        eye = tf.eye(3, dtype=Cbar.dtype)
+        E   = 0.5 * (Cbar - eye)
+        M   = tf.einsum('eA,eB->eAB', data['fibre'], data['fibre'])[:, None] * tf.ones_like(E)
+        AE  = self._operator(E, M)
+        return(M, AE, tf.reduce_sum(E * AE, axis=(-2, -1)))
+
+    def energy(self, Cbar: tf.Tensor, data: dict) -> tf.Tensor:
+        _, _, Q = self._strain(Cbar, data)
+        return(0.5 * self._c * (tf.exp(Q) - 1.0))
+
+    def derivatives(self, Cbar: tf.Tensor, data: dict, second: bool) -> tuple:
+        # 2 d/dCbar = d/dEbar
+        M, AE, Q = self._strain(Cbar, data)
+        scale    = (self._c * tf.exp(Q))[..., None, None]
+        if not second:
+            return(scale * AE, None)
+        eye  = tf.eye(3, dtype=Cbar.dtype)
+        unit = 0.5 * (tf.einsum('AC,BD->ABCD', eye, eye) + tf.einsum('AD,BC->ABCD', eye, eye))
+        MI   = tf.einsum('eqAC,BD->eqABCD', M, eye)
+        # symmetric part of M E + E M in both pairs of indices
+        MI   = 0.5 * (MI + tf.transpose(MI, (0, 1, 2, 3, 5, 4)))
+        MI   = MI + tf.transpose(MI, (0, 1, 3, 2, 4, 5))
+        A    = (self._bt * unit + (self._bfs - self._bt) * MI
+                + (self._bf - 2.0 * self._bfs + self._bt) * tf.einsum('eqAB,eqCD->eqABCD', M, M))
+        return(scale * AE, scale[..., None, None] * (A + 2.0 * tf.einsum('eqAB,eqCD->eqABCD', AE, AE)))
+
+    def shear_modulus(self) -> float:
+        # W is c/2 A for small strains, mu E:E for an isotropic material
+        return(0.5 * self._c * max(self._bt, self._bfs, self._bf))

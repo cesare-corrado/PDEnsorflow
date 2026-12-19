@@ -62,6 +62,13 @@ imposed values), and orders of convergence to a manufactured solution in 1D, 2D 
 Order of convergence, `Broyden` against its textbook formula with a dense matrix,
 line searches, reported failures, inexact solves and reuse of the preconditioner.
 
+### `test_hyperelasticity.py` &mdash; materials, `HyperelasticForm`, `PressureLoad`
+Stress and tangent against automatic differentiation of the energy, rigid rotation,
+a block in closed form, manufactured solutions with one and two fields.
+
+### `test_nonlinear_physics.py` &mdash; `ElasticitySolver`, `BlockPrecond`
+The same beam with every solver, imposed displacements, load stepping.
+
 ### `test_matrices.py` &mdash; `gpuSolve.matrices.assemble_matrices_dict`
 Assembles the mass and stiffness matrices of uniform 1D edge meshes and checks
 them entry by entry against their closed tridiagonal forms, plus symmetry,
