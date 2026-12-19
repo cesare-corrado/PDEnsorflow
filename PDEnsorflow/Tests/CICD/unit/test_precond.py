@@ -264,7 +264,8 @@ def test_conjugate_gradient_uses_an_updated_preconditioner(name, graph):
     assert again == fresh
 
 
-def test_lu_solves_in_one_iteration():
+@pytest.mark.parametrize('symmetric', [False, True])
+def test_lu_solves_in_one_iteration(symmetric):
     """Non-symmetric and saddle-point matrices; the factors of a nearby matrix
     remain a good preconditioner."""
     rng = np.random.default_rng(3)
@@ -272,7 +273,7 @@ def test_lu_solves_in_one_iteration():
     G   = sp.csr_matrix(rng.standard_normal((20, 144)))
     for A in (K.tocsr(), sp.bmat([[K, G.T], [G, None]]).tocsr()):
         b     = _rhs(A.shape[0])
-        lu    = _build(LUPrecond(), A)
+        lu    = _build(LUPrecond({'symmetric_pattern': symmetric}), A)
         x, it = _solve(A, lu, b, rel=1.0e-10)
         assert it == 1
         np.testing.assert_allclose(x[:, 0], spla.spsolve(A.tocsc(), b), rtol=1.0e-7, atol=1.0e-9)

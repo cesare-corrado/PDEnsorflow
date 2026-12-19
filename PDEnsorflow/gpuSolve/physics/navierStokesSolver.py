@@ -27,10 +27,19 @@ class NavierStokesSolver(NonlinearPhysics):
     The default preconditioner, 'amg', suits the time steps: the iterations do not
     grow with the mesh. It fails for a steady flow where convection dominates
     (Reynolds 500 in a cavity): use 'lu', or advance in time to the steady state.
+    'lu' factorises the velocity block only. Around an obstacle in a much larger
+    domain both fail, for a steady flow and for time steps in which the fluid
+    crosses many of the smallest cells. 'direct' factorises the whole matrix, on
+    the host: one iteration per solve, for 2D problems.
 
     A boundary without a condition is open: its normal stress is zero. If there
     is none, the pressure is defined up to a constant, and this class sets it to
     zero at one inner mesh point.
+
+    The fluid must not enter through an open boundary: the steady problem can then
+    have no solution, and Newton wanders at a small residual. Around an obstacle,
+    impose the velocity also where the stream runs along the boundary. There start
+    from the stream (set_initial_condition): from a fluid at rest Newton fails.
 
     Example: the lid-driven cavity at Reynolds 100
         solver = NavierStokesSolver({'mu': 0.01})
@@ -116,6 +125,8 @@ class NavierStokesSolver(NonlinearPhysics):
         return(np.union1d(fixed, self._spaces[0].size() + self._pinned))
 
     def _new_preconditioner(self, fixed: np.ndarray) -> AbstractPrecond:
+        if self._preconditioner == 'direct':
+            return(LUPrecond({'symmetric_pattern': True}))
         velocity, pressure = self._spaces
         primal = LUPrecond() if self._preconditioner == 'lu' else AMGPrecond({'dtype': tf.float64, 'block_size': velocity.ncomp()})
         schur  = PCDSchur(velocity, pressure, self._Form, self._open_nodes if self._open_nodes.shape[0] > 0 else None)
