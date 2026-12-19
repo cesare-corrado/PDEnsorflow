@@ -9,6 +9,9 @@ class AbstractPrecond(metaclass=ABCMeta):
     This class implements the abstract class for a generic preconditioner.
     Each derived preconditioners must implement:
     * build_preconditioner(I,J,V,msize): to build the preconditioner from the system matrix (in coo format)
+    It can also implement:
+    * update_preconditioner(I,J,V,msize): to adapt it to new values of the same matrix pattern
+    and it must implement:
     * solve_precond_system(residual) to apply the preconditioner to the residual and return the preconditioned residual
     
     """
@@ -16,6 +19,23 @@ class AbstractPrecond(metaclass=ABCMeta):
     def build_preconditioner(self, I: np.ndarray, J: np.ndarray, V: np.ndarray, msize: int):
         """
         build_preconditioner(I,V,V,msize): builds the preconditioner from the matrix in sparse coo form
+        """
+        pass
+
+    def update_preconditioner(self, I: np.ndarray, J: np.ndarray, V: np.ndarray, msize: int):
+        """
+        update_preconditioner(I,J,V,msize): adapts the preconditioner to new values of a matrix
+        with the same sparsity pattern, as a Newton iteration produces. By default it is built
+        again; a preconditioner with an expensive set-up can keep the part that depends on the
+        pattern only.
+        """
+        self.build_preconditioner(I, J, V, msize)
+
+    def set_state(self, U: tf.Tensor):
+        """
+        set_state(U): receives the solution at which a nonlinear solver assembled the matrix,
+        before the preconditioner is built or updated. Only a preconditioner that assembles
+        an operator of its own needs it.
         """
         pass
 
