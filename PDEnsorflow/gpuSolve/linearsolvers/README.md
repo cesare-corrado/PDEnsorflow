@@ -72,6 +72,16 @@ GMRES iterations to a relative residual of 1e-8:
 | 3D elasticity, Poisson ratio 0.3 |  107,811 |  >1500 |  12 |
 | 3D elasticity, Poisson ratio 0.45 | 107,811 |  >1500 |  29 |
 
+### Saddle-point matrices
+A mixed problem (displacement or velocity, and pressure) has a zero block on the diagonal:
+Jacobi and multigrid cannot be used on the whole matrix. `BlockPrecond(split, primal, schur)` solves
+with the upper triangle of the block factorisation; `primal` is a preconditioner of the first
+block (`AMGPrecond` or `LUPrecond`) and `schur` one of the pressure:
+
+* `MassSchur`: scaled mass matrix of the pressure, for a solid or a Stokes flow.
+
+Incompressible neo-Hooke block: 20 to 25 GMRES iterations from 2,312 to 49,072 unknowns with `AMGPrecond`.
+
 ### Which preconditioner for a heat step with `ConjGrad`
 AMG and LU work with both loops of `ConjGrad`. For the matrix `M + 0.5 dt D K` of a
 heat or monodomain step **Jacobi stays the right choice while `dt` is small**: the mass

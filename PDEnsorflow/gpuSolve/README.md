@@ -10,6 +10,6 @@ This is the main directory of the PDEnsorflow library and contains the submodule
 * The ionic models (`ionic`)
 * The linear solvers and their preconditioners (`linearsolvers`)
 * The nonlinear solvers, Newton and Broyden (`nonlinearsolvers`)
-* The physics: heat, monodomain (`physics`)
+* The physics: heat, monodomain, nonlinear elasticity (`physics`)
 
 

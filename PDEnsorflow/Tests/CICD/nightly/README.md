@@ -26,6 +26,9 @@ conda run -n <gpu-env> python -m pytest PDEnsorflow/Tests/CICD/unit PDEnsorflow/
 - `test_assembly_memory.py` &mdash; device memory of the assembly of a Jacobian
   on 196,608 second-order tetrahedra: the peak must follow the entries of the
   matrix, not those of the elements. Marked `nightly` + `gpu`.
+- `test_nonlinear_benchmarks.py` &mdash; a nonlinear problem at a useful size: the
+  bending of a beam of myocardium against this library's converged value. Marked
+  `nightly` + `gpu`.
 - `test_mms_2d_regression.py` &mdash; 2-D modified Mitchell-Schaeffer monodomain
   regression on the real `Tests/data/triangulated_square.pkl` sheet (63001 nodes,
   RCM renumbering). A planar front is launched at one edge; two tests share a

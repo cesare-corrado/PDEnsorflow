@@ -13,10 +13,12 @@ from tensorflow.python.ops.linalg.sparse.sparse_csr_matrix_ops import CSRSparseM
 import pytest
 
 from nonlinear_helpers import NonlinearDiffusion, cube_mesh, newton_order
+from gpuSolve.entities.boxmesh import box_mesh
 from gpuSolve.entities.functionspace import FunctionSpace
 from gpuSolve.linearsolvers import AMGPrecond, GMRES, JacobiPrecond, LUPrecond
 from gpuSolve.matrices.nonlinearAssembler import NonlinearAssembler
 from gpuSolve.nonlinearsolvers import Broyden, Newton
+from gpuSolve.physics.mechanics import HyperelasticForm, NeoHooke, PressureLoad
 
 
 class _Algebraic:
@@ -203,3 +205,23 @@ def test_solver_can_be_used_again():
     U2 = s.solve(U0 + 0.5 * (U1 - U0))
     assert s.converged() and s.niters() <= n1
     np.testing.assert_allclose(U1.numpy(), U2.numpy(), atol=1.0e-6)
+
+
+def test_energy_line_search_on_a_bending_beam():
+    """The residual of a slender body grows before it converges: a criterion on
+    its norm cuts every step."""
+    mesh  = box_mesh((10, 1), (10.0, 1.0))
+    space = FunctionSpace(mesh, {'order': 2, 'ncomp': 2})
+    press = FunctionSpace(mesh, {'order': 1})
+    count = {}
+    for criterion in ('energy', 'residual'):
+        problem = NonlinearAssembler([space, press], HyperelasticForm(NeoHooke({'mu': 10.0}), {'kappa': 50.0, 'mixed': True}))
+        problem.add_boundary_form(PressureLoad(0.01), lambda x: x[:, 1] < 1.0e-9)
+        problem.set_fixed_dofs(space.dofs(space.boundary_nodes(lambda x: x[:, 0] < 1.0e-9)))
+        s = Newton(problem, _linear(LUPrecond()), {'line_search_on': criterion, 'toll': 1.0e-10, 'toll_rel': 0.0, 'maxiter': 40})
+        U = s.solve(np.zeros((problem.size(), 1)))
+        count[criterion] = s.niters() if s.converged() else 40
+    print('bending beam', count, 'tip', U.numpy()[:space.size()].reshape(-1, 2).max(axis=0))
+    assert count['energy'] <= 10 and count['energy'] < 0.6 * count['residual'], count
+    with pytest.raises(ValueError, match='line_search_on'):
+        Newton(problem, _linear(), {'line_search_on': 'other'})
