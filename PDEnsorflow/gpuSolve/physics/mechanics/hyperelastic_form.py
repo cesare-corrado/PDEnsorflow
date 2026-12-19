@@ -8,6 +8,7 @@ import numpy as np
 import tensorflow as tf
 from gpuSolve.matrices.abstractForm import AbstractForm
 from gpuSolve.physics.mechanics.abstract_material import AbstractMaterial, sym_product
+from gpuSolve.physics.mechanics.active_stress import ActiveStress
 
 
 class HyperelasticForm(AbstractForm):
@@ -28,6 +29,8 @@ class HyperelasticForm(AbstractForm):
         kappa None is an incompressible material. Displacement of order 2 and
         pressure of order 1 are a stable pair.
 
+    An active stress, if there is one, is added to S in both.
+
     In two dimensions the strain is plane.
     """
 
@@ -41,6 +44,7 @@ class HyperelasticForm(AbstractForm):
                 if attribute[1:] in config.keys():
                     setattr(self, attribute, config[attribute[1:]])
         self._Material : AbstractMaterial = material
+        self._Active : ActiveStress    = None
         self._load : float             = 1.0
         if self._kappa is None and not self._mixed:
             raise ValueError('HyperelasticForm: an incompressible material needs the mixed formulation')
@@ -48,6 +52,14 @@ class HyperelasticForm(AbstractForm):
     def Material(self) -> AbstractMaterial:
         """ Material() returns the material """
         return(self._Material)
+
+    def set_active_stress(self, active: ActiveStress):
+        """ set_active_stress(active) adds the stress of the contracting fibres """
+        self._Active = active
+
+    def Active(self) -> ActiveStress:
+        """ Active() returns the active stress, or None """
+        return(self._Active)
 
     def kappa(self) -> float:
         """ kappa() returns the bulk modulus, None for an incompressible material """
@@ -58,10 +70,17 @@ class HyperelasticForm(AbstractForm):
         self._load = load
 
     def element_data(self) -> dict:
-        return(self._Material.element_data())
+        data = dict(self._Material.element_data())
+        if self._Active is not None:
+            data.update(self._Active.element_data())
+        return(data)
 
     def parameters(self) -> dict:
         return({'load': self._load})
+
+    def stretch(self, du: tf.Tensor, data: dict) -> tf.Tensor:
+        """ stretch(du,data) returns the stretch of the contracting fibres, shape (e,q) """
+        return(self._Active.stretch(self._kinematics(du)[1], data['active_f']))
 
     def _kinematics(self, du: tf.Tensor) -> tuple:
         """ F, C, J in three dimensions """
@@ -87,6 +106,8 @@ class HyperelasticForm(AbstractForm):
         dim        = du.shape[-1]
         F, C, J    = self._kinematics(du)
         Cinv, S, _ = self._Material.stress(C, J, data, False)
+        if self._Active is not None:
+            S      = S + self._Active.stress(C, data, False)[0]
         p          = fields[1][0][..., 0] if self._mixed else self._kappa * (J - 1.0)
         P          = tf.linalg.matmul(F, S + (p * J)[..., None, None] * Cinv)
         b          = self.body_force(x, params)
@@ -101,6 +122,9 @@ class HyperelasticForm(AbstractForm):
         dim           = du.shape[-1]
         F, C, J       = self._kinematics(du)
         Cinv, S, D    = self._Material.stress(C, J, data, True)
+        if self._Active is not None:
+            Sa, Da    = self._Active.stress(C, data, True)
+            S, D      = S + Sa, D + Da
         four          = (..., None, None, None, None)
         CiCi          = tf.einsum('eqAB,eqCD->eqABCD', Cinv, Cinv)
         if self._mixed:

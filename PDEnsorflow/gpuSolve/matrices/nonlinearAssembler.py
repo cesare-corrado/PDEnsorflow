@@ -96,13 +96,7 @@ class NonlinearAssembler:
         """ everything needed to integrate form on the given elements, all of them
             with the same quadrature points """
         elemtype = self._spaces[0].elemtype()
-        data     = {}
-        for name, value in form.element_data().items():
-            value = np.asarray(value)
-            if value.shape[0] != self._nelem:
-                raise ValueError('NonlinearAssembler: element data {} has {} rows for {} elements'.format(
-                    name, value.shape[0], self._nelem))
-            data[name] = value[elements]
+        data     = self.__element_data(form, elements)
         data.update({} if extra is None else extra)
         shapes = [shape_functions(elemtype, space.order(), points) for space in self._spaces]
         real   = lambda value: tf.constant(value, dtype=self._dtype)
@@ -116,8 +110,24 @@ class NonlinearAssembler:
                 'batch':    self.__batch_size(points.shape[0]),
                 'arrays':   {'contra': host(self._contra[elements]), 'wdx': host(wdx), 'xvert': host(self._xvert[elements]),
                              'nodes':  [space.element_nodes()[elements].astype(np.int32) for space in self._spaces],
-                             'data':   {name: host(value) if np.issubdtype(value.dtype, np.floating) else value
-                                        for name, value in data.items()}}})
+                             'data':   data}})
+
+    def __element_data(self, form: AbstractForm, elements: np.ndarray) -> dict:
+        data = {}
+        for name, value in form.element_data().items():
+            value = np.asarray(value)
+            if value.shape[0] != self._nelem:
+                raise ValueError('NonlinearAssembler: element data {} has {} rows for {} elements'.format(
+                    name, value.shape[0], self._nelem))
+            value      = value[elements]
+            data[name] = value.astype(self._dtype.as_numpy_dtype) if np.issubdtype(value.dtype, np.floating) else value
+        return(data)
+
+    def update_element_data(self):
+        """ update_element_data() reads the element data of the forms again: to call when
+            they have changed, e.g. an active tension at a new time """
+        for group in self._groups:
+            group['arrays']['data'].update(self.__element_data(group['form'], group['elements']))
 
     def __batch_size(self, nq: int) -> int:
         """ elements per batch, from the memory of the local matrices and of the
@@ -357,6 +367,26 @@ class NonlinearAssembler:
             grads  = [tf.einsum('qad,edJ->eqaJ', dN, part['contra']) for _, dN in group['shapes']]
             total += float(tf.reduce_sum(part['wdx'] * function(self._evaluate(U, group, part['nodes'], grads))))
         return(total)
+
+    def evaluate(self, function, U: tf.Tensor) -> np.ndarray:
+        """ evaluate(function,U) returns function(fields,data) at the quadrature points of
+            the elements, shape (nelements,npoints,...), with fields and data as in
+            AbstractForm """
+        U   = tf.cast(tf.convert_to_tensor(U), self._dtype)
+        out = []
+        for g, part, _ in self._batches():
+            if g > 0:
+                break
+            group = self._groups[g]
+            grads = [tf.einsum('qad,edJ->eqaJ', dN, part['contra']) for _, dN in group['shapes']]
+            out.append(function(self._evaluate(U, group, part['nodes'], grads), part['data']).numpy())
+        return(np.concatenate(out))
+
+    def interpolate(self, values: np.ndarray) -> np.ndarray:
+        """ interpolate(values) returns a quantity given at the points of the mesh at the
+            quadrature points of the elements, shape (nelements,npoints) """
+        values = np.asarray(values, dtype=np.float64).reshape(-1)
+        return(values[self._spaces[0].vertices()] @ self._groups[0]['Nvert'].numpy().T)
 
     def _find_blocks(self, U: tf.Tensor) -> list:
         """ the blocks that the forms fill, found on one element of each group """

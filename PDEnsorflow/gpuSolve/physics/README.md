@@ -41,6 +41,31 @@ solver.solve()
 u = solver.displacement()
 ```
 
+#### Active contraction
+`set_active_stress(ActiveStress(tension, {'fibres': ...}))` adds the stress of the contracting fibres to any material, and `advance(dt, calcium)` follows it in time, with one equilibrium per step and no inertia.
+
+```python
+solver.set_active_stress(ActiveStress(LandTension(), {'fibres': mesh.Fibres()}))
+for calcium in trace:            # uM, one number or one value per point of the mesh
+    solver.advance(1.0, calcium) # ms; False when there is no equilibrium
+```
+
+* `LandTension` computes the tension (kPa) from the calcium, with the human model of Land et al. (2017). `PrescribedTension` takes a known value. Another model derives from `AbstractTension`.
+* `scaling` gives the second Piola-Kirchhoff stress from the tension `T` and the stretch `l` of the fibre: `'sqrt'` (default) `T/l`, `'scaled'` `T/l^2`, `'constant'` `T`. `fractions` adds a part of the tension along the sheets and their normals. There is no fibre dispersion.
+* The tension depends on the stretch that the solver is computing. With a tension frozen during the equilibrium the contraction of a cube oscillates and fails, with steps of 2 and 0.5 ms.
+* The coupling goes one way. The deformation changes neither the conduction nor the calcium, and the calcium bound to troponin is not taken from the cell.
+* The calcium of the cell models is in mM: multiply it by 1000.
+
+**Isometric tension of `LandTension` with the calcium of three cell models, 20th beat at 1 Hz, computed with the reference single-cell tool**
+
+| Cell model | Largest calcium (uM) | Largest tension (kPa) | Time of the peak (ms) |
+| --- | ---: | ---: | ---: |
+| TenTusscherPanfilov | 0.60 | 25.4 | 87 |
+| CourtemancheRamirezNattel (atrial) | 0.75 | 63.0 | 106 |
+| Tomek | 0.38 | 2.2 | 117 |
+
+The tension is very sensitive to the calcium, so the parameters must suit the cell model (`ca50` first). The cells must also be paced: from its published initial state, TenTusscherPanfilov gives a first transient of 0.15 uM.
+
 ### NavierStokesSolver
 Sub-module `fluids`: `NavierStokesForm`, `SlipWall`, and `PCDSchur` with `InflowForm` for the preconditioner. Velocity of order 2 and pressure of order 1 (Taylor-Hood), on a fixed mesh. `step()` advances by `dt` (BDF2), `solve_steady()` finds the steady flow.
 

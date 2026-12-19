@@ -9,7 +9,7 @@ import tensorflow as tf
 from gpuSolve.entities.functionspace import FunctionSpace
 from gpuSolve.linearsolvers import AbstractPrecond, AMGPrecond, BlockPrecond, LUPrecond, MassSchur
 from gpuSolve.matrices.nonlinearAssembler import NonlinearAssembler
-from gpuSolve.physics.mechanics import AbstractMaterial, HyperelasticForm, PressureLoad
+from gpuSolve.physics.mechanics import AbstractMaterial, ActiveStress, HyperelasticForm, PressureLoad
 from gpuSolve.physics.nonlinearPhysics import NonlinearPhysics
 
 
@@ -29,6 +29,13 @@ class ElasticitySolver(NonlinearPhysics):
         solver.add_pressure(lambda x: x[:, 2] < 1.0e-9, 0.004)
         solver.solve()
         u = solver.displacement()
+
+    A contraction: advance(dt,calcium) follows the active stress in time, with one
+    equilibrium per step (no inertia)
+        active = ActiveStress(LandTension(), {'fibres': mesh.Fibres()})
+        solver.set_active_stress(active)
+        for calcium in trace:
+            solver.advance(1.0, calcium)
     """
 
     _LINE_SEARCH = 'energy'
@@ -47,14 +54,23 @@ class ElasticitySolver(NonlinearPhysics):
         super().__init__(config)
 
         self._Material : AbstractMaterial = None
+        self._Active : ActiveStress       = None
         self._Form : HyperelasticForm     = None
         self._pressures : list            = []
         self._load : float                = 0.0
         self._load_history : list         = []
+        # the solution whose stretch the active tension has received
+        self._settled : tf.Tensor         = None
 
     def set_material(self, material: AbstractMaterial):
         """ set_material(material) assigns the material """
         self._Material      = material
+        self._ready_for_run = False
+
+    def set_active_stress(self, active: ActiveStress):
+        """ set_active_stress(active) adds the stress of the contracting fibres """
+        self._Active        = active
+        self._settled       = None
         self._ready_for_run = False
 
     def add_pressure(self, select, pressure: float) -> PressureLoad:
@@ -77,6 +93,12 @@ class ElasticitySolver(NonlinearPhysics):
             self._spaces.append(FunctionSpace(self._Domain, {'order': 1}))
         self._Form      = HyperelasticForm(self._Material, {'kappa': self._kappa, 'mixed': self._mixed,
                                                             'body_force': self._body_force})
+        if self._Active is not None:
+            # at rest, without calcium, until the first call of advance
+            if self._settled is None:
+                one = np.ones((self._Active.nelem(), 1))
+                self._Active.Tension().start(0.0 * one, one)
+            self._Form.set_active_stress(self._Active)
         self._Assembler = NonlinearAssembler(self._spaces, self._Form, {'quad_degree': self._quad_degree, 'batch_mb': self._batch_mb})
         for select, load in self._pressures:
             self._Assembler.add_boundary_form(load, select)
@@ -160,10 +182,48 @@ class ElasticitySolver(NonlinearPhysics):
                     return(False)
         return(True)
 
+    def advance(self, dt: float, calcium: np.ndarray = None, load: float = None) -> bool:
+        """ advance(dt,calcium,load) advances the active tension by dt (ms) and finds the
+            new equilibrium. calcium (uM) is the one at the end of the step: a number, or
+            one value per point of the mesh. load changes the load factor. The first call
+            starts the tension at rest with that calcium. Returns False, with everything
+            back at the beginning of the step, if there is no equilibrium: try a smaller dt.
+        """
+        self._require_ready()
+        if self._Active is None:
+            raise ValueError('ElasticitySolver: no active stress; call set_active_stress')
+        tension = self._Active.Tension()
+        npt     = np.asarray(self._Domain.Pts()).shape[0]
+        points  = self._Assembler.interpolate(np.broadcast_to(np.asarray(0.0 if calcium is None else calcium).reshape(-1), npt))
+        if self._settled is None:
+            tension.start(points, self.stretch())
+        elif self._settled is not self._U:
+            # solve() was called in between
+            tension.settle(self.stretch())
+        self._settled = self._U
+        before  = (tension.state(), self._U, self._load)
+        tension.advance(dt, points)
+        self._Assembler.update_element_data()
+        if not self.solve(self._load if load is None else load):
+            state, self._U, self._load = before
+            tension.set_state(state)
+            self._Assembler.update_element_data()
+            self._set_load(self._load)
+            return(False)
+        tension.settle(self.stretch())
+        self._Assembler.update_element_data()
+        self._settled = self._U
+        return(True)
+
     # ---- results ------------------------------------------------------------
     def load(self) -> float:
         """ load() returns the load factor of the present solution """
         return(self._load)
+
+    def stretch(self) -> np.ndarray:
+        """ stretch() returns the stretch of the contracting fibres at the quadrature
+            points, shape (nelements,npoints) """
+        return(self._Assembler.evaluate(lambda fields, data: self._Form.stretch(fields[0][1], data), self._U))
 
     def load_history(self) -> list:
         """ load_history() returns (load, nonlinear iterations, linear iterations)

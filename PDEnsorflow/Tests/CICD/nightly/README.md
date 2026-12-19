@@ -26,6 +26,9 @@ conda run -n <gpu-env> python -m pytest PDEnsorflow/Tests/CICD/unit PDEnsorflow/
 - `test_assembly_memory.py` &mdash; device memory of the assembly of a Jacobian
   on 196,608 second-order tetrahedra: the peak must follow the entries of the
   matrix, not those of the elements. Marked `nightly` + `gpu`.
+- `test_land_tension_reference.py` &mdash; a twitch of the calcium-driven
+  tension (`LandTension`) against the reference single-cell tool, at two
+  lengths. It skips where the tool is not installed, and needs no GPU.
 - `test_nonlinear_benchmarks.py` &mdash; the nonlinear problems at a useful size:
   drag, lift and pressure difference of the flow around a cylinder at Reynolds 20
   against the published values (benchmark 2D-1 of Schafer and Turek), and the
