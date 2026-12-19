@@ -235,3 +235,18 @@ def test_cg_defaults_to_the_eager_path():
     assert solver.use_graph_loop() is False
     solver.set_use_graph_loop(True)
     assert solver.use_graph_loop() is True
+
+
+@pytest.mark.parametrize('use_graph_loop', [False, True], ids=['per_iteration', 'graph_loop'])
+def test_cg_uses_the_matrix_assigned_last(use_graph_loop):
+    """One solver, two matrices: the traced loop kept the first matrix as a
+    constant and returned 1/2 for the second system instead of 1/4."""
+    n      = 20
+    index  = np.stack([np.arange(n), np.arange(n)], axis=1).astype(np.int64)
+    solver = ConjGrad({'maxiter': 50, 'toll': 1.0e-6, 'use_graph_loop': use_graph_loop})
+    for value in (2.0, 4.0):
+        solver.set_matrix(tf.sparse.SparseTensor(index, tf.fill([n], value), (n, n)))
+        solver.set_RHS(tf.ones((n, 1)))
+        solver.set_X0(tf.zeros((n, 1)))
+        solver.solve()
+        np.testing.assert_allclose(solver.X().numpy(), 1.0 / value, rtol=1.0e-6)

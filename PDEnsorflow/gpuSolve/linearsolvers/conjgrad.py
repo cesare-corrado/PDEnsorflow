@@ -63,6 +63,12 @@ class ConjGrad:
             if 'precond' in config.keys():
                 self._Precond = config['precond']
 
+        # the traced form of _solve_graph. Tracing stores the matrix and the
+        # tensors of the preconditioner in the graph as constants, so it is
+        # dropped whenever one of the two is assigned and traced again by the
+        # next solve: otherwise the solver goes on with the old system.
+        self._graph_solve = None
+
         self._niters : int = 0
         self._residual: float = 1.e32
         self._b_norm : float = 0.0
@@ -73,6 +79,7 @@ class ConjGrad:
         set_precond(prcnd) assigns the preconditioner prcnd
         """
         self._Precond = prcnd
+        self._graph_solve = None
 
     def set_maxiter(self, maxit:int):
         """
@@ -100,7 +107,10 @@ class ConjGrad:
         system to the solver. Accepts a tf.sparse.SparseTensor (COO) or a
         CSRSparseMatrix wrapper. In both cases the CSR variant is cached on
         `self._A_csr` and used by every SpMV in the solve.
+        A preconditioner updated in place for the new matrix must be updated
+        before the next solve.
         """
+        self._graph_solve = None
         if isinstance(Amat, tf.sparse.SparseTensor):
             # SparseTensor is in COO; wrap once in CSR so
             # the iterative loop calls cuSPARSE CSR SpMV. tf.sparse.reorder
@@ -163,6 +173,12 @@ class ConjGrad:
         toll_rel() returns the relative tolerance on the residual used to determine the convergence
         """
         return(self._toll_rel)
+
+    def niters(self) -> int:
+        """
+        niters() returns the number of iterations of the last solve
+        """
+        return(self._niters)
 
     def set_use_graph_loop(self, use_graph_loop: bool):
         """
@@ -281,12 +297,12 @@ class ConjGrad:
     # forces the CPU to block on a 4-byte device->host copy of the scalar
     # residual, which drains the GPU command queue between iterations.
     # The method below puts the *entire* CG loop inside a single
-    # @tf.function with tf.while_loop. Control flow, convergence test, and
+    # tf.function with tf.while_loop. Control flow, convergence test, and
     # NaN/Inf guard are all tensor ops that execute on the GPU. The CPU
     # dispatches one graph launch per call to solve() and only reads back
     # the final X, the iteration count, and ||r||^2 -- so the cost of the
     # per-iteration synchronisation becomes O(1) instead of O(maxiter).
-    @tf.function
+    # solve() traces it, see _graph_solve in __init__.
     def _solve_graph(self, X0: tf.Tensor, RHS: tf.Tensor,
                      toll_sq: tf.Tensor, toll_rel_sq: tf.Tensor,
                      maxit: tf.Tensor):
@@ -378,7 +394,9 @@ class ConjGrad:
                 toll_sq     = tf.constant(self._toll * self._toll, dtype=self._X.dtype)
                 toll_rel_sq = tf.constant(self._toll_rel * self._toll_rel, dtype=self._X.dtype)
                 maxit       = tf.constant(self._maxiter, dtype=tf.int32)
-                Xf, niters, zsq = self._solve_graph(
+                if self._graph_solve is None:
+                    self._graph_solve = tf.function(self._solve_graph)
+                Xf, niters, zsq = self._graph_solve(
                     self._X.read_value(), self._RHS.read_value(),
                     toll_sq, toll_rel_sq, maxit)
                 self._X.assign(Xf)
