@@ -5,6 +5,11 @@ to solve linear problems (matrix inversion)
 Contains:
   * conjGrad: conjugate gradient, for symmetric positive definite matrices
   * gmres:    restarted GMRES, for general matrices
+and of the preconditioners:
+  * jacobi_precond: inverse of the diagonal
+  * amg_precond:    algebraic multigrid (smoothed aggregation)
+  * lu_precond:     sparse LU factorisation on the host
+
 """
 
 from gpuSolve._version import __version__
@@ -17,6 +22,9 @@ def version():
   verstr=verstr=verstr[:-1]
   return(verstr)
 
+from gpuSolve.linearsolvers.abstract_precond import AbstractPrecond
 from gpuSolve.linearsolvers.conjgrad import ConjGrad
 from gpuSolve.linearsolvers.gmres import GMRES
 from gpuSolve.linearsolvers.jacobi_precond import JacobiPrecond
+from gpuSolve.linearsolvers.amg_precond import AMGPrecond
+from gpuSolve.linearsolvers.lu_precond import LUPrecond

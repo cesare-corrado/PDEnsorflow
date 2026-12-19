@@ -48,3 +48,47 @@ The interface is the one of `ConjGrad` (`set_matrix`, `set_RHS`, `set_X0`, `set_
 The precision is the one of the matrix, the right-hand side and the initial guess, which
 must agree. `JacobiPrecond` stores float32 by default; pass `{'dtype': tf.float64}` for a
 float64 system.
+
+## Preconditioners
+All of them derive from `AbstractPrecond`: `build_preconditioner(I,J,V,msize)` takes the matrix
+in COO form, `update_preconditioner(I,J,V,msize)` adapts the preconditioner to new values of the
+same sparsity pattern (a Newton iteration), `solve_precond_system(residual)` applies it.
+
+* `JacobiPrecond`: inverse of the diagonal. Almost free, but the number of iterations doubles
+  when the mesh size is halved.
+* `AMGPrecond`: one V-cycle of smoothed-aggregation multigrid. The number of iterations barely
+  depends on the mesh. The set-up runs on the host, the cycle on the device. For a vector
+  problem pass `block_size` (components per node, unknowns ordered node by node) and, for
+  elasticity, the six rigid body modes as `near_nullspace`.
+* `LUPrecond`: exact sparse LU on the host. GMRES then converges in one iteration for any
+  matrix, saddle points included; meant for small and 2D problems.
+
+GMRES iterations to a relative residual of 1e-8:
+
+| Problem                         | Unknowns | Jacobi | AMG |
+|---------------------------------|---------:|-------:|----:|
+| 2D Poisson                      |   66,049 |  >1500 |  12 |
+| 3D Poisson                      |   35,937 |    420 |  10 |
+| 3D elasticity, Poisson ratio 0.3 |  107,811 |  >1500 |  12 |
+| 3D elasticity, Poisson ratio 0.45 | 107,811 |  >1500 |  29 |
+
+### Which preconditioner for a heat step with `ConjGrad`
+AMG and LU work with both loops of `ConjGrad`. For the matrix `M + 0.5 dt D K` of a
+heat or monodomain step **Jacobi stays the right choice while `dt` is small**: the mass
+matrix dominates and few iterations are enough. AMG pays off when the step, or the
+refinement of the mesh, makes the stiffness matrix dominate. LU is not competitive here.
+
+**CG solve time on heat-step matrices, RTX A2000, float32, relative tolerance 1e-5 (iterations in brackets)**
+
+| Mesh (P1, side 10, D = 0.5) | dt | Jacobi | AMG | LU |
+| --- | ---: | ---: | ---: | ---: |
+| 2D, 251,001 nodes | 0.01 | 31 ms (40) | 27 ms (5) | 550 ms (5) |
+| 2D, 251,001 nodes | 0.5 | 198 ms (260) | 45 ms (10) | 553 ms (5) |
+| 2D, 251,001 nodes | 10 | 771 ms (1045) | 50 ms (10) | 553 ms (5) |
+| 3D, 274,625 nodes | 0.01 | 9 ms (10) | 21 ms (5) | not run |
+| 3D, 274,625 nodes | 0.5 | 34 ms (45) | 26 ms (5) | not run |
+| 3D, 274,625 nodes | 10 | 123 ms (160) | 46 ms (10) | not run |
+
+`ConjGrad` tests the convergence every 5 iterations, so the counts are multiples of 5.
+The set-up of AMG took 0.4 to 1.5 s, that of LU 3.6 s; it is paid once when the matrix
+does not change.

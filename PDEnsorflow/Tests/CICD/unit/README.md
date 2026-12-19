@@ -42,6 +42,15 @@ exact breakdown, trivial systems, a singular system without a solution, failure
 reporting, and one solver reused for systems of different size and precision, as
 a Newton loop does.
 
+### `test_precond.py` &mdash; `AMGPrecond` and `LUPrecond`
+Multigrid: iterations that do not grow with the mesh, a symmetric positive
+definite V-cycle (required by CG), elasticity with and without the rigid body
+rotations, the properties of the aggregates and of the piecewise prolongator,
+a pure Neumann problem, and an update with new matrix values, checked level by
+level against dense Galerkin products and against a hierarchy built from
+scratch. LU: one GMRES iteration on non-symmetric and saddle-point matrices,
+and the factors of a nearby matrix reused.
+
 ### `test_matrices.py` &mdash; `gpuSolve.matrices.assemble_matrices_dict`
 Assembles the mass and stiffness matrices of uniform 1D edge meshes and checks
 them entry by entry against their closed tridiagonal forms, plus symmetry,
