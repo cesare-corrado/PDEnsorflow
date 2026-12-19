@@ -32,6 +32,16 @@ guess must leave X exactly 0 on both paths. That system has a residual of exactl
 step length `r.z / p.Ap` would be 0/0 and write NaN, which is what a
 pure-diffusion run meets on its first step.
 
+### `test_gmres.py` &mdash; `gpuSolve.linearsolvers.GMRES`
+Non-symmetric (convection-diffusion) and indefinite (saddle point) systems in
+float32 and float64, with and without preconditioner, restarted and not, right
+and flexible. The references do not come from the solver: the SciPy direct
+solution, and the minimum of the residual over the Krylov space computed densely
+at every iteration, which is the property that defines GMRES. Also covers the
+exact breakdown, trivial systems, a singular system without a solution, failure
+reporting, and one solver reused for systems of different size and precision, as
+a Newton loop does.
+
 ### `test_matrices.py` &mdash; `gpuSolve.matrices.assemble_matrices_dict`
 Assembles the mass and stiffness matrices of uniform 1D edge meshes and checks
 them entry by entry against their closed tridiagonal forms, plus symmetry,

@@ -9,7 +9,14 @@ class JacobiPrecond(AbstractPrecond):
     
     """
 
-    def __init__(self):
+    def __init__(self, config : dict = None):
+        # precision of the stored inverse diagonal; it must be the one of the
+        # system. float32 by default, as every linear problem of the library.
+        self._dtype : tf.DType   = tf.float32
+        if config is not None:
+            for attribute in self.__dict__.keys():
+                if attribute[1:] in config.keys():
+                    setattr(self, attribute, config[attribute[1:]])
         self._I : tf.constant    = None
         self._J : tf.constant    = None 
         self._V : tf.constant    = None
@@ -29,7 +36,7 @@ class JacobiPrecond(AbstractPrecond):
         diag_mask  = (I0 == J0)
         diag_idx   = I0[diag_mask]
         V[diag_idx, 0] = 1.0 / V0[diag_mask]
-        self._V = tf.constant(V, name="Vprecond", dtype=tf.float32)
+        self._V = tf.constant(V, name="Vprecond", dtype=self._dtype)
 
     # Not a tf.function: a single multiply, which the graph CG loop inlines
     # and the per-iteration path runs faster eagerly than through a call.
