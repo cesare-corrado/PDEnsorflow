@@ -1,0 +1,249 @@
+#!/usr/bin/env python
+"""
+    AbstractNonlinearSolver: what the Newton and the Broyden solvers share.
+
+    Copyright 2022-2023 Cesare Corrado (c.corrado@imperial.ac.uk)
+"""
+from abc import ABCMeta, abstractmethod
+import numpy as np
+import tensorflow as tf
+
+
+class AbstractNonlinearSolver(metaclass=ABCMeta):
+    """
+    class AbstractNonlinearSolver
+    This class solves F(U) = 0. The problem is any object with
+        residual(U)        -> F(U), shape (size,1)
+        jacobian_values(U) -> entries of dF/dU, in the order of pattern()
+        pattern()          -> rows and columns of the entries (host arrays)
+        matrix(values)     -> the sparse matrix with those entries
+        size()             -> number of unknowns
+    as NonlinearAssembler. The linear solver (GMRES, or ConjGrad for a symmetric
+    positive definite Jacobian) carries its own preconditioner.
+
+    Each derived solver implements _iterate(U, R).
+    """
+
+    def __init__(self, problem, linear_solver, config: dict = None):
+        self._maxiter : int            = 25
+        # the iterations stop when ||F|| is below the absolute tolerance or below
+        # the relative one times the first ||F||
+        self._toll : float             = 1.0e-10
+        self._toll_rel : float         = 1.0e-8
+        # relative tolerance of the linear solves
+        self._linear_toll : float      = 1.0e-6
+        # what a step must decrease, else it is halved:
+        #   'residual' ||F||. The choice for a flow: at Reynolds 1000 the two
+        #              others diverge on the lid-driven cavity.
+        #   'energy'   the work |D . F| of the correction D, or ||F||. The choice
+        #              for a solid: the residual of a slender body grows before it
+        #              converges, because a rotation stretches it at first order;
+        #              a bending beam takes 4 iterations, against 18 with
+        #              'residual' (H. Matthies, G. Strang, IJNME 14, 1979).
+        #   'none'     nothing: the full step, as long as the residual is finite
+        self._line_search_on : str     = 'residual'
+        # the largest number of halvings of one step
+        self._max_halvings : int       = 10
+        # the preconditioner is rebuilt when a linear solve needs more than this
+        # factor times the iterations of the first solve after the last rebuild;
+        # 0 rebuilds it for every new Jacobian. A multigrid set-up costs more
+        # than the solve, and the Jacobian changes little near the solution.
+        self._precond_growth : float   = 1.5
+        self._verbose : bool           = False
+        self._configure(config)
+        if self._line_search_on not in ('residual', 'energy', 'none'):
+            raise ValueError("line_search_on = {}: expected 'residual', 'energy' or 'none'".format(self._line_search_on))
+
+        self._Problem                  = problem
+        self._LinearSolver             = linear_solver
+        self._converged : bool         = False
+        self._niters : int             = 0
+        self._residual_history : list  = []
+        self._linear_history : list    = []
+        self._njacobian : int          = 0
+        self._nprecond : int           = 0
+        self._precond_ready : bool     = False
+        self._precond_reference : int  = None
+
+    def _configure(self, config: dict):
+        if config is not None:
+            for attribute in self.__dict__.keys():
+                if attribute[1:] in config.keys():
+                    setattr(self, attribute, config[attribute[1:]])
+
+    # ---- accessors ----------------------------------------------------------
+    def Problem(self):
+        """ Problem() returns the problem """
+        return(self._Problem)
+
+    def LinearSolver(self):
+        """ LinearSolver() returns the linear solver """
+        return(self._LinearSolver)
+
+    def converged(self) -> bool:
+        """ converged() returns True if the last solve met one of the tolerances """
+        return(self._converged)
+
+    def niters(self) -> int:
+        """ niters() returns the number of nonlinear iterations of the last solve """
+        return(self._niters)
+
+    def residual_history(self) -> list:
+        """ residual_history() returns ||F|| at the start and after every iteration """
+        return(self._residual_history)
+
+    def linear_history(self) -> list:
+        """ linear_history() returns the iterations of every linear solve """
+        return(self._linear_history)
+
+    def njacobian(self) -> int:
+        """ njacobian() returns the number of Jacobians assembled by the last solve """
+        return(self._njacobian)
+
+    def nprecond(self) -> int:
+        """ nprecond() returns the number of times the last solve set up the preconditioner """
+        return(self._nprecond)
+
+    def set_toll(self, toll: float):
+        """ set_toll(toll) sets the absolute tolerance on ||F|| """
+        self._toll = toll
+
+    def set_toll_rel(self, tollrel: float):
+        """ set_toll_rel(tollrel) sets the tolerance on ||F|| relative to its first value """
+        self._toll_rel = tollrel
+
+    def set_precond_growth(self, growth: float):
+        """ set_precond_growth(growth) sets when an old preconditioner is replaced: 0
+            for a new one with every Jacobian """
+        self._precond_growth = growth
+
+    def precond_growth(self) -> float:
+        """ precond_growth() returns the value given to set_precond_growth """
+        return(self._precond_growth)
+
+    def summary(self):
+        """ summary() prints info on the convergence """
+        tf.print('{}{} {} in {} iterations (residual {:4.3e}; {} linear iterations, {} Jacobians, '
+                 '{} preconditioners)'.format('' if self._converged else 'WARNING: ', type(self).__name__,
+                                              'converged' if self._converged else 'not converged', self._niters,
+                                              self._residual_history[-1], sum(self._linear_history),
+                                              self._njacobian, self._nprecond))
+
+    # ---- shared steps -------------------------------------------------------
+    def _set_jacobian(self, U: tf.Tensor):
+        """ assembles the Jacobian at U and gives it to the linear solver """
+        self._state  = U
+        self._values = self._Problem.jacobian_values(U)
+        self._LinearSolver.set_matrix(self._Problem.matrix(self._values))
+        self._njacobian += 1
+        if self._precond_growth <= 0.0:
+            self._precond_ready = False
+
+    def _set_preconditioner(self):
+        """ adapts the preconditioner to the current Jacobian """
+        precond = self._LinearSolver.Precond()
+        if precond is not None:
+            rows, cols = self._Problem.pattern()
+            precond.set_state(self._state)
+            precond.update_preconditioner(rows, cols, self._values.numpy(), self._Problem.size())
+            self._nprecond += 1
+        self._precond_ready     = True
+        self._precond_reference = None
+
+    def _solve_linear(self, rhs: tf.Tensor, toll: float) -> tf.Tensor:
+        """ solves J x = rhs to the relative tolerance toll """
+        for _ in range(2):
+            fresh = not self._precond_ready
+            if fresh:
+                self._set_preconditioner()
+            self._LinearSolver.set_toll(0.0)
+            self._LinearSolver.set_toll_rel(toll)
+            self._LinearSolver.set_RHS(rhs)
+            self._LinearSolver.set_X0(tf.zeros_like(rhs))
+            self._LinearSolver.solve()
+            count = self._LinearSolver.niters()
+            self._linear_history.append(count)
+            failed = count >= self._LinearSolver.maxiter()
+            if not failed or fresh:
+                break
+            # an outdated preconditioner is the first suspect
+            self._precond_ready = False
+        if self._precond_reference is None:
+            self._precond_reference = count
+        elif count > self._precond_growth * self._precond_reference + 2:
+            self._precond_ready = False
+        # a copy: the solver overwrites its variable at the next solve
+        return(tf.identity(self._LinearSolver.X()))
+
+    def linear_correction(self, U: tf.Tensor, F: tf.Tensor) -> tf.Tensor:
+        """ linear_correction(U,F) returns D, with J(U) D = -F """
+        self._set_jacobian(U)
+        return(self._solve_linear(-F, self._linear_toll))
+
+    def _line_search(self, U: tf.Tensor, R: tf.Tensor, D: tf.Tensor) -> tuple:
+        """ the longest step U + s D, s = 1, 1/2, 1/4..., accepted by the criterion
+            of line_search_on; returns (s, U, F(U)), with s = 0 and the inputs when
+            there is none. A residual that is not finite (an element turned inside
+            out by a step too long) is always refused.
+        """
+        norm = self._residual_history[-1]
+        work = abs(float(tf.reduce_sum(D * R))) if self._line_search_on == 'energy' else 0.0
+        s    = 1.0
+        for k in range(self._max_halvings + 1):
+            Unew    = U + tf.constant(s, dtype=D.dtype) * D
+            Rnew    = self._Problem.residual(Unew)
+            newnorm = float(tf.norm(Rnew))
+            accept  = self._line_search_on == 'none' or newnorm <= (1.0 - 1.0e-4 * s) * norm
+            if self._line_search_on == 'energy' and not accept:
+                accept = abs(float(tf.reduce_sum(D * Rnew))) <= 0.8 * work
+            if np.isfinite(newnorm) and accept:
+                self._residual_history.append(newnorm)
+                return(s, Unew, Rnew)
+            s *= 0.5
+        return(0.0, U, R)
+
+    @abstractmethod
+    def _iterate(self, U: tf.Tensor, R: tf.Tensor) -> tuple:
+        """ one nonlinear iteration from U with residual R; returns the new pair,
+            or None when no step can be found """
+        pass
+
+    def _start(self):
+        """ called at the beginning of every solve """
+        pass
+
+    def solve(self, U0: tf.Tensor) -> tf.Tensor:
+        """ solve(U0) returns the solution of F(U) = 0 found from the initial guess
+            U0; converged() tells whether the tolerances were met """
+        try:
+            self._converged         = False
+            self._niters            = 0
+            self._linear_history    = []
+            self._njacobian         = 0
+            self._nprecond          = 0
+            U                       = tf.convert_to_tensor(U0)
+            R                       = self._Problem.residual(U)
+            self._residual_history  = [float(tf.norm(R))]
+            target                  = max(self._toll, self._toll_rel * self._residual_history[0])
+            self._target            = target
+            self._start()
+            while np.isfinite(self._residual_history[-1]):
+                if self._verbose:
+                    print('{} iteration {:3d} residual {:.6e}'.format(
+                        type(self).__name__, self._niters, self._residual_history[-1]), flush=True)
+                if self._residual_history[-1] <= target:
+                    self._converged = True
+                    break
+                if self._niters >= self._maxiter:
+                    break
+                step = self._iterate(U, R)
+                if step is None:
+                    break
+                U, R = step
+                self._niters += 1
+            if self._verbose or not self._converged:
+                self.summary()
+            return(U)
+        except Exception as err:
+            print(f"Unexpected {err=}, {type(err)=}")
+            raise

@@ -107,3 +107,39 @@ Given a python dict of functions to compute local matrices, this function comput
 
 **Change Log**
 19 April 2026: switch to CSR matrices
+
+## Nonlinear problems
+
+A nonlinear problem, scalar or vectorial, with one or several fields, has the residual
+`int f0(u, grad u) . v + f1(u, grad u) : grad v`. A physics provides the two functions and their
+derivatives at the quadrature points; everything else is shared.
+
+* `AbstractForm`: the interface of a physics: `residual(...)` returns `{field: (f0, f1)}`, `tangent(...)` returns `{(test field, unknown field): (c00, c01, c10, c11)}`. Optional: `element_data()` (e.g. fibres) and `parameters()` (scalars that change during a run).
+* `ScalarForm(mass, diffusion, convection)`: a linear example.
+* `localForms`: `local_vector` and `local_matrix`, batches of element vectors and matrices on the device.
+* `referenceElement`: quadrature rules of any degree and shape functions of order 1 and 2 on edges, triangles and tetrahedra.
+* `NonlinearAssembler(spaces, form, config)`: the global residual and Jacobian.
+    * `residual(U)`, `jacobian(U)`, `jacobian_values(U)`, `pattern()`, `matrix(values)`
+    * `set_fixed_dofs(dofs)`: imposed values; `reactions(U)`: the forces that hold them
+    * `set_old_states(states)`: solutions at the previous time steps
+    * `add_boundary_form(form, select)`: an integral on a part of the boundary
+    * `integrate(function, U)`: the integral of a quantity on the mesh
+    * config: `quad_degree`, `dtype` (default float64), `batch_mb` (device memory of a batch of elements, default 256 MiB) or `batch` (its number of elements)
+
+The sparsity pattern is computed once, on the host; every assembly runs on the device and computes values only.
+
+The device never holds the entries of all the elements, only those of the matrix: the arrays with a row
+per element stay on the host and are sent in batches, whose entries are added in place.
+
+**Device memory of the assembly of a hyperelastic Jacobian, float64, RTX A2000**
+
+| Mesh | Unknowns | Matrix entries | Peak, Jacobian | Peak, conversion to CSR | Held between assemblies |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| P2-P1, 24,576 tetrahedra | 112,724 | 10.6 M | 0.44 GB | 0.52 GB | 0.09 GB |
+| P2-P1, 131,712 tetrahedra | 579,968 | 55.6 M | 1.48 GB | 1.89 GB | 0.23 GB |
+| P1, 1,572,864 tetrahedra | 823,875 | 36.2 M | 0.98 GB | 1.25 GB | 0.17 GB |
+
+The peak of the conversion includes the previous matrix. The sum on a GPU adds in an order that changes
+from run to run, so two assemblies can differ in the last bits of float64.
+
+Solid and fluid tests check the Jacobian against finite differences of the residual. Do the same for a new form (`Tests/CICD/unit/test_nonlinear_assembly.py`).
