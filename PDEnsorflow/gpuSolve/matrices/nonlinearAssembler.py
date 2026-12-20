@@ -259,6 +259,10 @@ class NonlinearAssembler:
         """ fixed_dofs() returns the unknowns with an imposed value """
         return(np.zeros(0, dtype=np.int64) if self._fixed is None else self._fixed)
 
+    def free_mask(self) -> tf.Tensor:
+        """ free_mask() returns 1 on the free unknowns and 0 on the imposed ones """
+        return(tf.ones((self.size(), 1), dtype=self._dtype) if self._free_mask is None else self._free_mask)
+
     def Form(self) -> AbstractForm:
         """ Form() returns the pointwise description of the problem """
         return(self._Form)

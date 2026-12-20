@@ -9,6 +9,7 @@ It contains the following modules:
 
 * `ElasticitySolver`: equilibrium of a hyperelastic solid in large deformations (see below).
 * `NavierStokesSolver`: incompressible flow, viscous (Navier-Stokes) or not (Euler) (see below).
+* `PressureCorrectionSolver`: the same flows in time, velocity and pressure one after the other (see below).
 
 `HeatSolver` and `MonodomainSolver` can save and resume their state:
 
@@ -72,5 +73,24 @@ Sub-module `fluids`: `NavierStokesForm`, `SlipWall`, and `PCDSchur` with `Inflow
 * Euler flow (`'mu': 0`): use slip walls, and give `graddiv` a value; add the Smagorinsky model (`cs`) when the mesh does not resolve the flow.
 * The `'amg'` preconditioner suits the time steps. For a steady flow where convection dominates use `'lu'`. For an obstacle in a much larger domain, in 2D, use `'direct'`, which factorises the whole matrix on the host.
 * Flow in an unbounded domain: start from the stream (`set_initial_condition`), since Newton fails from a fluid at rest, and impose the velocity also where the stream runs along the outer boundary. The fluid must not enter through an open boundary: the steady problem can then have no solution. `Tests/FEM/NavierStokes/naca.py` is an example.
+
+### PressureCorrectionSolver
+Incremental pressure correction (the family of the Chorin-Temam method), BDF2, with the data and the conditions of `NavierStokesSolver`. Each sweep solves a linear problem for the velocity (GMRES with Jacobi) and a Poisson problem for the pressure correction (CG with multigrid). Forms: `MomentumForm` and `SlipMomentum`.
+
+* Use it for 3D flows around an obstacle in a large domain, where no preconditioner of the monolithic solver works well. In 2D `NavierStokesSolver` with `'direct'` costs the same and has no error of splitting.
+* `sweeps` (default 2) repeats the two problems in a step; many sweeps give the result of `NavierStokesSolver`. One sweep is the classical method: use it only if the fluid crosses less than about one of the smallest cells in a step. Beyond that the flow can be wrong without any failure.
+* The first step starts from the pressure given to `set_initial_condition`, zero by default.
+* There is no `solve_steady`: advance in time.
+
+**Time per step of the two flow solvers (RTX A2000, GPU in use)**
+
+| Flow | Unknowns | Pressure correction, 2 sweeps (s) | Monolithic (s) | Preconditioner of the monolithic solver |
+|------|---------:|------:|------:|---|
+| Cylinder, 2D | 16,688 | 0.33 | 0.22 | `'direct'` |
+| Cylinder, 2D | 65,632 | 0.48 | 0.59 | `'direct'` |
+| NACA 0012, 2D | 41,952 | 0.85 | 0.65 | `'direct'` |
+| Sphere, 3D | 56,956 | 0.82 | 8.25 | `'amg'` (GMRES stops at its limit in the first steps) |
+| Sphere, 3D | 120,368 | 1.51 | not run | |
+| Sphere, 3D | 400,292 | 5.20 | not run | |
 
 Examples: `Tests/FEM/Elasticity` and `Tests/FEM/NavierStokes`.

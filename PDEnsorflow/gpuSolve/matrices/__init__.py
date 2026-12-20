@@ -11,6 +11,7 @@ Contains:
   * referenceElement: quadrature rules and shape functions of order 1 and 2
   * localForms:     local vectors and matrices of a general nonlinear problem
   * abstractForm:   the pointwise terms that a nonlinear problem must provide
+  * blockForm:      one block of the Jacobian of another form
   * scalarForm:     linear reaction, diffusion and convection
   * nonlinearAssembler: residual and Jacobian of a nonlinear problem
 """

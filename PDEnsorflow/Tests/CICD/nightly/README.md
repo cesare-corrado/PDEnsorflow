@@ -32,6 +32,10 @@ conda run -n <gpu-env> python -m pytest PDEnsorflow/Tests/CICD/unit PDEnsorflow/
 - `test_naca_profile.py` &mdash; flow around NACA profiles in an unbounded domain:
   drag and lift at Reynolds 1000 against published values, and the lift without
   viscosity against the panel method. Needs no GPU.
+- `test_pressure_correction_benchmarks.py` &mdash; `PressureCorrectionSolver`:
+  vortex shedding behind a cylinder with a large time step against the monolithic
+  solver, and the drag of a sphere at Reynolds 100 against published values.
+  Needs no GPU.
 - `test_nonlinear_benchmarks.py` &mdash; the nonlinear problems at a useful size:
   drag, lift and pressure difference of the flow around a cylinder at Reynolds 20
   against the published values (benchmark 2D-1 of Schafer and Turek), and the

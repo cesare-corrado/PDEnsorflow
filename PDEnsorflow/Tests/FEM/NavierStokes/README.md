@@ -18,7 +18,7 @@ The reference values are drag 5.57953523384, lift 0.010618948146 and pressure di
 
 `naca.py`: flow around a NACA 4-digit profile. Chord 1, speed of the stream 1, viscosity 1/Reynolds.
 
-Usage: `python naca.py [digits] [Reynolds] [angle] [segments around the profile] [radius] [end time] [time step]`. Without an end time it finds the steady flow. Reynolds `inf` is the Euler flow, compared with the panel method of `panel_method.py`.
+Usage: `python naca.py [digits] [Reynolds] [angle] [segments around the profile] [radius] [end time] [time step] [monolithic|correction]`. Without an end time it finds the steady flow. Reynolds `inf` is the Euler flow, compared with the panel method of `panel_method.py`.
 
 **Conditions on the boundaries**
 
@@ -86,3 +86,45 @@ A steady flow takes 9 s with 128 segments (74,368 unknowns) and 45 s with 256 (2
 Published Strouhal numbers, quoted in [arXiv 1901.08766](https://arxiv.org/abs/1901.08766): 0.861, 0.862 and 0.863. The last row puts the open boundary 4 chords from the profile, where the vortices are still strong: they leave the domain without trouble, and the Strouhal number changes by 2.5%. Flows with stronger vortices (larger angles) were not tried; there the fluid may enter through the open boundary.
 
 The run with 128 segments and a step of 0.04 is `python naca.py 0012 1000 10 128 15 60 0.04`: about half an hour on the CPU.
+
+With the `PressureCorrectionSolver` (last argument `correction`), 96 segments: Strouhal 0.857, mean drag 0.165 and mean lift 0.417 with a step of 0.04; 0.862, 0.164 and 0.413 with 0.02.
+
+## Vortex shedding behind a cylinder
+
+`cylinder_shedding.py`: benchmark 2D-2 of Schafer and Turek, Reynolds 100, advanced to t = 6 and measured over the last 30%. Usage: `python cylinder_shedding.py [segments on a side of the block] [time step] [end time] [correction|monolithic] [sweeps]`.
+
+**Cylinder at Reynolds 100: the two flow solvers against published values**
+
+| Solver | Segments | Time step | Strouhal | Largest drag | Smallest lift | Largest lift |
+|--------|---------:|----------:|---------:|-------------:|--------------:|-------------:|
+| Monolithic | 16 | 0.005 | 0.2983 | 3.207 | -0.995 | 0.956 |
+| Correction, 2 sweeps | 16 | 0.005 | 0.2984 | 3.213 | -1.009 | 0.973 |
+| Correction, 2 sweeps | 16 | 0.0025 | 0.2990 | 3.210 | -1.002 | 0.964 |
+| Correction, 1 sweep | 16 | 0.0025 | 0.2996 | 3.217 | -1.019 | 0.981 |
+| Correction, 2 sweeps | 32 | 0.0025 | 0.3015 | 3.225 | -1.018 | 0.984 |
+| Published | | | 0.3019 (a) | 3.228 (b) | -1.021 (b) | 0.986 (b) |
+
+(a) [Featflow](https://wwwold.mathematik.tu-dortmund.de/~featflow/en/benchmarks/cfdbenchmarking/flow/dfg_benchmark2_re100.html), finest level; (b) tables 2 and 3 of [arXiv 1805.06787](https://arxiv.org/abs/1805.06787), finest level.
+
+**One or two sweeps with a large step: largest drag and lift, 8 segments**
+
+| Time step | Monolithic | 2 sweeps | 1 sweep |
+|----------:|-----------:|---------:|--------:|
+| 0.0025 | 2.976, 0.382 | not run | 2.980, 0.397 |
+| 0.005 | 2.976, 0.381 | 2.978, 0.390 | 2.991, 0.443 |
+| 0.01 | 2.974, 0.371 | 2.985, 0.414 | 3.751, 0.988 (wrong) |
+
+At a step of 0.005 the fluid crosses about one of the smallest cells.
+
+## Sphere in an unbounded fluid
+
+`sphere.py`: 3D flow around a sphere, advanced in time from the uniform stream, with the conditions of `naca.py` on the outer boundary. Usage: `python sphere.py [Reynolds] [cells on a side of the cube] [layers] [radius (diameters)] [end time] [time step] [correction|monolithic]`.
+
+**Drag of a sphere at Reynolds 100, t = 19.5, step 0.1, radius 15 diameters**
+
+| Cells | Layers | Unknowns | Drag | Side force |
+|------:|-------:|---------:|-----:|-----------:|
+|  8 | 12 | 120,368 | 1.083 | 1e-4 |
+| 12 | 18 | 400,292 | 1.086 | 1e-4 |
+
+Values quoted in table 5 of [arXiv 2206.06875](https://arxiv.org/abs/2206.06875): 1.087, 1.0895 and 1.092 (computed), 1.08 (measured).

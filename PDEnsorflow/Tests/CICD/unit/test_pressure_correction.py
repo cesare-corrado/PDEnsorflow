@@ -1,0 +1,191 @@
+#!/usr/bin/env python
+"""
+    Tier-1 unit test for PressureCorrectionSolver and for the forms that it uses.
+
+    Copyright 2022-2023 Cesare Corrado (c.corrado@imperial.ac.uk)
+"""
+import os
+os.environ.setdefault('TF_CPP_MIN_LOG_LEVEL', '2')
+
+import numpy as np
+import tensorflow as tf
+import pytest
+
+from nonlinear_helpers import cube_mesh, scipy_jacobian
+from gpuSolve.entities.boxmesh import box_mesh
+from gpuSolve.entities.functionspace import FunctionSpace
+from gpuSolve.matrices.blockForm import BlockForm
+from gpuSolve.matrices.nonlinearAssembler import NonlinearAssembler
+from gpuSolve.physics import NavierStokesSolver, PressureCorrectionSolver
+from gpuSolve.physics.fluids import MomentumForm, NavierStokesForm, SlipMomentum, SlipWall
+
+STREAM = np.array([1.0, 0.5])
+
+
+def _walls(x):
+    return(np.minimum(x[:, 1], 1.0 - x[:, 1]) < 1.0e-9)
+
+
+def _left(x):
+    return(x[:, 0] < 1.0e-9)
+
+
+def _parabola(x, t=0.0):
+    return(np.stack([x[:, 1] * (1.0 - x[:, 1]), 0.0 * x[:, 1]], axis=1))
+
+
+def _vortex(x):
+    return(np.stack([np.sin(np.pi * x[:, 0]) * np.cos(np.pi * x[:, 1]), -np.cos(np.pi * x[:, 0]) * np.sin(np.pi * x[:, 1])], axis=1))
+
+
+def _lid(x, t):
+    """Smooth in space and in time."""
+    speed = 16.0 * np.sin(np.pi * t)**2 * x[:, 0] * (1.0 - x[:, 0]) * x[:, 1] * (1.0 - x[:, 1])
+    return(np.stack([speed, 0.0 * speed, 0.0 * speed], axis=1))
+
+
+def _flow_forms(dim):
+    """The equations with every term on, at a time step of order 2."""
+    mesh  = cube_mesh(dim, 2, distort=0.04)
+    vel   = FunctionSpace(mesh, {'order': 2, 'ncomp': dim})
+    pre   = FunctionSpace(mesh, {'order': 1})
+    form  = NavierStokesForm({'rho': 1.3, 'mu': 0.2, 'cs': 0.2, 'graddiv': 0.3, 'body_force': (0.4,) * dim})
+    form.set_element_size(np.full(vel.vertices().shape[0], 0.5))
+    form.set_time_scheme(0.1, 2)
+    return(vel, pre, form)
+
+
+@pytest.mark.parametrize('dim', [2, 3])
+def test_momentum_is_the_navier_stokes_equation_with_the_velocity_frozen(dim):
+    """With w = u the linear equation and the gradient of p give the residual of
+    NavierStokesForm; the equation is linear, so its matrix gives exact differences."""
+    vel, pre, form = _flow_forms(dim)
+    rng    = np.random.default_rng(1)
+    u, d   = rng.normal(size=(2, vel.size(), 1))
+    p      = rng.normal(size=(pre.size(), 1))
+    old    = rng.normal(size=(2, vel.size(), 1))
+    full   = NonlinearAssembler([vel, pre], form)
+    full.add_boundary_form(SlipWall(3.0, 1.3))
+    full.set_old_states([np.vstack([o, 0.0 * p]) for o in old])
+    alone  = NonlinearAssembler([vel], MomentumForm(form))
+    alone.add_boundary_form(SlipMomentum(3.0, 1.3))
+    _, a1, a2 = form.time_coefficients()
+    alone.set_old_states([u, a1 * old[0] + a2 * old[1]])
+    block  = NonlinearAssembler([vel, pre], BlockForm(form, (1, 0)))
+    block.add_boundary_form(BlockForm(SlipWall(3.0, 1.3), (1, 0)))
+    D      = scipy_jacobian(block, np.zeros((block.size(), 1)))[vel.size():, :vel.size()]
+    exact  = full.residual(np.vstack([u, p])).numpy()
+    np.testing.assert_allclose(alone.residual(u).numpy() + D.T @ p, exact[:vel.size()], atol=1.0e-11)
+    np.testing.assert_allclose(D @ u, exact[vel.size():], atol=1.0e-12)
+    A      = scipy_jacobian(alone, u)
+    np.testing.assert_allclose(alone.residual(u + d).numpy() - alone.residual(u).numpy(), A @ d, atol=1.0e-10)
+
+
+def _moving_vortex(dt, n=12, nu=0.05, rho=2.0, **config):
+    """A decaying vortex carried by a stream: an exact solution that changes in time.
+    Returns the errors on the velocity and on the pressure, and the solver."""
+    def velocity(x, t):
+        return(STREAM + np.exp(-2.0 * np.pi**2 * nu * t) * _vortex(x[:, :2] - STREAM * t))
+
+    def pressure(x, t):
+        a = 2.0 * np.pi * (x[:, :2] - STREAM * t)
+        return(0.25 * rho * np.sum(np.cos(a), axis=1) * np.exp(-4.0 * np.pi**2 * nu * t))
+    solver = PressureCorrectionSolver({'mu': nu * rho, 'rho': rho, 'dt': dt, 'linear_toll': 1.0e-7, **config})
+    solver.set_mesh(box_mesh((n, n)))
+    solver.impose(None, velocity)
+    solver.set_initial_condition(lambda x: velocity(x, 0.0), 0.0, lambda x: pressure(x, 0.0))
+    for _ in range(int(round(0.4 / dt))):
+        assert solver.step()
+    du     = solver.velocity() - velocity(solver.space().coordinates(), solver.ctime())
+    dp     = solver.pressure() - pressure(solver.Domain().Pts(), solver.ctime())
+    return(np.sqrt(np.mean(du**2)), np.std(dp), solver)
+
+
+@pytest.mark.parametrize('rotational', [True, False])
+def test_second_order_in_time(rotational):
+    coarse = _moving_vortex(0.1, rotational=rotational)
+    fine   = _moving_vortex(0.05, rotational=rotational)
+    print('velocity', coarse[0], fine[0], 'pressure', coarse[1], fine[1], 'div', coarse[2].divergence(), fine[2].divergence())
+    assert np.log2(coarse[0] / fine[0]) > 1.7 and np.log2(coarse[1] / fine[1]) > 1.4
+    assert fine[0] < 0.012
+    # the mass is conserved better with a smaller step
+    assert fine[2].divergence() < 0.4 * coarse[2].divergence()
+    assert fine[2].pressure()[fine[2]._pinned[0]] == 0.0
+
+
+@pytest.mark.parametrize('precond', ['jacobi', 'amg', 'lu'])
+def test_channel_reaches_the_steady_flow(precond):
+    """Open end. The steady state of the method is the one of the monolithic equations:
+    no splitting error is left, and the force on the walls is exact."""
+    solver = PressureCorrectionSolver({'mu': 0.5, 'symmetric_stress': False, 'dt': 0.1, 'preconditioner': precond, 'linear_toll': 1.0e-6})
+    solver.set_mesh(box_mesh((8, 4), (2.0, 1.0)))
+    solver.impose(_left, _parabola)
+    solver.impose(_walls)
+    for _ in range(60):
+        assert solver.step()
+    x      = solver.space().coordinates()
+    np.testing.assert_allclose(solver.velocity(), _parabola(x), atol=1.0e-6)
+    np.testing.assert_allclose(solver.pressure(), 1.0 * (2.0 - solver.Domain().Pts()[:, 0]), atol=1.0e-5)
+    assert solver.divergence() < 1.0e-5
+    # the pressure drop 2 pushes the fluid, the walls hold it
+    np.testing.assert_allclose(solver.reaction(None)[0], 0.0, atol=1.0e-4)
+    # no force on the open end, its two corners excluded: they belong to the walls
+    free   = np.setdiff1d(solver._open_nodes, solver.space().boundary_nodes(_walls))
+    assert free.shape[0] == 3
+    np.testing.assert_allclose(solver.Assembler().reactions(solver.U()).numpy()[free * 2], 0.0, atol=1.0e-5)
+
+
+def test_approaches_the_monolithic_solver():
+    """Lid-driven cavity in 3D from rest, at t = 0.4: the difference between the two
+    methods is the error of splitting, and vanishes with the time step."""
+    gap = []
+    for dt in (0.1, 0.05, 0.025):
+        flow = []
+        for kind in (NavierStokesSolver, PressureCorrectionSolver):
+            solver = kind({'mu': 0.05, 'dt': dt, 'linear_toll': 1.0e-6})
+            solver.set_mesh(box_mesh((3, 3, 3)))
+            solver.impose(None)
+            solver.impose(lambda x: x[:, 2] > 1.0 - 1.0e-9, _lid)
+            for _ in range(int(round(0.4 / dt))):
+                assert solver.step()
+            flow.append(solver.velocity())
+        gap.append(np.sqrt(np.mean((flow[1] - flow[0])**2)) / np.sqrt(np.mean(flow[0]**2)))
+    print('relative difference', gap)
+    assert gap[1] < 0.6 * gap[0] and gap[2] < 0.5 * gap[1]
+
+
+@pytest.mark.parametrize('wall', ['component', 'weak'])
+def test_euler_vortex(wall):
+    """mu = 0 with slip walls of the two kinds: the vortex does not change."""
+    solver = PressureCorrectionSolver({'mu': 0.0, 'graddiv': 0.1, 'dt': 0.02})
+    solver.set_mesh(box_mesh((8, 8)))
+    if wall == 'component':
+        for i in range(2):
+            solver.impose(lambda x, i=i: np.minimum(x[:, i], 1.0 - x[:, i]) < 1.0e-9, 0.0, i)
+    else:
+        solver.add_slip_wall(None, 10.0)
+    solver.set_initial_condition(_vortex)
+    energy = [solver.kinetic_energy()]
+    for _ in range(10):
+        assert solver.step()
+        energy.append(solver.kinetic_energy())
+    error  = np.abs(solver.velocity() - _vortex(solver.space().coordinates())).max()
+    print(wall, 'energy', energy[0], energy[-1], 'error', error)
+    assert error < 0.05 and max(energy) < energy[0] * (1.0 + 1.0e-3)
+
+
+def test_what_is_refused(capsys):
+    solver = PressureCorrectionSolver({'preconditioner': 'direct'})
+    solver.set_mesh(box_mesh((2, 2)))
+    solver.impose(None)
+    with pytest.raises(ValueError, match='jacobi'):
+        solver.finalize_for_run()
+    solver = PressureCorrectionSolver({'mu': 0.01, 'linear_maxiter': 1})
+    solver.set_mesh(box_mesh((4, 4)))
+    solver.impose(None)
+    solver.impose(lambda x: x[:, 1] > 1.0 - 1.0e-9, (1.0, 0.0))
+    with pytest.raises(NotImplementedError):
+        solver.solve_steady()
+    # a linear solver stopped too early: the state is kept
+    assert not solver.step()
+    assert solver.ctime() == 0.0 and float(tf.norm(solver.U())) == 0.0

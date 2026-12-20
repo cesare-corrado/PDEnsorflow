@@ -70,6 +70,12 @@ a block in closed form, manufactured solutions with one and two fields.
 Jacobian, conservation of the kinetic energy by the convection, Poiseuille flow,
 orders of convergence in space and in time.
 
+### `test_pressure_correction.py` &mdash; `PressureCorrectionSolver`, `MomentumForm`, `SlipMomentum`, `BlockForm`
+The linear momentum equation is the one of `NavierStokesForm` with the convecting
+velocity frozen; second order in time on an exact moving vortex; the difference from the
+monolithic solver vanishes with the step; exact steady channel flow with an open end;
+Euler flow with both kinds of slip wall; a failed linear solve leaves the state unchanged.
+
 ### `test_nonlinear_physics.py` &mdash; `ElasticitySolver`, `NavierStokesSolver`, `BlockPrecond`
 The same beam with every solver, imposed displacements, load stepping, GMRES
 iterations that do not grow with the mesh, inflow and open boundaries, Euler vortex.
