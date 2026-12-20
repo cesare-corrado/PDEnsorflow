@@ -9,7 +9,7 @@ import tensorflow as tf
 from gpuSolve.entities.functionspace import FunctionSpace
 from gpuSolve.linearsolvers import AbstractPrecond, AMGPrecond, BlockPrecond, LUPrecond
 from gpuSolve.matrices.nonlinearAssembler import NonlinearAssembler
-from gpuSolve.physics.fluids import NavierStokesForm, PCDSchur, SlipWall
+from gpuSolve.physics.fluids import NavierStokesForm, PCDSchur, PressureBoundary, SlipWall
 from gpuSolve.physics.nonlinearPhysics import NonlinearPhysics
 
 
@@ -32,9 +32,9 @@ class NavierStokesSolver(NonlinearPhysics):
     crosses many of the smallest cells. 'direct' factorises the whole matrix, on
     the host: one iteration per solve, for 2D problems.
 
-    A boundary without a condition is open: its normal stress is zero. If there
-    is none, the pressure is defined up to a constant, and this class sets it to
-    zero at one inner mesh point.
+    A boundary without a condition is open: its normal stress is zero, or
+    given by impose_pressure. If there is none, the pressure is defined up to a
+    constant, and this class sets it to zero at one inner mesh point.
 
     The fluid must not enter through an open boundary: the steady problem can then
     have no solution, and Newton wanders at a small residual. Around an obstacle,
@@ -66,6 +66,8 @@ class NavierStokesSolver(NonlinearPhysics):
 
         self._Form : NavierStokesForm = None
         self._slip : list             = []
+        self._pressures : list        = []
+        self._PressureForms : list    = []
         self._open_nodes : np.ndarray = None
         self._pinned : np.ndarray     = None
         self._time : float            = 0.0
@@ -81,6 +83,25 @@ class NavierStokesSolver(NonlinearPhysics):
         self._slip.append((select, penalty))
         self._ready_for_run = False
 
+    def impose_pressure(self, select, value, total: bool = True):
+        """ impose_pressure(select,value,total) gives the pressure on a part of the
+            boundary that the fluid crosses, e.g. an inlet
+        Input:
+            select: function of the facet centres (n,3) -> facets to take
+            value:  a number or a function of the time
+            total:  True for p + rho |u|^2 / 2, False for p
+        The velocity is free there. Impose also its tangential components as zero, with
+        impose(select,0,components), when the fluid must cross the boundary at a right angle.
+        """
+        self._pressures.append((select, value, total))
+        self._ready_for_run = False
+
+    def _set_time(self, time: float):
+        """ the time of the data: the body force and the given pressures """
+        self._Form.set_time(time)
+        for form in self._PressureForms:
+            form.set_time(time)
+
     def _setup_problem(self):
         if self._mu == 0.0 and self._graddiv == 0.0:
             print('WARNING: NavierStokesSolver with mu = 0 and graddiv = 0: the flow loses accuracy with time')
@@ -95,6 +116,9 @@ class NavierStokesSolver(NonlinearPhysics):
         self._Assembler = NonlinearAssembler(self._spaces, self._Form, {'quad_degree': self._quad_degree, 'batch_mb': self._batch_mb})
         for select, penalty in self._slip:
             self._Assembler.add_boundary_form(SlipWall(penalty, self._rho, self._Form.divergence_factor()), select)
+        self._PressureForms = [PressureBoundary(value, total, self._rho) for _, value, total in self._pressures]
+        for form, (select, _, _) in zip(self._PressureForms, self._pressures):
+            self._Assembler.add_boundary_form(form, select)
 
     def _find_open_facets(self, fixed: np.ndarray) -> np.ndarray:
         """ the boundary facets that the fluid can cross freely: not a slip wall, and
@@ -157,7 +181,7 @@ class NavierStokesSolver(NonlinearPhysics):
         self._require_ready()
         order = 1 if self._Uold is None else self._time_order
         self._Form.set_time_scheme(self._dt, order)
-        self._Form.set_time(self._time + self._dt)
+        self._set_time(self._time + self._dt)
         self._Assembler.set_old_states([self._U] if order == 1 else [self._U, self._Uold])
         guess = self._U if self._Uold is None else 2.0 * self._U - self._Uold
         new   = self._NonlinearSolver.solve(self._with_imposed(guess, self._time + self._dt))
@@ -173,7 +197,7 @@ class NavierStokesSolver(NonlinearPhysics):
             a failure the problem is solved with a larger viscosity first. """
         self._require_ready()
         self._Form.set_time_scheme(1.0, 0)
-        self._Form.set_time(self._time)
+        self._set_time(self._time)
         self._Assembler.set_old_states([])
         self._Uold = None
         # the Jacobian changes too much between two iterations to keep the factors

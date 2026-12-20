@@ -71,6 +71,11 @@ Jacobian, conservation of the kinetic energy (skew form) and of the momentum
 (conservative form) by the convection, Poiseuille flow,
 orders of convergence in space and in time.
 
+### `test_pressure_boundary.py` &mdash; `PressureBoundary`, `DynamicPressure`, `impose_pressure`
+With both flow solvers: the tangents against finite differences, the start of a
+frictionless channel from rest against U = c tanh(c t / 2L) (second order in time), and
+Poiseuille flow between two static pressures.
+
 ### `test_pressure_correction.py` &mdash; `PressureCorrectionSolver`, `MomentumForm`, `SlipMomentum`, `BlockForm`
 The linear momentum equation is the one of `NavierStokesForm` with the convecting
 velocity frozen; second order in time on an exact moving vortex; the difference from the
