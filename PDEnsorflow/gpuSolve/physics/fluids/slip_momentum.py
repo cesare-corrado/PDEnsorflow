@@ -11,18 +11,18 @@ from gpuSolve.matrices.abstractForm import AbstractForm
 class SlipMomentum(AbstractForm):
     """
     class SlipMomentum
-        penalty (u . n) n . v - rho (w . n) u . v / 2
+        penalty (u . n) n . v - factor rho (w . n) u . v
     the terms of SlipWall without the pressure, with the convecting velocity w given
     as in MomentumForm. The terms of the pressure are in the coupling block.
     """
 
-    def __init__(self, penalty: float, rho: float = 1.0, skew: bool = True):
+    def __init__(self, penalty: float, rho: float = 1.0, factor: float = 0.5):
         self._penalty : float = penalty
         self._rho : float     = rho
-        self._skew : bool     = skew
+        self._factor : float  = factor
 
     def _leak(self, w: tf.Tensor, n: tf.Tensor) -> tf.Tensor:
-        return((-0.5 * self._rho if self._skew else 0.0) * tf.reduce_sum(w * n, axis=-1, keepdims=True))
+        return(-self._factor * self._rho * tf.reduce_sum(w * n, axis=-1, keepdims=True))
 
     def residual(self, fields: list, old: list, x: tf.Tensor, data: dict, params: dict) -> dict:
         u = fields[0][0]

@@ -71,6 +71,7 @@ The tension is very sensitive to the calcium, so the parameters must suit the ce
 Sub-module `fluids`: `NavierStokesForm`, `SlipWall`, and `PCDSchur` with `InflowForm` for the preconditioner. Velocity of order 2 and pressure of order 1 (Taylor-Hood), on a fixed mesh. `step()` advances by `dt` (BDF2), `solve_steady()` finds the steady flow.
 
 * Euler flow (`'mu': 0`): use slip walls, and give `graddiv` a value; add the Smagorinsky model (`cs`) when the mesh does not resolve the flow.
+* Convective term (`convection`): `'skew'` (the default) creates no kinetic energy, `'conservative'` is div(u u) and creates no momentum, `'convective'` is (u . grad) u. All three give the same open boundary, zero stress: for div(u u) integrated by parts this means that rho (u . n) u is assembled there. Without that term the flux of momentum would be zero at the outlet, which feeds energy to the flow: the first step fails.
 * The `'amg'` preconditioner suits the time steps. For a steady flow where convection dominates use `'lu'`. For an obstacle in a much larger domain, in 2D, use `'direct'`, which factorises the whole matrix on the host.
 * Flow in an unbounded domain: start from the stream (`set_initial_condition`), since Newton fails from a fluid at rest, and impose the velocity also where the stream runs along the outer boundary. The fluid must not enter through an open boundary: the steady problem can then have no solution. `Tests/FEM/NavierStokes/naca.py` is an example.
 

@@ -26,13 +26,18 @@ class NavierStokesForm(AbstractForm):
     steady flow (the default).
     """
 
+    _FACTORS = {'skew': 0.5, 'conservative': 1.0, 'convective': 0.0}
+
     def __init__(self, config: dict = None):
         self._rho : float             = 1.0
         self._mu : float              = 1.0
-        # adds rho/2 (div u) u, zero for the exact solution (R. Temam, 1968). The
-        # discrete velocity is not exactly free of divergence, and without this
-        # term the convection creates kinetic energy
-        self._skew : bool             = True
+        # the convective term is rho ((u . grad) u + c (div u) u). The forms are equal
+        # for the exact solution, but the discrete velocity is not exactly free of
+        # divergence:
+        #   'skew'         c = 1/2 (R. Temam, 1968): it creates no kinetic energy
+        #   'conservative' c = 1, div(u u): it creates no momentum
+        #   'convective'   c = 0: neither of the two
+        self._convection : str        = 'skew'
         # Smagorinsky model: the viscosity rho (cs h)^2 sqrt(2 eps:eps) is added,
         # h the size of the element; 0 switches it off. Euler flows need it, or
         # another dissipation, when the mesh does not resolve the solution
@@ -49,6 +54,8 @@ class NavierStokesForm(AbstractForm):
             for attribute in self.__dict__.keys():
                 if attribute[1:] in config.keys():
                     setattr(self, attribute, config[attribute[1:]])
+        if self._convection not in self._FACTORS:
+            raise ValueError("NavierStokesForm: convection '{}', expected one of {}".format(self._convection, list(self._FACTORS)))
         self._a0 : float              = 0.0
         self._a1 : float              = 0.0
         self._a2 : float              = 0.0
@@ -80,9 +87,9 @@ class NavierStokesForm(AbstractForm):
         """ time_coefficients() returns a0, a1 and a2, divided by dt """
         return(self._a0, self._a1, self._a2)
 
-    def skew(self) -> bool:
-        """ skew() returns True if the convection has the skew-symmetric form """
-        return(self._skew)
+    def divergence_factor(self) -> float:
+        """ divergence_factor() returns c in the convective term (u . grad) u + c (div u) u """
+        return(self._FACTORS[self._convection])
 
     def symmetric_stress(self) -> bool:
         """ symmetric_stress() returns True for the stress 2 mu eps(u) """
@@ -128,8 +135,8 @@ class NavierStokesForm(AbstractForm):
         div  = tf.linalg.trace(du)[..., None]
         eps  = self._strain(du)
         f0   = tf.linalg.matvec(du, u)
-        if self._skew:
-            f0 = f0 + 0.5 * div * u
+        if self.divergence_factor() != 0.0:
+            f0 = f0 + self.divergence_factor() * div * u
         f0   = f0 + params['a0'] * u
         for name, state in zip(('a1', 'a2'), old):
             f0 = f0 + params[name] * state[0][0]
@@ -153,9 +160,9 @@ class NavierStokesForm(AbstractForm):
         one  = tf.ones_like(p)[..., 0]
         c00  = du + (params['a0'] * one)[..., None, None] * eye
         c01  = tf.einsum('ik,eqL->eqikL', eye, u)
-        if self._skew:
-            c00 = c00 + 0.5 * tf.linalg.trace(du)[..., None, None] * eye
-            c01 = c01 + 0.5 * tf.einsum('eqi,kL->eqikL', u, eye)
+        if self.divergence_factor() != 0.0:
+            c00 = c00 + self.divergence_factor() * tf.linalg.trace(du)[..., None, None] * eye
+            c01 = c01 + self.divergence_factor() * tf.einsum('eqi,kL->eqikL', u, eye)
         # derivatives of grad u, of its transpose and of its trace
         same  = tf.einsum('ik,JL->iJkL', eye, eye)
         cross = tf.einsum('iL,Jk->iJkL', eye, eye)

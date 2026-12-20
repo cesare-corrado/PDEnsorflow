@@ -54,7 +54,7 @@ class NavierStokesSolver(NonlinearPhysics):
         # see NavierStokesForm
         self._rho : float             = 1.0
         self._mu : float              = 1.0
-        self._skew : bool             = True
+        self._convection : str        = 'skew'
         self._cs : float              = 0.0
         self._graddiv : float         = 0.0
         self._symmetric_stress : bool = True
@@ -88,13 +88,13 @@ class NavierStokesSolver(NonlinearPhysics):
         dim          = field.space_dim()
         self._spaces = [FunctionSpace(self._Domain, {'order': 2, 'ncomp': dim}), FunctionSpace(self._Domain, {'order': 1})]
         self._Form   = NavierStokesForm({name: getattr(self, '_' + name) for name in (
-            'rho', 'mu', 'skew', 'cs', 'graddiv', 'symmetric_stress', 'body_force')})
+            'rho', 'mu', 'convection', 'cs', 'graddiv', 'symmetric_stress', 'body_force')})
         x            = self._spaces[0].coordinates()[self._spaces[0].vertices()][:, :, :dim]
         volume       = np.abs(np.linalg.det(x[:, 1:] - x[:, :1])) / (2.0 if dim == 2 else 6.0)
         self._Form.set_element_size(volume**(1.0 / dim))
         self._Assembler = NonlinearAssembler(self._spaces, self._Form, {'quad_degree': self._quad_degree, 'batch_mb': self._batch_mb})
         for select, penalty in self._slip:
-            self._Assembler.add_boundary_form(SlipWall(penalty, self._rho, self._skew), select)
+            self._Assembler.add_boundary_form(SlipWall(penalty, self._rho, self._Form.divergence_factor()), select)
 
     def _find_open_facets(self, fixed: np.ndarray) -> np.ndarray:
         """ the boundary facets that the fluid can cross freely: not a slip wall, and

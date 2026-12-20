@@ -20,20 +20,21 @@ class SlipWall(AbstractForm):
     wall, and at its corners, the nodes have no single normal.
 
     The terms on the wall are, with g = u . n:
-        p n . v  - rho (u . n) u . v / 2  + q g  + penalty g n . v
+        p n . v  - factor rho (u . n) u . v  + q g  + penalty g n . v
     The first one is the force of the wall on the fluid, which the integration by
     parts leaves there; the third one makes the pair of the coupling blocks
-    symmetric; the second one cancels the energy that the skew form lets through
-    a wall that leaks. penalty has the units of rho times a velocity; a viscous
+    symmetric; the second one cancels the flux of the convective term through a wall
+    that leaks (factor: see NavierStokesForm.divergence_factor).
+    penalty has the units of rho times a velocity; a viscous
     fluid needs a value larger than about 10 mu/h.
     To give to NonlinearAssembler.add_boundary_form. The viscous normal stress at
     the wall is neglected, so the method is first order accurate in mu.
     """
 
-    def __init__(self, penalty: float, rho: float = 1.0, skew: bool = True):
+    def __init__(self, penalty: float, rho: float = 1.0, factor: float = 0.5):
         self._penalty : float = penalty
         self._rho : float     = rho
-        self._skew : bool     = skew
+        self._factor : float  = factor
 
     def parameters(self) -> dict:
         return({'penalty': self._penalty})
@@ -43,8 +44,8 @@ class SlipWall(AbstractForm):
         n    = data['normal'][:, None, :]
         g    = tf.reduce_sum(u * n, axis=-1, keepdims=True)
         f0   = (p + params['penalty'] * g) * n
-        if self._skew:
-            f0 = f0 - 0.5 * self._rho * g * u
+        if self._factor != 0.0:
+            f0 = f0 - self._factor * self._rho * g * u
         return({0: (f0, None), 1: (g, None)})
 
     def tangent(self, fields: list, old: list, x: tf.Tensor, data: dict, params: dict) -> dict:
@@ -52,8 +53,8 @@ class SlipWall(AbstractForm):
         n    = data['normal'][:, None, :] * tf.ones_like(p)
         g    = tf.reduce_sum(u * n, axis=-1, keepdims=True)
         c00  = params['penalty'] * tf.einsum('eqi,eqk->eqik', n, n)
-        if self._skew:
+        if self._factor != 0.0:
             eye = tf.eye(u.shape[-1], dtype=u.dtype)
-            c00 = c00 - 0.5 * self._rho * (tf.einsum('eqi,eqk->eqik', u, n) + g[..., None] * eye)
+            c00 = c00 - self._factor * self._rho * (tf.einsum('eqi,eqk->eqik', u, n) + g[..., None] * eye)
         return({(0, 0): (c00, None, None, None), (0, 1): (n[..., None], None, None, None),
                 (1, 0): (n[..., None, :], None, None, None)})

@@ -87,7 +87,7 @@ class PressureCorrectionSolver(NavierStokesSolver):
             self._Velocity      = NonlinearAssembler([velocity], MomentumForm(self._Form), {
                 'quad_degree': self._quad_degree, 'batch_mb': self._batch_mb})
             for select, penalty in self._slip:
-                self._Velocity.add_boundary_form(SlipMomentum(penalty, self._rho, self._skew), select)
+                self._Velocity.add_boundary_form(SlipMomentum(penalty, self._rho, self._Form.divergence_factor()), select)
             fixed               = self._Assembler.fixed_dofs()
             self._Velocity.set_fixed_dofs(fixed[fixed < velocity.size()])
             # linear: one correction is the solution
@@ -117,7 +117,7 @@ class PressureCorrectionSolver(NavierStokesSolver):
         assembler  = NonlinearAssembler(self._spaces, BlockForm(self._Form, (1, 0)), {
             'quad_degree': self._quad_degree, 'batch_mb': self._batch_mb})
         for select, penalty in self._slip:
-            assembler.add_boundary_form(BlockForm(SlipWall(penalty, self._rho, self._skew), (1, 0)), select)
+            assembler.add_boundary_form(BlockForm(SlipWall(penalty, self._rho, self._Form.divergence_factor()), (1, 0)), select)
         values     = assembler.jacobian_values(np.zeros((assembler.size(), 1)))
         rows, cols = assembler.pattern()
         nvel, npre = self._spaces[0].size(), self._spaces[1].size()
@@ -129,7 +129,7 @@ class PressureCorrectionSolver(NavierStokesSolver):
     def _build_velocity_mass(self):
         """ the mass matrix of the velocity, identity on the imposed values """
         velocity  = self._spaces[0]
-        mass      = NavierStokesForm({'rho': 1.0, 'mu': 0.0, 'skew': False})
+        mass      = NavierStokesForm({'rho': 1.0, 'mu': 0.0, 'convection': 'convective'})
         mass.set_time_scheme(1.0, 1)
         assembler = NonlinearAssembler([velocity], MomentumForm(mass))
         zero      = np.zeros((velocity.size(), 1))
