@@ -133,6 +133,22 @@ At a step of 0.005 the fluid crosses about one of the smallest cells.
 
 The pressure correction with the conservative form works with half of the step (largest drag 3.197, lift 0.924) or with `graddiv` 0.01 (3.225 and 1.007). Skew is the default because it is the only one that cannot create energy.
 
+## Nozzle driven by the total pressure
+
+`nozzle.py`: a channel whose height goes from 1 to 1/2, from rest, with the total pressure 1/2 at the inlet (`impose_pressure`) and zero stress at the outlet. Without viscosity the theorem of Bernoulli gives the steady flow. Usage: `python nozzle.py [cells across] [viscosity, 0 for slip walls] [end time] [time step] [correction|monolithic]`.
+
+**Nozzle at t = 20, step 0.05: mean speeds and pressure at the inlet**
+
+| Solver | Cells across | Viscosity | Speed at the outlet | Speed at the inlet | Pressure at the inlet |
+|--------|-------------:|----------:|--------------------:|-------------------:|----------------------:|
+| Monolithic | 8 | 0 | 0.9969 | 0.4985 | 0.3794 |
+| Correction | 8 | 0 | 0.9969 | 0.4985 | 0.3782 |
+| Monolithic | 16 | 0 | 0.9988 | 0.4994 | 0.3770 |
+| Correction | 16 | 0 | 0.9988 | 0.4995 | 0.3761 |
+| Bernoulli, steady flow | | 0 | 1 | 0.5 | 0.375 |
+| Monolithic | 16 | 0.01 | 0.4107 | 0.2054 | 0.4783 |
+| Correction | 16 | 0.01 | 0.4107 | 0.2055 | 0.4783 |
+
 ## Sphere in an unbounded fluid
 
 `sphere.py`: 3D flow around a sphere, advanced in time from the uniform stream, with the conditions of `naca.py` on the outer boundary. Usage: `python sphere.py [Reynolds] [cells on a side of the cube] [layers] [radius (diameters)] [end time] [time step] [correction|monolithic]`.

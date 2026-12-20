@@ -18,7 +18,7 @@ from gpuSolve.matrices.blockForm import BlockForm
 from gpuSolve.matrices.nonlinearAssembler import NonlinearAssembler
 from gpuSolve.matrices.scalarForm import ScalarForm
 from gpuSolve.nonlinearsolvers import Newton
-from gpuSolve.physics.fluids import MomentumForm, NavierStokesForm, SlipMomentum, SlipWall
+from gpuSolve.physics.fluids import DynamicPressure, MomentumForm, NavierStokesForm, SlipMomentum, SlipWall
 from gpuSolve.physics.navierStokesSolver import NavierStokesSolver
 
 
@@ -30,7 +30,8 @@ class PressureCorrectionSolver(NavierStokesSolver):
         1. the velocity u, with the pressure p* and the convecting velocity w known: a
            linear problem;
         2. a Poisson problem for the correction phi, grad phi . n = 0 where the
-           velocity is imposed and phi = 0 on an open boundary:
+           velocity is imposed and phi = 0 on an open boundary (with impose_pressure,
+           the value that gives p the imposed one):
                 laplacian phi = rho a0 div u;
         3. p = p* + phi - mu div u   (the last term is the rotational form).
     In the first sweep of a step p* and w are extrapolated from the old steps, in the
@@ -68,7 +69,11 @@ class PressureCorrectionSolver(NavierStokesSolver):
         self._Poisson : ConjGrad      = None
         self._Mass : MassSchur        = None
         self._D                       = None
-        self._DT                      = None
+        self._G                       = None
+        self._Gtotal                  = None
+        # the mesh points of every given pressure
+        self._pressure_nodes : list   = []
+        self._K                       = None
         self._free_pressure : tf.Tensor = None
         # phi/a0 of the last two steps, the most recent first
         self._psi : list              = []
@@ -88,6 +93,10 @@ class PressureCorrectionSolver(NavierStokesSolver):
                 'quad_degree': self._quad_degree, 'batch_mb': self._batch_mb})
             for select, penalty in self._slip:
                 self._Velocity.add_boundary_form(SlipMomentum(penalty, self._rho, self._Form.divergence_factor()), select)
+            self._pressure_nodes = [pressure.boundary_nodes(select) for select, _, _ in self._pressures]
+            for select, _, total in self._pressures:
+                if total:
+                    self._Velocity.add_boundary_form(DynamicPressure(self._rho), select)
             fixed               = self._Assembler.fixed_dofs()
             self._Velocity.set_fixed_dofs(fixed[fixed < velocity.size()])
             # linear: one correction is the solution
@@ -113,18 +122,25 @@ class PressureCorrectionSolver(NavierStokesSolver):
         raise ValueError("PressureCorrectionSolver: preconditioner '{}', expected 'jacobi', 'amg' or 'lu'".format(self._preconditioner))
 
     def _build_coupling(self):
-        """ D u = -(div u, q), with the terms of the slip walls, and its transpose """
-        assembler  = NonlinearAssembler(self._spaces, BlockForm(self._Form, (1, 0)), {
+        """ D u = -(div u, q) and G p = -(p, div v), with the terms of the slip walls. Where
+            the pressure is given G has also (p, v . n): the force of the old pressure,
+            which makes G p the gradient of p there. The change of the pressure is the
+            work of the correction, and must not act twice. """
+        self._D = self._coupling_matrix((1, 0), [])
+        self._G = self._coupling_matrix((0, 1), [select for select, _, _ in self._pressures])
+        if any(total for _, _, total in self._pressures):
+            self._Gtotal = self._coupling_matrix((0, 1), [select for select, _, total in self._pressures if not total])
+
+    def _coupling_matrix(self, block: tuple, pressures: list) -> tf.Tensor:
+        """ one of the two blocks between velocity and pressure """
+        assembler  = NonlinearAssembler(self._spaces, BlockForm(self._Form, block), {
             'quad_degree': self._quad_degree, 'batch_mb': self._batch_mb})
-        for select, penalty in self._slip:
-            assembler.add_boundary_form(BlockForm(SlipWall(penalty, self._rho, self._Form.divergence_factor()), (1, 0)), select)
+        for select in [select for select, _ in self._slip] + pressures:
+            assembler.add_boundary_form(BlockForm(SlipWall(0.0), block), select)
         values     = assembler.jacobian_values(np.zeros((assembler.size(), 1)))
-        rows, cols = assembler.pattern()
-        nvel, npre = self._spaces[0].size(), self._spaces[1].size()
-        self._D    = CSRSparseMatrix(tf.sparse.SparseTensor(np.stack([rows - nvel, cols], axis=1), values, (npre, nvel)))._matrix
-        order      = np.lexsort((rows, cols))
-        self._DT   = CSRSparseMatrix(tf.sparse.SparseTensor(np.stack([cols, rows - nvel], axis=1)[order], tf.gather(values, order),
-                                                            (nvel, npre)))._matrix
+        size       = [space.size() for space in self._spaces]
+        place      = np.stack(assembler.pattern(), axis=1) - np.array([size[0] * field for field in block])
+        return(CSRSparseMatrix(tf.sparse.SparseTensor(place, values, (size[block[0]], size[block[1]])))._matrix)
 
     def _build_velocity_mass(self):
         """ the mass matrix of the velocity, identity on the imposed values """
@@ -143,7 +159,7 @@ class PressureCorrectionSolver(NavierStokesSolver):
 
     def _project(self, u: tf.Tensor, psi: tf.Tensor) -> tf.Tensor:
         """ u - grad(psi)/rho, whose divergence is zero against the pressure functions """
-        self._VelocityMass.set_RHS(self._Velocity.free_mask() * tf.raw_ops.SparseMatrixMatMul(a=self._DT, b=psi) / self._rho)
+        self._VelocityMass.set_RHS(self._Velocity.free_mask() * tf.raw_ops.SparseMatrixMatMul(a=self._G, b=psi) / self._rho)
         self._VelocityMass.set_X0(tf.zeros_like(u))
         self._VelocityMass.solve()
         return(u - self._VelocityMass.X())
@@ -151,11 +167,14 @@ class PressureCorrectionSolver(NavierStokesSolver):
     def _build_poisson(self, pressure):
         held      = np.union1d(self._open_nodes, self._pinned).astype(np.int64)
         assembler = NonlinearAssembler([pressure], ScalarForm(diffusion=1.0))
+        if len(self._pressures) > 0:
+            # complete: it carries the values given on the boundary to the inner points
+            self._K = assembler.jacobian(np.zeros((pressure.size(), 1)))._matrix
         assembler.set_fixed_dofs(held)
         values    = assembler.jacobian_values(np.zeros((pressure.size(), 1)))
         precond   = AMGPrecond({'dtype': tf.float64})
         precond.build_preconditioner(*assembler.pattern(), values.numpy(), pressure.size())
-        self._Poisson = ConjGrad({'precond': precond, 'maxiter': self._linear_maxiter, 'toll': 0.0, 'toll_rel': self._poisson_toll})
+        self._Poisson = ConjGrad({'precond': precond, 'maxiter': self._linear_maxiter, 'toll': self._toll, 'toll_rel': self._poisson_toll})
         self._Poisson.set_matrix(assembler.matrix(values))
         mask       = np.ones((pressure.size(), 1))
         mask[held] = 0.0
@@ -184,7 +203,7 @@ class PressureCorrectionSolver(NavierStokesSolver):
         order = 1 if self._Uold is None else self._time_order
         n     = self._spaces[0].size()
         self._Form.set_time_scheme(self._dt, order)
-        self._Form.set_time(self._time + self._dt)
+        self._set_time(self._time + self._dt)
         old   = [self._U] if order == 1 else [self._U, self._Uold]
         a     = self._Form.time_coefficients()
         guess = self._U if self._Uold is None else 2.0 * self._U - self._Uold
@@ -198,7 +217,7 @@ class PressureCorrectionSolver(NavierStokesSolver):
         if len(self._projected) == 2:
             w = 2.0 * self._projected[0] - self._projected[1]
         for _ in range(self._sweeps):
-            result = self._sweep(u, p, w, past, a[0])
+            result = self._sweep(u, p, w, past, a[0], shift)
             if result is None:
                 return(False)
             u, p, phi = result
@@ -214,17 +233,46 @@ class PressureCorrectionSolver(NavierStokesSolver):
         self._time         += self._dt
         return(True)
 
-    def _sweep(self, u: tf.Tensor, p: tf.Tensor, w: tf.Tensor, past: tf.Tensor, a0: float) -> tuple:
+    def _kinetic_pressure(self, u: tf.Tensor) -> tf.Tensor:
+        """ rho |u|^2 / 2 at the mesh points, the first nodes of the velocity """
+        u = tf.reshape(u, (-1, self._spaces[0].ncomp()))[:self._spaces[1].size()]
+        return(0.5 * self._rho * tf.reduce_sum(u * u, axis=1, keepdims=True))
+
+    def _given_correction(self, u: tf.Tensor, p: tf.Tensor) -> tf.Tensor:
+        """ the correction that brings p to the given pressure, zero at the other points """
+        given = np.zeros((self._spaces[1].size(), 1))
+        p     = p.numpy()
+        speed = self._kinetic_pressure(u).numpy()
+        for form, nodes in zip(self._PressureForms, self._pressure_nodes):
+            given[nodes] = form.value() - (speed[nodes] if form.total() else 0.0) - p[nodes]
+        return(tf.constant(given))
+
+    def _sweep(self, u: tf.Tensor, p: tf.Tensor, w: tf.Tensor, past: tf.Tensor, a0: float, shift) -> tuple:
         """ one velocity and one pressure problem; returns u, p and phi, or None if a
             linear solver does not converge """
         self._Velocity.set_old_states([w, past])
-        force      = self._Velocity.residual(u) + self._Velocity.free_mask() * tf.raw_ops.SparseMatrixMatMul(a=self._DT, b=p)
-        u          = u + self._Momentum.linear_correction(u, force)
-        if not self._LinearSolver.converged():
-            return(None)
+        force      = self._Velocity.residual(u) + self._Velocity.free_mask() * tf.raw_ops.SparseMatrixMatMul(a=self._G, b=p)
+        if self._Gtotal is not None:
+            # the pressure knows rho |u|^2 / 2 at the mesh points only, and a velocity that
+            # is zero there would bring in energy without limit: in a nozzle the flow left
+            # the exact solution after t = 10. DynamicPressure has the exact value; the one
+            # of the mesh points, already in p, is taken away
+            known  = self._kinetic_pressure(w)
+            force  = force + self._Velocity.free_mask() * (tf.raw_ops.SparseMatrixMatMul(a=self._G, b=known)
+                                                           - tf.raw_ops.SparseMatrixMatMul(a=self._Gtotal, b=known))
+        # nothing to solve in a steady flow: a relative tolerance would never be met
+        if float(tf.norm(force)) > self._toll:
+            u      = u + self._Momentum.linear_correction(u, force)
+            if not self._LinearSolver.converged() and not self._LinearSolver.residual() <= self._toll:
+                return(None)
         divergence = tf.raw_ops.SparseMatrixMatMul(a=self._D, b=u)
-        self._Poisson.set_RHS(self._free_pressure * self._rho * a0 * divergence)
-        self._Poisson.set_X0(tf.zeros_like(divergence))
+        rhs        = self._rho * a0 * divergence
+        given      = tf.zeros_like(divergence)
+        if len(self._pressures) > 0:
+            given  = self._given_correction(u, p + shift)
+            rhs    = rhs - tf.raw_ops.SparseMatrixMatMul(a=self._K, b=given)
+        self._Poisson.set_RHS(self._free_pressure * rhs + given)
+        self._Poisson.set_X0(given)
         self._Poisson.solve()
         phi        = tf.identity(self._Poisson.X())
         if self._Poisson.niters() >= self._Poisson.maxiter() or not np.isfinite(float(tf.norm(phi))):
