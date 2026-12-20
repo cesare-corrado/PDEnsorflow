@@ -32,6 +32,9 @@ class BlockPrecond(AbstractPrecond):
 
     def __init__(self, split: int, primal: AbstractPrecond, schur: AbstractPrecond, config: dict = None):
         self._dtype : tf.DType            = tf.float64
+        # the diagonal of A is multiplied by 1 + shift for its preconditioner, which needs
+        # it when A alone is singular although the whole matrix is not (see ElasticitySolver)
+        self._shift : float               = 0.0
         if config is not None:
             for attribute in self.__dict__.keys():
                 if attribute[1:] in config.keys():
@@ -63,7 +66,7 @@ class BlockPrecond(AbstractPrecond):
         A       = np.logical_and(top, left)
         B       = np.logical_and(top, ~left)
         D       = np.logical_and(~top, ~left)
-        getattr(self._Primal, method)(I[A], J[A], V[A], n)
+        getattr(self._Primal, method)(I[A], J[A], np.where(I[A] == J[A], 1.0 + self._shift, 1.0) * V[A], n)
         getattr(self._Schur, method)(I[D] - n, J[D] - n, V[D], msize - n)
         # CSR order, whatever the order of the entries received
         M       = sp.csr_matrix((V[B], (I[B], J[B] - n)), shape=(n, msize - n)).tocoo()

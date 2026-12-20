@@ -176,10 +176,10 @@ def test_jacobian_with_an_active_stress():
     assert np.abs(assembler.residual(U).numpy() - before).max() > 1.0e-2
 
 
-def _cube(tension, mu=10.0):
+def _cube(tension, mu=10.0, precond='lu'):
     """An incompressible cube that shortens freely along its fibres."""
     mesh   = cube_mesh(3, 1)
-    solver = ElasticitySolver({'kappa': None, 'preconditioner': 'lu', 'toll': 1.0e-9, 'toll_rel': 0.0})
+    solver = ElasticitySolver({'kappa': None, 'preconditioner': precond, 'toll': 1.0e-9, 'toll_rel': 0.0})
     solver.set_mesh(mesh)
     solver.set_material(NeoHooke({'mu': mu}))
     for i in range(3):
@@ -188,13 +188,17 @@ def _cube(tension, mu=10.0):
     return(solver)
 
 
-def test_contraction_under_a_prescribed_tension():
-    """Balance of the axial force, mu (l - 1/l^2) + T = 0."""
-    solver = _cube(PrescribedTension(0.0, cube_mesh(3, 1).Elems()['Tetras'].shape[0]))
+@pytest.mark.parametrize('precond', ['lu', 'amg'])
+def test_contraction_under_a_prescribed_tension(precond):
+    """Balance of the axial force, mu (l - 1/l^2) + T = 0. Only planes of symmetry hold
+    the cube: its displacement block is singular (uniform expansion), and the
+    preconditioner must bear it."""
+    solver = _cube(PrescribedTension(0.0, cube_mesh(3, 1).Elems()['Tetras'].shape[0]), precond=precond)
     solver._Active.Tension().set_tension(6.0)
     assert solver.advance(1.0)
     exact  = brentq(lambda l: 10.0 * (l - l**-2) + 6.0, 0.5, 1.0)
     np.testing.assert_allclose(solver.stretch(), exact, rtol=1.0e-9)
+    assert max(solver.NonlinearSolver().linear_history()) <= 10
 
 
 def test_a_free_contraction_follows_the_ode():

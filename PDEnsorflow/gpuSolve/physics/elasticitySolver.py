@@ -113,7 +113,11 @@ class ElasticitySolver(NonlinearPhysics):
         if not self._mixed:
             return(primal)
         scale = 1.0 / self._Material.shear_modulus() + (0.0 if self._kappa is None else 1.0 / self._kappa)
-        return(BlockPrecond(self._spaces[0].size(), primal, MassSchur(self._spaces[1], scale)))
+        # the uniform expansion costs no energy in the displacement block: the stiffness
+        # against it comes from the pressure. Where only planes of symmetry hold the body
+        # that block is singular, its LU factors are round-off, and one solve in three
+        # failed. From 1e-8 to 1e-2 none does; 1e-6 adds no iteration to a clamped beam
+        return(BlockPrecond(self._spaces[0].size(), primal, MassSchur(self._spaces[1], scale), {'shift': 1.0e-6}))
 
     def rigid_modes(self) -> np.ndarray:
         """ rigid_modes() returns the rigid motions of the mesh, one per column: the
