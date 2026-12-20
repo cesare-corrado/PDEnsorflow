@@ -76,6 +76,18 @@ class NavierStokesForm(AbstractForm):
         """ a0() returns the coefficient of u in du/dt, 0 for a steady flow """
         return(self._a0)
 
+    def time_coefficients(self) -> tuple:
+        """ time_coefficients() returns a0, a1 and a2, divided by dt """
+        return(self._a0, self._a1, self._a2)
+
+    def skew(self) -> bool:
+        """ skew() returns True if the convection has the skew-symmetric form """
+        return(self._skew)
+
+    def symmetric_stress(self) -> bool:
+        """ symmetric_stress() returns True for the stress 2 mu eps(u) """
+        return(self._symmetric_stress)
+
     def set_time_scheme(self, dt: float, order: int):
         """ set_time_scheme(dt,order) selects du/dt: order 1 is implicit Euler (one
             old state), order 2 is BDF2 (two old states), 0 is a steady flow """

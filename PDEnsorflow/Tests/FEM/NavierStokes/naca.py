@@ -14,11 +14,13 @@
 
     Usage: python naca.py [digits] [Reynolds] [angle (degrees)] [segments around the
            profile] [radius of the domain (chords)] [end time] [time step]
-           (default 0012 500 0 128 50 0 0.04)
+           [monolithic|correction]
+           (default 0012 500 0 128 50 0 0.04 monolithic)
     Reynolds inf is the Euler flow: the fluid slips along the profile, and the lift is
     compared with the panel method (panel_method.py).
     With an end time the flow is advanced from the uniform stream, e.g. to follow the
-    vortices that the profile sheds above 8 degrees at Reynolds 1000.
+    vortices that the profile sheds above 8 degrees at Reynolds 1000; "correction" uses the
+    PressureCorrectionSolver.
 
     Copyright 2022-2023 Cesare Corrado (c.corrado@imperial.ac.uk)
 """
@@ -29,7 +31,7 @@ from time import perf_counter
 import numpy as np
 
 from gpuSolve.entities.triangulation import Triangulation
-from gpuSolve.physics import NavierStokesSolver
+from gpuSolve.physics import NavierStokesSolver, PressureCorrectionSolver
 
 from panel_method import panel_method
 
@@ -88,14 +90,16 @@ def on_profile(x: np.ndarray) -> np.ndarray:
     return(np.linalg.norm(x[:, :2] - np.array([0.5, 0.0]), axis=1) < 1.0)
 
 
-def profile_solver(digits: str, reynolds: float, alpha: float, n: int, radius: float, config: dict = None) -> NavierStokesSolver:
-    """ profile_solver(digits,reynolds,alpha,n,radius,config) returns the problem, not solved """
+def profile_solver(digits: str, reynolds: float, alpha: float, n: int, radius: float, config: dict = None,
+                   method: str = 'monolithic') -> NavierStokesSolver:
+    """ profile_solver(digits,reynolds,alpha,n,radius,config,method) returns the problem, not solved """
     stream = np.array([np.cos(np.radians(alpha)), np.sin(np.radians(alpha))])
     viscous = np.isfinite(reynolds)
-    solver = NavierStokesSolver({'mu': 1.0 / reynolds, 'symmetric_stress': False, 'preconditioner': 'direct',
-                                 # without any dissipation there is no steady Euler flow
-                                 'graddiv': 0.0 if viscous else 0.1, 'cs': 0.0 if viscous else 0.1,
-                                 **({} if config is None else config)})
+    solver_class, precond = {'monolithic': (NavierStokesSolver, 'direct'), 'correction': (PressureCorrectionSolver, 'jacobi')}[method]
+    solver = solver_class({'mu': 1.0 / reynolds, 'symmetric_stress': False, 'preconditioner': precond,
+                           # without any dissipation there is no steady Euler flow
+                           'graddiv': 0.0 if viscous else 0.1, 'cs': 0.0 if viscous else 0.1,
+                           **({} if config is None else config)})
     solver.set_mesh(profile_mesh(digits, n, radius))
 
     def entering(x):
@@ -161,15 +165,15 @@ def shedding(history: np.ndarray, start: float) -> dict:
 
 
 if __name__ == '__main__':
-    given    = sys.argv[1:] + ['0012', '500', '0', '128', '50', '0', '0.04'][len(sys.argv) - 1:]
+    given    = sys.argv[1:] + ['0012', '500', '0', '128', '50', '0', '0.04', 'monolithic'][len(sys.argv) - 1:]
     digits, (re, alpha), n, radius = given[0], map(float, given[1:3]), int(given[3]), float(given[4])
     start    = perf_counter()
     end, dt  = float(given[5]), float(given[6])
-    flow     = profile_solver(digits, re, alpha, n, radius, {'dt': dt, 'toll': 1.0e-8, 'toll_rel': 1.0e-6})
+    flow     = profile_solver(digits, re, alpha, n, radius, {'dt': dt, 'toll': 1.0e-8, 'toll_rel': 1.0e-6}, given[7])
     if end > 0.0:
         result = shedding(advance(flow, alpha, end, 100), 0.6 * end)
-        print('NACA {} Re {:g} angle {:g} n {} radius {:g} dt {:g}: {} | {:.0f} s'.format(
-            digits, re, alpha, n, radius, dt, ', '.join('{} {:.4f}'.format(*item) for item in result.items()), perf_counter() - start))
+        print('NACA {} Re {:g} angle {:g} n {} radius {:g} dt {:g} {}: {} | {:.0f} s'.format(
+            digits, re, alpha, n, radius, dt, given[7], ', '.join('{} {:.4f}'.format(*item) for item in result.items()), perf_counter() - start))
         sys.exit(0)
     if not flow.solve_steady():
         raise RuntimeError('naca: no steady flow')
