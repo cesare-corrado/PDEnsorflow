@@ -116,6 +116,23 @@ With the `PressureCorrectionSolver` (last argument `correction`), 96 segments: S
 
 At a step of 0.005 the fluid crosses about one of the smallest cells.
 
+**Influence of the convective term (`convection`)**
+
+| Test | convective | skew | conservative |
+|------|-----------:|-----:|-------------:|
+| Cylinder, Reynolds 20, 16 segments: error on the drag | -0.13% | -0.13% | -0.13% |
+| the same: error on the lift | -2.0% | -1.2% | -0.3% |
+| Cylinder, Reynolds 100, monolithic, 16 segments, step 0.005: largest drag | not run | 3.207 | 3.195 |
+| the same: largest lift (published 0.986) | not run | 0.956 | 0.916 |
+| the same with the pressure correction: largest drag | 3.231 | 3.213 | fails at t = 1.16 |
+| the same: largest lift | 1.028 | 0.973 | fails at t = 1.16 |
+| Vortex of viscosity 0.002 in a stream, 8 cells per side: error | 0.0112 | 0.0131 | 0.0337 |
+| the same, 16 cells per side | 0.0019 | 0.0019 | 0.0021 |
+| Euler vortex without dissipation, t = 2: energy over the first one | 1.005 | 0.914 | fails at t = 1.24, after 36 times |
+| the same with `graddiv` 0.1 | 0.999 | 0.999 | 0.999 |
+
+The pressure correction with the conservative form works with half of the step (largest drag 3.197, lift 0.924) or with `graddiv` 0.01 (3.225 and 1.007). Skew is the default because it is the only one that cannot create energy.
+
 ## Sphere in an unbounded fluid
 
 `sphere.py`: 3D flow around a sphere, advanced in time from the uniform stream, with the conditions of `naca.py` on the outer boundary. Usage: `python sphere.py [Reynolds] [cells on a side of the cube] [layers] [radius (diameters)] [end time] [time step] [correction|monolithic]`.

@@ -44,35 +44,37 @@ def _lid(x, t):
     return(np.stack([speed, 0.0 * speed, 0.0 * speed], axis=1))
 
 
-def _flow_forms(dim):
+def _flow_forms(dim, convection='skew'):
     """The equations with every term on, at a time step of order 2."""
     mesh  = cube_mesh(dim, 2, distort=0.04)
     vel   = FunctionSpace(mesh, {'order': 2, 'ncomp': dim})
     pre   = FunctionSpace(mesh, {'order': 1})
-    form  = NavierStokesForm({'rho': 1.3, 'mu': 0.2, 'cs': 0.2, 'graddiv': 0.3, 'body_force': (0.4,) * dim})
+    form  = NavierStokesForm({'rho': 1.3, 'mu': 0.2, 'cs': 0.2, 'graddiv': 0.3, 'convection': convection, 'body_force': (0.4,) * dim})
     form.set_element_size(np.full(vel.vertices().shape[0], 0.5))
     form.set_time_scheme(0.1, 2)
     return(vel, pre, form)
 
 
+@pytest.mark.parametrize('convection', ['skew', 'conservative'])
 @pytest.mark.parametrize('dim', [2, 3])
-def test_momentum_is_the_navier_stokes_equation_with_the_velocity_frozen(dim):
+def test_momentum_is_the_navier_stokes_equation_with_the_velocity_frozen(dim, convection):
     """With w = u the linear equation and the gradient of p give the residual of
     NavierStokesForm; the equation is linear, so its matrix gives exact differences."""
-    vel, pre, form = _flow_forms(dim)
+    vel, pre, form = _flow_forms(dim, convection)
+    factor = form.divergence_factor()
     rng    = np.random.default_rng(1)
     u, d   = rng.normal(size=(2, vel.size(), 1))
     p      = rng.normal(size=(pre.size(), 1))
     old    = rng.normal(size=(2, vel.size(), 1))
     full   = NonlinearAssembler([vel, pre], form)
-    full.add_boundary_form(SlipWall(3.0, 1.3))
+    full.add_boundary_form(SlipWall(3.0, 1.3, factor))
     full.set_old_states([np.vstack([o, 0.0 * p]) for o in old])
     alone  = NonlinearAssembler([vel], MomentumForm(form))
-    alone.add_boundary_form(SlipMomentum(3.0, 1.3))
+    alone.add_boundary_form(SlipMomentum(3.0, 1.3, factor))
     _, a1, a2 = form.time_coefficients()
     alone.set_old_states([u, a1 * old[0] + a2 * old[1]])
     block  = NonlinearAssembler([vel, pre], BlockForm(form, (1, 0)))
-    block.add_boundary_form(BlockForm(SlipWall(3.0, 1.3), (1, 0)))
+    block.add_boundary_form(BlockForm(SlipWall(3.0, 1.3, factor), (1, 0)))
     D      = scipy_jacobian(block, np.zeros((block.size(), 1)))[vel.size():, :vel.size()]
     exact  = full.residual(np.vstack([u, p])).numpy()
     np.testing.assert_allclose(alone.residual(u).numpy() + D.T @ p, exact[:vel.size()], atol=1.0e-11)

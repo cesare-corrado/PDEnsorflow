@@ -15,7 +15,7 @@ class MomentumForm(AbstractForm):
     The equation of NavierStokesForm for the velocity u, without the pressure, and
     with the convecting velocity w given:
 
-        rho (a0 u + h + (w . grad) u + (div w) u / 2) - div(2 mu eps(u)) = f
+        rho (a0 u + h + (w . grad) u + c (div w) u) - div(2 mu eps(u)) = f
 
     The two vectors to give to NonlinearAssembler.set_old_states are w and h, the
     part of du/dt that comes from the old velocities. The viscosity of the
@@ -43,8 +43,8 @@ class MomentumForm(AbstractForm):
         u, du = fields[0]
         w, dw = old[0][0]
         f0    = params['a0'] * u + old[1][0][0] + tf.linalg.matvec(du, w)
-        if self._Flow.skew():
-            f0 = f0 + 0.5 * tf.linalg.trace(dw)[..., None] * u
+        if self._Flow.divergence_factor() != 0.0:
+            f0 = f0 + self._Flow.divergence_factor() * tf.linalg.trace(dw)[..., None] * u
         f0    = self._Flow.rho() * f0
         b     = self._Flow.body_force(x, params)
         if b is not None:
@@ -59,8 +59,8 @@ class MomentumForm(AbstractForm):
         w, dw = old[0][0]
         eye   = tf.eye(w.shape[-1], dtype=w.dtype)
         react = params['a0'] * tf.ones_like(w[..., 0])
-        if self._Flow.skew():
-            react = react + 0.5 * tf.linalg.trace(dw)
+        if self._Flow.divergence_factor() != 0.0:
+            react = react + self._Flow.divergence_factor() * tf.linalg.trace(dw)
         same  = tf.einsum('ik,JL->iJkL', eye, eye)
         both  = same + tf.einsum('iL,Jk->iJkL', eye, eye)
         c11   = params['mu'] * (both if self._Flow.symmetric_stress() else same)

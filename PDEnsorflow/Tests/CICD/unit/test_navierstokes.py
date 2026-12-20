@@ -40,12 +40,13 @@ def _newton(problem, U, toll=1.0e-11, maxiter=15):
 
 @pytest.mark.parametrize('dim', [2, 3])
 @pytest.mark.parametrize('config', [{'mu': 0.3}, {'mu': 0.0, 'cs': 0.4, 'graddiv': 0.7},
-                                    {'mu': 0.2, 'rho': 2.0, 'skew': False, 'symmetric_stress': False}],
-                         ids=['viscous', 'euler', 'plain'])
+                                    {'mu': 0.2, 'rho': 2.0, 'convection': 'convective', 'symmetric_stress': False},
+                                    {'mu': 0.1, 'rho': 2.0, 'convection': 'conservative'}],
+                         ids=['viscous', 'euler', 'plain', 'conservative'])
 def test_jacobian(dim, config):
     form    = NavierStokesForm(config)
     problem = _problem(cube_mesh(dim, 2, distort=0.03), form)
-    problem.add_boundary_form(SlipWall(3.0, form.rho()), lambda x: x[:, 0] > 1.0 - 1.0e-9)
+    problem.add_boundary_form(SlipWall(3.0, form.rho(), form.divergence_factor()), lambda x: x[:, 0] > 1.0 - 1.0e-9)
     rng     = np.random.default_rng(0)
     U, V, A, B = rng.standard_normal((4, problem.size(), 1))
     form.set_time_scheme(0.1, 2)
@@ -70,7 +71,7 @@ def test_convection_conserves_the_energy(dim):
     rng  = np.random.default_rng(1)
     work = {}
     for skew in (True, False):
-        problem = _problem(mesh, NavierStokesForm({'mu': 0.0, 'skew': skew}), **{'quad_degree': 8})
+        problem = _problem(mesh, NavierStokesForm({'mu': 0.0, 'convection': 'skew' if skew else 'convective'}), **{'quad_degree': 8})
         space   = problem.spaces()[0]
         U       = np.zeros((problem.size(), 1))
         U[:problem.offsets()[1]] = rng.standard_normal((problem.offsets()[1], 1))
@@ -81,6 +82,28 @@ def test_convection_conserves_the_energy(dim):
         U[space.dofs(space.boundary_nodes())] = 0.0
         work[skew] = float(tf.reduce_sum(problem.residual(U) * U))
     assert abs(work[True]) < 1.0e-12 and abs(work['leaking']) < 1.0e-11 and abs(work[False]) > 1.0e-4, work
+
+
+@pytest.mark.parametrize('dim', [2, 3])
+def test_conservative_form_creates_no_momentum(dim):
+    """The total force of div(u u) is the flux through the boundary, for ANY velocity, also
+    one that is not free of divergence: zero once the wall term takes it away."""
+    mesh  = cube_mesh(dim, 2, distort=0.03)
+    total = {}
+    for form in ('conservative', 'skew', 'convective'):
+        flow    = NavierStokesForm({'mu': 0.0, 'rho': 1.7, 'convection': form})
+        problem = _problem(mesh, flow, **{'quad_degree': 8})
+        problem.add_boundary_form(SlipWall(0.0, 1.7, 1.0))
+        U       = np.zeros((problem.size(), 1))
+        U[:problem.offsets()[1]] = np.random.default_rng(1).standard_normal((problem.offsets()[1], 1))
+        force   = problem.residual(U).numpy()[:problem.offsets()[1]].reshape(-1, dim)
+        total[form] = np.abs(force.sum(axis=0)).max()
+    assert total['conservative'] < 1.0e-11 and min(total['skew'], total['convective']) > 1.0e-2, total
+
+
+def test_unknown_form_is_refused():
+    with pytest.raises(ValueError, match='conservative'):
+        NavierStokesForm({'convection': 'upwind'})
 
 
 def test_poiseuille_flow_is_exact():

@@ -67,7 +67,8 @@ Stress and tangent against automatic differentiation of the energy, rigid rotati
 a block in closed form, manufactured solutions with one and two fields.
 
 ### `test_navierstokes.py` &mdash; `NavierStokesForm`, `SlipWall`
-Jacobian, conservation of the kinetic energy by the convection, Poiseuille flow,
+Jacobian, conservation of the kinetic energy (skew form) and of the momentum
+(conservative form) by the convection, Poiseuille flow,
 orders of convergence in space and in time.
 
 ### `test_pressure_correction.py` &mdash; `PressureCorrectionSolver`, `MomentumForm`, `SlipMomentum`, `BlockForm`
