@@ -66,6 +66,10 @@ line searches, reported failures, inexact solves and reuse of the preconditioner
 Stress and tangent against automatic differentiation of the energy, rigid rotation,
 a block in closed form, manufactured solutions with one and two fields.
 
+### `test_ellipsoid_ventricle.py` &mdash; `EllipsoidVentricle`, fibres at the quadrature points
+Mesh, surfaces and volume of the ventricle, its directions against the derivatives of the
+parametrisation; fibres per element and per quadrature point give the same residual.
+
 ### `test_navierstokes.py` &mdash; `NavierStokesForm`, `SlipWall`
 Jacobian, conservation of the kinetic energy (skew form) and of the momentum
 (conservative form) by the convection, Poiseuille flow,

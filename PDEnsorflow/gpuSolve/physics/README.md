@@ -30,7 +30,7 @@ It also contains two monitoring / conditioning classes:
 `ElasticitySolver` and `NavierStokesSolver` derive from `NonlinearPhysics`: the mesh, the imposed values (`impose(select, value, components)`), the Newton or Broyden solver, GMRES and its preconditioner (`'preconditioner': 'amg'` or `'lu'`). `U()`, `field(number)` and `reaction(select)` give the results.
 
 ### ElasticitySolver
-Sub-module `mechanics`: `HyperelasticForm`, `PressureLoad` (a pressure that follows the deformed surface) and the materials `NeoHooke`, `MooneyRivlin`, `Guccione`. The default formulation has two fields, displacement (order 2) and pressure (order 1), and includes the incompressible limit (`'kappa': None`). `solve(load)` increases the loads in steps, shorter after a failure. A new material derives from `AbstractMaterial` and gives its energy and the two derivatives of it.
+Sub-module `mechanics`: `HyperelasticForm`, `PressureLoad` (a pressure that follows the deformed surface) and the materials `NeoHooke`, `MooneyRivlin`, `Guccione`. The default formulation has two fields, displacement (order 2) and pressure (order 1), and includes the incompressible limit (`'kappa': None`). `solve(load)` increases the loads in steps, shorter after a failure. The fibres are one vector per element, or one per quadrature point (`FunctionSpace.quadrature_points`): use the second where they turn fast, see `Tests/FEM/Elasticity`. A new material derives from `AbstractMaterial` and gives its energy and the two derivatives of it.
 
 ```python
 solver = ElasticitySolver({'kappa': None})

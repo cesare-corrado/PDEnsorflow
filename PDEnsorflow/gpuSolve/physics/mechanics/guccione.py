@@ -20,7 +20,8 @@ class Guccione(AbstractMaterial):
         Q = bf Eff^2 + bt (Ess^2 + Enn^2 + 2 Esn^2) + 2 bfs (Efs^2 + Efn^2)
     Q = Ebar : A(Ebar), and with M = f x f the operator A needs no sheet direction:
         A(E) = bt E + (bfs - bt) (M E + E M) + (bf - 2 bfs + bt) (E : M) M
-    fibres holds one vector per element, e.g. Domain().Fibres().
+    fibres holds one vector per element, e.g. Domain().Fibres(), or one per quadrature
+    point, shape (nelem,nq,3) (see quadrature_points): better where they turn fast.
     """
 
     def __init__(self, config: dict = None):
@@ -31,12 +32,13 @@ class Guccione(AbstractMaterial):
         self._fibres : np.ndarray   = None
         super().__init__(config)
         if self._fibres is None:
-            raise ValueError('Guccione: one fibre direction per element is required')
+            raise ValueError('Guccione: the fibre directions are required')
         fibres = np.asarray(self._fibres, dtype=np.float64)
-        length = np.linalg.norm(fibres, axis=1, keepdims=True)
+        length = np.linalg.norm(fibres, axis=-1, keepdims=True)
         if np.any(length == 0.0):
             raise ValueError('Guccione: a fibre has length zero')
-        self._fibres = fibres / length
+        fibres       = fibres / length
+        self._fibres = fibres[:, None] if fibres.ndim == 2 else fibres
 
     def element_data(self) -> dict:
         return({'fibre': self._fibres})
@@ -50,7 +52,7 @@ class Guccione(AbstractMaterial):
     def _strain(self, Cbar: tf.Tensor, data: dict) -> tuple:
         eye = tf.eye(3, dtype=Cbar.dtype)
         E   = 0.5 * (Cbar - eye)
-        M   = tf.einsum('eA,eB->eAB', data['fibre'], data['fibre'])[:, None] * tf.ones_like(E)
+        M   = tf.einsum('eqA,eqB->eqAB', data['fibre'], data['fibre']) * tf.ones_like(E)
         AE  = self._operator(E, M)
         return(M, AE, tf.reduce_sum(E * AE, axis=(-2, -1)))
 

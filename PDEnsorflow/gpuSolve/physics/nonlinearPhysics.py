@@ -168,6 +168,10 @@ class NonlinearPhysics(metaclass=ABCMeta):
         """ space() returns the space of field 0, with its nodes in coordinates() """
         return(self._spaces[0])
 
+    def quad_degree(self) -> int:
+        """ quad_degree() returns the degree of the quadrature, None for the default one """
+        return(self._quad_degree)
+
     def Assembler(self) -> NonlinearAssembler:
         """ Assembler() returns the assembler of the residual and of the Jacobian """
         return(self._Assembler)

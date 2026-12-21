@@ -30,7 +30,8 @@ class ActiveStress:
 
     fractions gives the part of T along the fibres, the sheets and their normals,
     each with the stretch of its own direction in g; the last two need sheets.
-    fibres and sheets hold one vector per element. A dispersion of the fibres is
+    fibres and sheets hold one vector per element, or one per quadrature point, shape
+    (nelem,nq,3) (see quadrature_points). A dispersion of the fibres is
     not included.
     """
 
@@ -49,20 +50,22 @@ class ActiveStress:
         if self._scaling not in self._POWER:
             raise ValueError('ActiveStress: scaling is one of {}'.format(', '.join(self._POWER)))
         if self._fibres is None:
-            raise ValueError('ActiveStress: one fibre direction per element is required')
+            raise ValueError('ActiveStress: the fibre directions are required')
         f                = self._unit(self._fibres)
         self._axes : dict = {'f': f}
         if any(self._fractions[1:]):
             if self._sheets is None:
                 raise ValueError('ActiveStress: a tension across the fibres needs the sheet directions')
-            s          = np.asarray(self._sheets, dtype=np.float64)
-            s          = self._unit(s - np.sum(s * f, axis=1, keepdims=True) * f)
+            s          = self._unit(self._sheets)
+            s          = self._unit(s - np.sum(s * f, axis=-1, keepdims=True) * f)
             self._axes.update({'s': s, 'n': np.cross(f, s)})
 
     @staticmethod
     def _unit(v: np.ndarray) -> np.ndarray:
+        """ unit vectors, shape (nelem,1,3) or (nelem,nq,3) """
         v      = np.asarray(v, dtype=np.float64)
-        length = np.linalg.norm(v, axis=1, keepdims=True)
+        v      = v[:, None] if v.ndim == 2 else v
+        length = np.linalg.norm(v, axis=-1, keepdims=True)
         if np.any(length == 0.0):
             raise ValueError('ActiveStress: a direction has length zero')
         return(v / length)
@@ -84,7 +87,7 @@ class ActiveStress:
     @staticmethod
     def stretch(C: tf.Tensor, axis: tf.Tensor) -> tf.Tensor:
         """ stretch(C,axis) returns the stretch of a direction, shape (e,q) """
-        return(tf.sqrt(tf.einsum('eA,eqAB,eB->eq', axis, C, axis)))
+        return(tf.sqrt(tf.einsum('...A,...AB,...B->...', axis, C, axis)))
 
     def stress(self, C: tf.Tensor, data: dict, second: bool) -> tuple:
         """ stress(C,data,second) returns S and its tangent 2 dS/dC (None when
@@ -93,16 +96,17 @@ class ActiveStress:
         lf      = self.stretch(C, data['active_f'])
         T, dT   = self._Tension.tension(lf, data, second)
         n       = self._POWER[self._scaling]
-        Mf      = tf.einsum('eA,eB->eAB', data['active_f'], data['active_f'])
+        Mf      = tf.einsum('eqA,eqB->eqAB', data['active_f'], data['active_f'])
         S, D    = 0.0, 0.0 if second else None
+        four    = (..., None, None, None, None)
         for name, fraction in zip('fsn', self._fractions):
             if fraction == 0.0:
                 continue
             l   = lf if name == 'f' else self.stretch(C, data['active_' + name])
-            M   = tf.einsum('eA,eB->eAB', data['active_' + name], data['active_' + name])
-            S   = S + tf.einsum('eq,eAB->eqAB', fraction * T * l**(-n), M)
+            M   = tf.einsum('eqA,eqB->eqAB', data['active_' + name], data['active_' + name])
+            S   = S + (fraction * T * l**(-n))[..., None, None] * M
             if second:
                 # the derivative of a stretch l along d is 2 dl/dC = d x d / l
-                D = D + tf.einsum('eq,eAB,eCD->eqABCD', fraction * dT * l**(-n) / lf, M, Mf)
-                D = D - tf.einsum('eq,eAB,eCD->eqABCD', n * fraction * T * l**(-n - 2), M, M)
+                D = D + (fraction * dT * l**(-n) / lf)[four] * tf.einsum('eqAB,eqCD->eqABCD', M, Mf)
+                D = D - (n * fraction * T * l**(-n - 2))[four] * tf.einsum('eqAB,eqCD->eqABCD', M, M)
         return(S, D)
