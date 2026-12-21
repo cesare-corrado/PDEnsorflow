@@ -10,7 +10,7 @@
 """
 import numpy as np
 import tensorflow as tf
-from gpuSolve.physics.mechanics.abstract_material import AbstractMaterial
+from gpuSolve.physics.mechanics.abstract_material import AbstractMaterial, unit_vectors
 
 
 class Guccione(AbstractMaterial):
@@ -33,12 +33,7 @@ class Guccione(AbstractMaterial):
         super().__init__(config)
         if self._fibres is None:
             raise ValueError('Guccione: the fibre directions are required')
-        fibres = np.asarray(self._fibres, dtype=np.float64)
-        length = np.linalg.norm(fibres, axis=-1, keepdims=True)
-        if np.any(length == 0.0):
-            raise ValueError('Guccione: a fibre has length zero')
-        fibres       = fibres / length
-        self._fibres = fibres[:, None] if fibres.ndim == 2 else fibres
+        self._fibres = unit_vectors(self._fibres, 'Guccione')
 
     def element_data(self) -> dict:
         return({'fibre': self._fibres})

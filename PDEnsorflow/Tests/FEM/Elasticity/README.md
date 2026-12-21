@@ -48,3 +48,20 @@ Usage: `python twitch.py [duration (ms)] [mechanical step (ms)]`. With the defau
 | 1 | 16.57 | 112 | 3.41 |
 
 The result has no published value to compare with. The parts were checked separately: the tension against the reference single-cell tool (differences below 0.006 kPa for a peak of 3.2 kPa), and the coupling of tension and shortening against an ODE solver, on a cube that contracts freely.
+
+`heartbeat.py`: one beat of a ventricle with inertia, viscosity and a viscoelastic support, the monoventricular problem of R. Arostica et al., "A software benchmark for cardiac elastodynamics", CMAME 435, 117485 (2025). Case 0A has the active stress alone, 0B the pressure alone, 1 both. Usage: `python heartbeat.py [case] [time step (ms)] [end (ms)] [cells on a side of the square at the apex] [rings] [layers] [file for the curves]`.
+
+**Distance (mm) of the displacement of two points from the mean of the ten groups, root mean square over the beat**
+
+| Mesh | Unknowns | Time step (ms) | Case | Point p0 | Point p1 | The groups themselves, p0 |
+|------|---------:|---------------:|------|---------:|---------:|--------:|
+| published | 94,256 | 10 | 0A | 0.31 | 0.29 | 0.21 to 0.87 |
+| published | 94,256 | 5 | 0B | 0.82 | 0.66 | 0.36 to 2.01 |
+| published | 94,256 | 10 | 1 | 0.38 | 0.38 | 0.24 to 0.95 |
+| published | 94,256 | 5 | 1 | 0.37 | 0.37 | 0.24 to 0.95 |
+| 4 8 2 | 9,354 | 10 | 1 | 4.28 | 3.32 | |
+| 6 12 3 | 29,089 | 10 | 1 | 2.81 | 2.37 | |
+| 8 16 4 | 66,064 | 10 | 1 | 1.67 | 1.43 | |
+
+* The curves of the groups and the published mesh are at https://doi.org/10.5281/zenodo.14260459; they are not in this repository. The largest displacement is about 36 mm. The meshes of the script need more cells than the last one of the table.
+* In case 0B the ventricle loses its stability at about 220 ms and moves 16 mm to one side. The problem has the symmetry of a rotation, so that the mesh chooses the side: compare on the published mesh. After that, elements at the apex are crushed (det F down to 0.07 at a quadrature point) and some steps must be shorter; the script halves a step that does not converge.
