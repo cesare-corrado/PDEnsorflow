@@ -29,7 +29,10 @@ class HyperelasticForm(AbstractForm):
         kappa None is an incompressible material. Displacement of order 2 and
         pressure of order 1 are a stable pair.
 
-    An active stress, if there is one, is added to S in both.
+    An active stress, if there is one, is added to S in both. During a step in time
+    (set_rates) there are also
+      * the inertia, rho a . v, with rho the density at rest;
+      * a viscous stress viscosity dE/dt in S, E = (F^T F - I)/2.
 
     In two dimensions the strain is plane.
     """
@@ -37,6 +40,8 @@ class HyperelasticForm(AbstractForm):
     def __init__(self, material: AbstractMaterial, config: dict = None):
         self._kappa : float            = 100.0
         self._mixed : bool             = False
+        self._rho : float              = 0.0
+        self._viscosity : float        = 0.0
         # force per unit of reference volume, one value per component
         self._body_force : tuple       = None
         if config is not None:
@@ -46,6 +51,9 @@ class HyperelasticForm(AbstractForm):
         self._Material : AbstractMaterial = material
         self._Active : ActiveStress    = None
         self._load : float             = 1.0
+        # velocity rate u + old[0], acceleration accel u + old[1], see TimeScheme
+        self._rate : float             = 0.0
+        self._accel : float            = 0.0
         if self._kappa is None and not self._mixed:
             raise ValueError('HyperelasticForm: an incompressible material needs the mixed formulation')
 
@@ -69,6 +77,12 @@ class HyperelasticForm(AbstractForm):
         """ set_load(load) sets the factor that multiplies the body force """
         self._load = load
 
+    def set_rates(self, rate: float, accel: float):
+        """ set_rates(rate,accel) sets the factors of the displacement in the velocity and
+            in the acceleration. The rest of them is what the assembler receives with
+            set_old_states: nothing for an equilibrium at rest. """
+        self._rate, self._accel = rate, accel
+
     def element_data(self) -> dict:
         data = dict(self._Material.element_data())
         if self._Active is not None:
@@ -76,7 +90,7 @@ class HyperelasticForm(AbstractForm):
         return(data)
 
     def parameters(self) -> dict:
-        return({'load': self._load})
+        return({'load': self._load, 'rate': self._rate, 'accel': self._accel})
 
     def stretch(self, du: tf.Tensor, data: dict) -> tf.Tensor:
         """ stretch(du,data) returns the stretch of the contracting fibres, shape (e,q) """
@@ -95,6 +109,12 @@ class HyperelasticForm(AbstractForm):
         J = tf.where(J > 0.0, J, tf.constant(np.nan, dtype=J.dtype))
         return(F, tf.linalg.matmul(F, F, transpose_a=True), J)
 
+    @staticmethod
+    def _gradient_rate(du: tf.Tensor, old: list, params: dict) -> tf.Tensor:
+        """ dF/dt in three dimensions """
+        dim = du.shape[-1]
+        return(tf.pad(params['rate'] * du + old[0][0][1], [[0, 0], [0, 0], [0, 3 - dim], [0, 3 - dim]]))
+
     def body_force(self, x: tf.Tensor, params: dict) -> tf.Tensor:
         """ body_force(x,params) returns the force at the points x, or None """
         if self._body_force is None:
@@ -108,10 +128,17 @@ class HyperelasticForm(AbstractForm):
         Cinv, S, _ = self._Material.stress(C, J, data, False)
         if self._Active is not None:
             S      = S + self._Active.stress(C, data, False)[0]
+        if len(old) > 0 and self._viscosity != 0.0:
+            FdF    = tf.linalg.matmul(F, self._gradient_rate(du, old, params), transpose_a=True)
+            S      = S + 0.5 * self._viscosity * (FdF + tf.linalg.matrix_transpose(FdF))
         p          = fields[1][0][..., 0] if self._mixed else self._kappa * (J - 1.0)
         P          = tf.linalg.matmul(F, S + (p * J)[..., None, None] * Cinv)
         b          = self.body_force(x, params)
-        out        = {0: (None if b is None else -b, P[..., :dim, :dim])}
+        f0         = None if b is None else -b
+        if len(old) > 0 and self._rho != 0.0:
+            inertia = self._rho * (params['accel'] * u + old[1][0][0])
+            f0     = inertia if f0 is None else f0 + inertia
+        out        = {0: (f0, P[..., :dim, :dim])}
         if self._mixed:
             change = J - 1.0 if self._kappa is None else J - 1.0 - p / self._kappa
             out[1] = (change[..., None], None)
@@ -134,11 +161,25 @@ class HyperelasticForm(AbstractForm):
             p         = self._kappa * (J - 1.0)
             D         = D + (self._kappa * J * (2.0 * J - 1.0))[four] * CiCi - (2.0 * p * J)[four] * sym_product(Cinv)
         S             = S + (p * J)[..., None, None] * Cinv
+        viscous       = len(old) > 0 and self._viscosity != 0.0
+        if viscous:
+            dF        = self._gradient_rate(du, old, params)
+            FdF       = tf.linalg.matmul(F, dF, transpose_a=True)
+            S         = S + 0.5 * self._viscosity * (FdF + tf.linalg.matrix_transpose(FdF))
+            # the derivative of dE/dt along d is the symmetric part of d^T G
+            G         = (dF + params['rate'] * F)[..., :dim, :]
         # dP_iJ/dF_kL = delta_ik S_JL + F_iM D_MJNL F_kN
         F             = F[..., :dim, :]
         c11           = tf.einsum('eqiM,eqMJNL,eqkN->eqiJkL', F, D[..., :, :dim, :, :dim], F, optimize='optimal')
         c11           = c11 + tf.einsum('ik,eqJL->eqiJkL', tf.eye(dim, dtype=du.dtype), S[..., :dim, :dim])
-        out           = {(0, 0): (None, None, None, c11)}
+        if viscous:
+            FG        = tf.linalg.matmul(F, G, transpose_b=True)
+            c11       = c11 + 0.5 * self._viscosity * (tf.einsum('eqiL,eqkJ->eqiJkL', F[..., :dim], G[..., :dim])
+                                                       + tf.einsum('eqik,JL->eqiJkL', FG, tf.eye(dim, dtype=du.dtype)))
+        c00           = None
+        if len(old) > 0 and self._rho != 0.0:
+            c00       = self._rho * params['accel'] * tf.eye(dim, dtype=du.dtype) * tf.ones_like(J)[..., None, None]
+        out           = {(0, 0): (c00, None, None, c11)}
         if self._mixed:
             # J F^-T, the derivative of J
             cof       = J[..., None, None] * tf.linalg.matmul(F, Cinv)[..., :dim]
