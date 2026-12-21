@@ -46,12 +46,12 @@ u = solver.displacement()
 `advance(dt)` goes on in time. `solve()` finds a state of rest, with none of the terms below, and sets the velocity to zero.
 
 ```python
-solver = ElasticitySolver({'kappa': None, 'rho': 1.0e-3, 'viscosity': 0.1})   # g/mm^3, kPa ms (mm, ms, kPa)
+solver = ElasticitySolver({'kappa': None, 'rho': 1.0, 'viscosity': 100.0})   # g/cm^3, kPa ms (mm, ms, kPa)
 solver.add_support(epicardium, {'normal_stiffness': 0.1, 'normal_damping': 5.0e-3})  # kPa/mm, kPa ms/mm
 solver.advance(1.0, load=1.0)
 ```
 
-* `rho` is the density at rest. With 0, the default, every step is an equilibrium. The scheme is the one of Wood, Bossak and Zienkiewicz, of second order for the displacement and the velocity: all the forces, and J = 1 for an incompressible solid, hold at the end of the step. `rho_inf` (default 0.5) is the factor of the fastest vibrations at each step: 1 keeps them, 0 removes them.
+* `rho` is the density at rest, in the units of the rest: with mm, ms and kPa it is in kPa ms^2/mm^2, that is g/cm^3, and with m, s and Pa in kg/m^3. With 0, the default, every step is an equilibrium. The scheme is the one of Wood, Bossak and Zienkiewicz, of second order for the displacement and the velocity: all the forces, and J = 1 for an incompressible solid, hold at the end of the step. `rho_inf` (default 0.5) is the factor of the fastest vibrations at each step: 1 keeps them, 0 removes them.
 * `viscosity` adds the stress `viscosity dE/dt` to the second Piola-Kirchhoff stress, E being the Green-Lagrange strain.
 * `add_support` puts a viscoelastic tissue on a part of the surface: springs and dashpots in parallel, along the normal at rest (the solid slides), or in every direction. It is a Robin condition. The tissue has no memory other than that of the dashpots.
 * Without inertia the viscous terms use the backward Euler method, of first order.
