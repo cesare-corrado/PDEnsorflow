@@ -7,6 +7,7 @@
     Copyright 2022-2023 Cesare Corrado (c.corrado@imperial.ac.uk)
 """
 from abc import ABCMeta, abstractmethod
+import numpy as np
 import tensorflow as tf
 
 
@@ -17,7 +18,8 @@ class AbstractMaterial(metaclass=ABCMeta):
     C = F^T F, J = det F and Cbar = J^(-2/3) C has no change of volume. A derived
     material gives W and its derivatives with respect to Cbar; this class takes
     the change of volume out of them. U(J) belongs to the formulation, see
-    HyperelasticForm.
+    HyperelasticForm. A material can add an energy that depends on C itself, with
+    energy_of_volume and derivatives_of_volume.
 
     The tensors have the shape (e,q,3,3) and (e,q,3,3,3,3); data holds the
     tensors of element_data() for the same elements.
@@ -40,6 +42,15 @@ class AbstractMaterial(metaclass=ABCMeta):
             2 dSbar/dCbar; the latter is None when it is zero or second is False """
         pass
 
+    def energy_of_volume(self, C: tf.Tensor, data: dict) -> tf.Tensor:
+        """ energy_of_volume(C,data) returns the energy that depends on C, or None """
+        return(None)
+
+    def derivatives_of_volume(self, C: tf.Tensor, data: dict, second: bool) -> tuple:
+        """ derivatives_of_volume(C,data,second) returns, for energy_of_volume, 2 dW/dC and
+            twice its derivative with respect to C (None when second is False) """
+        return(None, None)
+
     @abstractmethod
     def shear_modulus(self) -> float:
         """ shear_modulus() returns the shear modulus at rest (a representative one
@@ -60,8 +71,9 @@ class AbstractMaterial(metaclass=ABCMeta):
         Sbar, D    = self.derivatives(Jm2 * C, data, second)
         trace      = Jm * tf.einsum('eqAB,eqAB->eq', Sbar, C)
         S          = Jm2 * Sbar - (trace / 3.0)[..., None, None] * Cinv
+        extra, Dx  = self.derivatives_of_volume(C, data, second)
         if not second:
-            return(Cinv, S, None)
+            return(Cinv, S if extra is None else S + extra, None)
         CiCi       = tf.einsum('eqAB,eqCD->eqABCD', Cinv, Cinv)
         SCi        = tf.einsum('eqAB,eqCD->eqABCD', S, Cinv)
         tangent    = ((2.0 / 3.0 * trace)[..., None, None, None, None] * (sym_product(Cinv) - CiCi / 3.0)
@@ -74,6 +86,8 @@ class AbstractMaterial(metaclass=ABCMeta):
             tangent = tangent + (Jm**2)[..., None, None, None, None] * (
                 D - (mixed + tf.transpose(mixed, (0, 1, 4, 5, 2, 3))) / 3.0
                 + (CDC / 9.0)[..., None, None, None, None] * CiCi)
+        if extra is not None:
+            S, tangent = S + extra, tangent + Dx
         return(Cinv, S, tangent)
 
 
@@ -85,6 +99,17 @@ def sym_inverse(C: tf.Tensor, J: tf.Tensor) -> tf.Tensor:
     a, b, c = C[..., 0, :], C[..., 1, :], C[..., 2, :]
     cof     = tf.stack([tf.linalg.cross(b, c), tf.linalg.cross(c, a), tf.linalg.cross(a, b)], axis=-2)
     return(cof / (J * J)[..., None, None])
+
+
+def unit_vectors(v: np.ndarray, owner: str) -> np.ndarray:
+    """ unit_vectors(v,owner) returns directions of length 1, shape (nelem,1,3) for one
+        vector per element and (nelem,nq,3) for one per quadrature point """
+    v      = np.asarray(v, dtype=np.float64)
+    v      = v[:, None] if v.ndim == 2 else v
+    length = np.linalg.norm(v, axis=-1, keepdims=True)
+    if np.any(length == 0.0):
+        raise ValueError('{}: a direction has length zero'.format(owner))
+    return(v / length)
 
 
 def sym_product(A: tf.Tensor) -> tf.Tensor:

@@ -16,17 +16,20 @@ from nonlinear_helpers import cube_mesh, newton_order, scipy_jacobian
 from gpuSolve.entities.functionspace import FunctionSpace
 from gpuSolve.matrices.nonlinearAssembler import NonlinearAssembler
 from gpuSolve.matrices.referenceElement import quadrature, shape_functions
-from gpuSolve.physics.mechanics import Guccione, HyperelasticForm, MooneyRivlin, NeoHooke, PressureLoad
+from gpuSolve.physics.mechanics import Guccione, HolzapfelOgden, HyperelasticForm, MooneyRivlin, NeoHooke, PressureLoad
 
 
 def _material(name: str, nelem: int):
     if name == 'guccione':
         fibres = np.random.default_rng(7).standard_normal((nelem, 3))
         return(Guccione({'c': 2.0, 'bf': 8.0, 'bt': 2.0, 'bfs': 4.0, 'fibres': fibres}))
+    if name.startswith('holzapfel'):
+        fibres, sheets = np.random.default_rng(7).standard_normal((2, nelem, 3))
+        return(HolzapfelOgden({'fibres': fibres, 'sheets': sheets, 'switch': 20.0 if name == 'holzapfel' else None}))
     return({'neohooke': NeoHooke({'mu': 3.0}), 'mooney': MooneyRivlin({'c1': 1.2, 'c2': 0.7})}[name])
 
 
-MATERIALS = ['neohooke', 'mooney', 'guccione']
+MATERIALS = ['neohooke', 'mooney', 'guccione', 'holzapfel', 'holzapfel_step']
 
 
 @pytest.mark.parametrize('name', MATERIALS)
@@ -44,6 +47,8 @@ def test_stress_and_tangent_are_the_derivatives_of_the_energy(name):
             tape.watch(C)
             Cs = 0.5 * (C + tf.linalg.matrix_transpose(C))
             W  = mat.energy(tf.linalg.det(Cs)[..., None, None]**(-1.0 / 3.0) * Cs, data)
+            Wv = mat.energy_of_volume(Cs, data)
+            W  = W if Wv is None else W + Wv
         return(2.0 * tape.gradient(W, C))
     with tf.GradientTape(persistent=True) as tape:
         tape.watch(C)
@@ -99,6 +104,20 @@ def test_jacobian_with_pressure_load(dim, name, mixed, kappa):
         assert np.abs(A - A.T).max() < 1.0e-11 * np.abs(A).max()
 
 
+@pytest.mark.parametrize('mixed', [False, True], ids=['one_field', 'mixed'])
+def test_logarithmic_volume_law(mixed):
+    """Jacobian with the orthotropic material, which has an energy of C itself."""
+    mesh    = cube_mesh(3, 2, distort=0.03)
+    spaces  = [FunctionSpace(mesh, {'order': 2, 'ncomp': 3})] + ([FunctionSpace(mesh, {'order': 1})] if mixed else [])
+    problem = NonlinearAssembler(spaces, HyperelasticForm(_material('holzapfel', mesh.Fibres().shape[0]),
+                                                          {'kappa': 50.0, 'mixed': mixed, 'volume_law': 'logarithmic'}))
+    U, V    = np.random.default_rng(0).uniform(-1, 1, (2, problem.size(), 1))
+    U[:problem.offsets()[1]] *= 0.01
+    h       = 1.0e-6
+    diff    = (problem.residual(U + h * V).numpy() - problem.residual(U - h * V).numpy()) / (2.0 * h)
+    assert np.abs(scipy_jacobian(problem, U) @ V - diff).max() < 1.0e-6 * np.abs(diff).max()
+
+
 def _newton(problem, U, toll=1.0e-11):
     norms = []
     for _ in range(15):
@@ -121,13 +140,15 @@ def test_a_rigid_rotation_has_no_stress(mixed):
     assert np.abs(problem.residual(U)).max() < 1.0e-12
 
 
+@pytest.mark.parametrize('law', ['quadratic', 'logarithmic'])
 @pytest.mark.parametrize('mixed', [False, True], ids=['one_field', 'mixed'])
-def test_stretch_of_a_block_under_pressure(mixed):
+def test_stretch_of_a_block_under_pressure(mixed, law):
     """Incompressible-like neo-Hooke block pushed on x=1, free to expand: the
     stretches solve two scalar equations (closed form), and a homogeneous
     deformation is in the finite element space."""
     mu, kappa, pressure = 3.0, 50.0, 1.5
     problem = _problem(3, 2, 'neohooke', mixed, kappa)
+    problem.Form()._volume_law = law
     space   = problem.spaces()[0]
     problem.add_boundary_form(PressureLoad(pressure), lambda x: x[:, 0] > 1.0 - 1.0e-9)
     problem.set_fixed_dofs(np.concatenate([space.dofs(space.boundary_nodes(lambda x, i=i: x[:, i] < 1.0e-9), i)
@@ -140,11 +161,12 @@ def test_stretch_of_a_block_under_pressure(mixed):
     J       = a * b * b
     dev     = mu * J**(-5.0 / 3.0)
     mean    = (a * a + 2.0 * b * b) / 3.0
+    volume  = kappa * (J - 1.0 if law == 'quadratic' else 0.5 * (J - 1.0 / J))
     # Cauchy stress: -pressure along x, 0 on the sides
-    assert abs(dev * (a * a - mean) + kappa * (J - 1.0) + pressure) < 1.0e-9
-    assert abs(dev * (b * b - mean) + kappa * (J - 1.0)) < 1.0e-9
+    assert abs(dev * (a * a - mean) + volume + pressure) < 1.0e-9
+    assert abs(dev * (b * b - mean) + volume) < 1.0e-9
     if mixed:
-        np.testing.assert_allclose(U[problem.offsets()[1]:], kappa * (J - 1.0), atol=1.0e-9)
+        np.testing.assert_allclose(U[problem.offsets()[1]:], volume, atol=1.0e-9)
 
 
 class _Manufactured(HyperelasticForm):

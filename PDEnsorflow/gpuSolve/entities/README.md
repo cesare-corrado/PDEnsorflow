@@ -124,4 +124,4 @@ Continuous finite elements of order 1 or 2 on a `Triangulation`, for a scalar or
 `box_mesh(cells, lengths, transform)` returns a `Triangulation` of a segment, a rectangle or a box, with edges, triangles or tetrahedra; `transform` moves its points.
 
 ## EllipsoidVentricle
-A left ventricle between two truncated ellipsoids. `mesh(cells)` returns the `Triangulation`, with one fibre per element; `directions(x)` gives the fibre, the normal of the wall and the third direction at any points; `endocardium`, `epicardium` and `base` choose the facets of a boundary condition. Example: `Tests/FEM/Elasticity/ventricle.py`.
+A left ventricle between two truncated ellipsoids. `mesh(cells)` returns the `Triangulation`, with one fibre per element; `directions(x)` gives the fibre, the normal of the wall and the third direction at any points, for the depth in the wall of the ellipsoids or for one given to it; `endocardium`, `epicardium` and `base` choose the facets of a boundary condition. Example: `Tests/FEM/Elasticity/ventricle.py`.

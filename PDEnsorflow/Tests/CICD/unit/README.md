@@ -66,6 +66,9 @@ line searches, reported failures, inexact solves and reuse of the preconditioner
 Stress and tangent against automatic differentiation of the energy, rigid rotation,
 a block in closed form, manufactured solutions with one and two fields.
 
+The material `HolzapfelOgden` has terms of C itself, not only of its part without change of
+volume; both volume laws are checked, on the Jacobian and on a block under pressure.
+
 ### `test_ellipsoid_ventricle.py` &mdash; `EllipsoidVentricle`, fibres at the quadrature points
 Mesh, surfaces and volume of the ventricle, its directions against the derivatives of the
 parametrisation; fibres per element and per quadrature point give the same residual.

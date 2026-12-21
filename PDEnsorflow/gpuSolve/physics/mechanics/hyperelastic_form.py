@@ -20,12 +20,16 @@ class HyperelasticForm(AbstractForm):
 
         int P : grad v - b . v = 0
 
-    The energy of the change of volume is kappa/2 (J - 1)^2. Two formulations:
-      * one field: S gets the term kappa (J - 1) J C^-1. First order tetrahedra
+    The energy of the change of volume is U(J), with volume_law
+      * 'quadratic' (default): U = kappa/2 (J - 1)^2;
+      * 'logarithmic':         U = kappa/4 (J^2 - 1 - 2 ln J), which grows without limit when
+                               an element is crushed.
+    Two formulations:
+      * one field: S gets the term U'(J) J C^-1. First order tetrahedra
         lock when kappa is much larger than the shear modulus.
-      * two fields (mixed True): the pressure p = kappa (J - 1), the mean of the
-        Cauchy stress, positive in tension, is an unknown with the equation
-            int q (J - 1 - p/kappa) = 0
+      * two fields (mixed True): the pressure p = U'(J), the mean of the
+        Cauchy stress of U, positive in tension, is an unknown with the equation
+            int q (U'(J) - p)/kappa = 0
         kappa None is an incompressible material. Displacement of order 2 and
         pressure of order 1 are a stable pair.
 
@@ -40,6 +44,7 @@ class HyperelasticForm(AbstractForm):
     def __init__(self, material: AbstractMaterial, config: dict = None):
         self._kappa : float            = 100.0
         self._mixed : bool             = False
+        self._volume_law : str         = 'quadratic'
         self._rho : float              = 0.0
         self._viscosity : float        = 0.0
         # force per unit of reference volume, one value per component
@@ -56,6 +61,8 @@ class HyperelasticForm(AbstractForm):
         self._accel : float            = 0.0
         if self._kappa is None and not self._mixed:
             raise ValueError('HyperelasticForm: an incompressible material needs the mixed formulation')
+        if self._volume_law not in ('quadratic', 'logarithmic'):
+            raise ValueError("HyperelasticForm: volume_law is 'quadratic' or 'logarithmic'")
 
     def Material(self) -> AbstractMaterial:
         """ Material() returns the material """
@@ -109,6 +116,12 @@ class HyperelasticForm(AbstractForm):
         J = tf.where(J > 0.0, J, tf.constant(np.nan, dtype=J.dtype))
         return(F, tf.linalg.matmul(F, F, transpose_a=True), J)
 
+    def _volume(self, J: tf.Tensor) -> tuple:
+        """ U'(J) / kappa and U''(J) / kappa; J - 1 and 1 for an incompressible material """
+        if self._kappa is None or self._volume_law == 'quadratic':
+            return(J - 1.0, tf.ones_like(J))
+        return(0.5 * (J - 1.0 / J), 0.5 * (1.0 + 1.0 / (J * J)))
+
     @staticmethod
     def _gradient_rate(du: tf.Tensor, old: list, params: dict) -> tf.Tensor:
         """ dF/dt in three dimensions """
@@ -131,7 +144,7 @@ class HyperelasticForm(AbstractForm):
         if len(old) > 0 and self._viscosity != 0.0:
             FdF    = tf.linalg.matmul(F, self._gradient_rate(du, old, params), transpose_a=True)
             S      = S + 0.5 * self._viscosity * (FdF + tf.linalg.matrix_transpose(FdF))
-        p          = fields[1][0][..., 0] if self._mixed else self._kappa * (J - 1.0)
+        p          = fields[1][0][..., 0] if self._mixed else self._kappa * self._volume(J)[0]
         P          = tf.linalg.matmul(F, S + (p * J)[..., None, None] * Cinv)
         b          = self.body_force(x, params)
         f0         = None if b is None else -b
@@ -140,7 +153,8 @@ class HyperelasticForm(AbstractForm):
             f0     = inertia if f0 is None else f0 + inertia
         out        = {0: (f0, P[..., :dim, :dim])}
         if self._mixed:
-            change = J - 1.0 if self._kappa is None else J - 1.0 - p / self._kappa
+            change = self._volume(J)[0]
+            change = change if self._kappa is None else change - p / self._kappa
             out[1] = (change[..., None], None)
         return(out)
 
@@ -158,8 +172,9 @@ class HyperelasticForm(AbstractForm):
             p         = fields[1][0][..., 0]
             D         = D + (p * J)[four] * (CiCi - 2.0 * sym_product(Cinv))
         else:
-            p         = self._kappa * (J - 1.0)
-            D         = D + (self._kappa * J * (2.0 * J - 1.0))[four] * CiCi - (2.0 * p * J)[four] * sym_product(Cinv)
+            slope, curve = self._volume(J)
+            p         = self._kappa * slope
+            D         = D + (J * (p + self._kappa * J * curve))[four] * CiCi - (2.0 * p * J)[four] * sym_product(Cinv)
         S             = S + (p * J)[..., None, None] * Cinv
         viscous       = len(old) > 0 and self._viscosity != 0.0
         if viscous:
@@ -184,7 +199,7 @@ class HyperelasticForm(AbstractForm):
             # J F^-T, the derivative of J
             cof       = J[..., None, None] * tf.linalg.matmul(F, Cinv)[..., :dim]
             out[(0, 1)] = (None, None, cof[..., None], None)
-            out[(1, 0)] = (None, cof[..., None, :, :], None, None)
+            out[(1, 0)] = (None, (self._volume(J)[1][..., None, None] * cof)[..., None, :, :], None, None)
             if self._kappa is not None:
                 out[(1, 1)] = (-tf.ones_like(p)[..., None, None] / self._kappa, None, None, None)
         return(out)

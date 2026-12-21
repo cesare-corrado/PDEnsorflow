@@ -73,6 +73,13 @@ def test_coordinates_and_directions():
         np.testing.assert_allclose(cosine, part(np.radians(60.0 - 90.0 * t)), atol=1.0e-8)
     # any shape of the array of the points
     np.testing.assert_array_equal(shape.directions(x.reshape(5, 10, 3))[0].reshape(-1, 3), f)
+    # a depth given from outside: its own one changes nothing, another one turns the fibres
+    depth   = shape.coordinates(x)[0]
+    for mine, same in zip((f, n, s), shape.directions(x.reshape(5, 10, 3), depth.reshape(5, 10))):
+        np.testing.assert_allclose(same.reshape(-1, 3), mine, atol=1.0e-10)
+    moved   = shape.directions(x, depth + 0.01)[0]
+    turn    = np.radians(0.01 * (shape._angles[1] - shape._angles[0]))
+    np.testing.assert_allclose(np.sum(moved * f, axis=1), np.cos(turn), atol=1.0e-4)
 
 
 def test_quadrature_points():

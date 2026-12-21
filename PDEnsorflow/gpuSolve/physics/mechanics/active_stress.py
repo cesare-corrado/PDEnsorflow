@@ -12,6 +12,7 @@
 """
 import numpy as np
 import tensorflow as tf
+from gpuSolve.physics.mechanics.abstract_material import unit_vectors
 from gpuSolve.physics.mechanics.abstract_tension import AbstractTension
 
 
@@ -51,24 +52,14 @@ class ActiveStress:
             raise ValueError('ActiveStress: scaling is one of {}'.format(', '.join(self._POWER)))
         if self._fibres is None:
             raise ValueError('ActiveStress: the fibre directions are required')
-        f                = self._unit(self._fibres)
+        f                = unit_vectors(self._fibres, 'ActiveStress')
         self._axes : dict = {'f': f}
         if any(self._fractions[1:]):
             if self._sheets is None:
                 raise ValueError('ActiveStress: a tension across the fibres needs the sheet directions')
-            s          = self._unit(self._sheets)
-            s          = self._unit(s - np.sum(s * f, axis=-1, keepdims=True) * f)
+            s          = unit_vectors(self._sheets, 'ActiveStress')
+            s          = unit_vectors(s - np.sum(s * f, axis=-1, keepdims=True) * f, 'ActiveStress')
             self._axes.update({'s': s, 'n': np.cross(f, s)})
-
-    @staticmethod
-    def _unit(v: np.ndarray) -> np.ndarray:
-        """ unit vectors, shape (nelem,1,3) or (nelem,nq,3) """
-        v      = np.asarray(v, dtype=np.float64)
-        v      = v[:, None] if v.ndim == 2 else v
-        length = np.linalg.norm(v, axis=-1, keepdims=True)
-        if np.any(length == 0.0):
-            raise ValueError('ActiveStress: a direction has length zero')
-        return(v / length)
 
     def Tension(self) -> AbstractTension:
         """ Tension() returns the model of the tension """

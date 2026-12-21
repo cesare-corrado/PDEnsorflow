@@ -41,7 +41,8 @@ conda run -n <gpu-env> python -m pytest PDEnsorflow/Tests/CICD/unit PDEnsorflow/
   drag, lift and pressure difference of the flow around a cylinder at Reynolds 20
   against the published values (benchmark 2D-1 of Schafer and Turek), and the
   three problems of Land et al. (2015), bending of a beam, inflation and
-  contraction of a ventricle, against the values of a participant. Marked
+  contraction of a ventricle, against the values of a participant, and the first
+  quarter of a heartbeat (Arostica et al., 2025) against the mean of the groups. Marked
   `nightly` + `gpu`.
 - `test_mms_2d_regression.py` &mdash; 2-D modified Mitchell-Schaeffer monodomain
   regression on the real `Tests/data/triangulated_square.pkl` sheet (63001 nodes,

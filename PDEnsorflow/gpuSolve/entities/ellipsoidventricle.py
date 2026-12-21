@@ -71,14 +71,21 @@ class EllipsoidVentricle:
         rs, rl = self._radii(t)
         return(t, np.arctan2(r / rs, -z / rl) / self._base_angle(t), np.arctan2(x[:, 1], x[:, 0]))
 
-    def directions(self, x: np.ndarray) -> tuple:
-        """ directions(x) returns the unit vectors at the points (...,3): the fibre, the
-            normal to the plane of the two tangents of the wall, and the third one, in
-            that plane and at a right angle to the fibre """
+    def directions(self, x: np.ndarray, depth: np.ndarray = None) -> tuple:
+        """ directions(x,depth) returns the unit vectors at the points (...,3): the fibre,
+            the normal to the plane of the two tangents of the wall, and the third one, in
+            that plane and at a right angle to the fibre. depth, shape (...), replaces the
+            depth in the wall of coordinates, e.g. with the solution of a Laplace problem """
         shape   = np.shape(x)
-        t, height, v = self.coordinates(np.reshape(x, (-1, 3)))
-        rs, rl  = self._radii(t)
-        a       = height * self._base_angle(t)
+        x       = np.reshape(np.asarray(x, dtype=np.float64), (-1, 3))
+        if depth is None:
+            t, height, v = self.coordinates(x)
+            rs, rl  = self._radii(t)
+            a       = height * self._base_angle(t)
+        else:
+            t       = np.ravel(depth)
+            rs, rl  = self._radii(t)
+            a, v    = np.arctan2(np.hypot(x[:, 0], x[:, 1]) / rs, -x[:, 2] / rl), np.arctan2(x[:, 1], x[:, 0])
         long    = np.stack([rs * np.cos(a) * np.cos(v), rs * np.cos(a) * np.sin(v), rl * np.sin(a)], axis=-1)
         long   /= np.linalg.norm(long, axis=1, keepdims=True)
         around  = np.stack([-np.sin(v), np.cos(v), np.zeros_like(v)], axis=-1)

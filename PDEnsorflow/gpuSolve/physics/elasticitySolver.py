@@ -50,6 +50,8 @@ class ElasticitySolver(NonlinearPhysics):
         self._mixed : bool           = True
         # bulk modulus; None for an incompressible material (mixed only)
         self._kappa : float          = 100.0
+        # 'quadratic' or 'logarithmic', see HyperelasticForm
+        self._volume_law : str       = 'quadratic'
         self._body_force : tuple     = None
         # density at rest, and viscosity of the material
         self._rho : float            = 0.0
@@ -115,7 +117,7 @@ class ElasticitySolver(NonlinearPhysics):
             self._spaces.append(FunctionSpace(self._Domain, {'order': 1}))
         self._Form      = HyperelasticForm(self._Material, {'kappa': self._kappa, 'mixed': self._mixed,
                                                             'body_force': self._body_force, 'rho': self._rho,
-                                                            'viscosity': self._viscosity})
+                                                            'viscosity': self._viscosity, 'volume_law': self._volume_law})
         if self._Scheme is None:
             self._Scheme = TimeScheme(self._rho > 0.0, self._rho_inf)
         if self._Active is not None:
