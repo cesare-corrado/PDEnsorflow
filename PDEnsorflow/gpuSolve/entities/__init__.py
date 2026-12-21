@@ -6,6 +6,7 @@ Contains:
   * Triangulation: a class that handles domain triangulations
   * MaterialProperties: a container for material properties; allows function definitions.
   * box_mesh: structured mesh of a segment, a rectangle or a box
+  * EllipsoidVentricle: a left ventricle between two ellipsoids, with its fibres
   * FunctionSpace: elements of order 1 or 2 on a Triangulation (import it from gpuSolve.entities.functionspace)
 
 """
@@ -25,3 +26,4 @@ from gpuSolve.entities.domain3D import Domain3D
 from gpuSolve.entities.triangulation import Triangulation
 from gpuSolve.entities.materialproperties import MaterialProperties
 from gpuSolve.entities.boxmesh import box_mesh
+from gpuSolve.entities.ellipsoidventricle import EllipsoidVentricle

@@ -7,7 +7,7 @@
 """
 import numpy as np
 from gpuSolve.entities.triangulation import Triangulation
-from gpuSolve.matrices.referenceElement import ELEMENT_DIM, LOCAL_EDGES
+from gpuSolve.matrices.referenceElement import ELEMENT_DIM, LOCAL_EDGES, quadrature, shape_functions
 
 
 class FunctionSpace:
@@ -87,6 +87,14 @@ class FunctionSpace:
         """ element_nodes() returns the nodes of every element, in the local order
             of gpuSolve.matrices.referenceElement """
         return(self._elem_nodes)
+
+    def quadrature_points(self, degree: int = None) -> np.ndarray:
+        """ quadrature_points(degree) returns the points where NonlinearAssembler evaluates
+            the forms, shape (nelements,npoints,3). The degree must be its quad_degree, by
+            default twice the highest order of the fields. """
+        points, _ = quadrature(self._elemtype, 2 * self._order if degree is None else degree)
+        x         = np.asarray(self._Domain.Pts(), dtype=np.float64)[self._vertices]
+        return(np.einsum('qa,eaJ->eqJ', shape_functions(self._elemtype, 1, points)[0], x))
 
     def coordinates(self) -> np.ndarray:
         """ coordinates() returns the position of the nodes, shape (nnodes,3) """
