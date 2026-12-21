@@ -11,8 +11,27 @@ Usage: `python beam.py [cells per mm]`. It prints the deformed position of the p
 | 1 |   611 | 4.0696 |
 | 2 | 3,264 | 4.1411 |
 | 4 | 20,708 | 4.1595 |
+| Reference | 253,813 | 4.1695 |
 
-The paper gives its results in figures only, so there is no published number to compare with. The equations were checked with scikit-fem: with the same mesh and quadrature, the solution of this library is in equilibrium there to round-off (relative residual below 3e-10).
+The reference is the finest mesh, graded towards the clamped end, of S. Pezzuto, one of the participants ([numbers](https://bitbucket.org/peppu/mechbench)). The equations were also checked with scikit-fem: with the same mesh and quadrature, the solution of this library is in equilibrium there to round-off (relative residual below 3e-10).
+
+## Ventricle
+
+`ventricle.py`: problems 2 and 3 of the same paper. A ventricle between two ellipsoids, held at its base, is inflated (problem 2), or inflated while it contracts, with fibres that turn by 180 degrees across the wall (problem 3). Usage: `python ventricle.py [problem] [cells on a side of the square at the apex] [rings] [layers]`.
+
+**Position z (mm) of the deformed apex against the size of the mesh**
+
+| Cells | Unknowns | Problem 2, epicardium | Problem 2, endocardium | Problem 3, epicardium | Problem 3, endocardium |
+|-------|---------:|--------:|--------:|--------:|--------:|
+| 4 6 2 | 7,338 | -28.144 | -26.498 | -15.936 | -12.301 |
+| 6 10 4 | 31,928 | not run | not run | -15.633 | -12.334 |
+| 8 12 4 | 51,600 | -28.261 | -26.594 | -15.564 | -12.304 |
+| 12 18 6 | 166,390 | -28.274 | -26.605 | -15.514 | -12.353 |
+| Reference | | -28.279 | -26.612 | -15.452 | -12.347 |
+
+The reference is the finest axisymmetric solution of the same participant. In problem 3 the fibres are evaluated at the quadrature points. With one direction per element the epicardial apex is at -17.27 with 2 layers of cells and at -16.36 with 4.
+
+The mesh with 51,600 unknowns takes about one minute on an RTX A2000.
 
 ## Twitch driven by the electrical wave
 
