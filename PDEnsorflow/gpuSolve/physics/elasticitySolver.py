@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-    ElasticitySolver: equilibrium of a hyperelastic solid in large deformations.
+    ElasticitySolver: a hyperelastic solid in large deformations, at rest or in motion.
 
     Copyright 2022-2023 Cesare Corrado (c.corrado@imperial.ac.uk)
 """
@@ -9,7 +9,8 @@ import tensorflow as tf
 from gpuSolve.entities.functionspace import FunctionSpace
 from gpuSolve.linearsolvers import AbstractPrecond, AMGPrecond, BlockPrecond, LUPrecond, MassSchur
 from gpuSolve.matrices.nonlinearAssembler import NonlinearAssembler
-from gpuSolve.physics.mechanics import AbstractMaterial, ActiveStress, HyperelasticForm, PressureLoad
+from gpuSolve.physics.mechanics import (AbstractMaterial, ActiveStress, HyperelasticForm, PressureLoad, TimeScheme,
+                                        TissueSupport)
 from gpuSolve.physics.nonlinearPhysics import NonlinearPhysics
 
 
@@ -30,8 +31,12 @@ class ElasticitySolver(NonlinearPhysics):
         solver.solve()
         u = solver.displacement()
 
-    A contraction: advance(dt,calcium) follows the active stress in time, with one
-    equilibrium per step (no inertia)
+    advance(dt) goes on in time. With a density rho the solid has inertia (see TimeScheme);
+    with rho = 0, the default, every step is an equilibrium. The viscosity of the material
+    and the dashpots of add_support act in both cases. solve() finds a state of rest: it
+    has none of these terms, and sets the velocity to zero.
+
+    A contraction: advance(dt,calcium) follows the active stress in time too
         active = ActiveStress(LandTension(), {'fibres': mesh.Fibres()})
         solver.set_active_stress(active)
         for calcium in trace:
@@ -46,6 +51,11 @@ class ElasticitySolver(NonlinearPhysics):
         # bulk modulus; None for an incompressible material (mixed only)
         self._kappa : float          = 100.0
         self._body_force : tuple     = None
+        # density at rest, and viscosity of the material
+        self._rho : float            = 0.0
+        self._viscosity : float      = 0.0
+        # damping of the fastest vibrations, from 0 (all) to 1 (none), see TimeScheme
+        self._rho_inf : float        = 0.5
         # the first increment of the load factor, and the smallest before solve
         # gives up
         self._load_step : float      = 1.0
@@ -57,6 +67,9 @@ class ElasticitySolver(NonlinearPhysics):
         self._Active : ActiveStress       = None
         self._Form : HyperelasticForm     = None
         self._pressures : list            = []
+        self._supports : list             = []
+        self._Scheme : TimeScheme         = None
+        self._time : float                = 0.0
         self._load : float                = 0.0
         self._load_history : list         = []
         # the solution whose stretch the active tension has received
@@ -81,6 +94,15 @@ class ElasticitySolver(NonlinearPhysics):
         self._ready_for_run = False
         return(load)
 
+    def add_support(self, select, config: dict) -> TissueSupport:
+        """ add_support(select,config) puts a viscoelastic tissue on the facets chosen by
+            select; config holds stiffness, damping, normal_stiffness, normal_damping.
+            Returns the TissueSupport """
+        support = TissueSupport(config)
+        self._supports.append((select, support))
+        self._ready_for_run = False
+        return(support)
+
     def _setup_problem(self):
         if self._Material is None:
             raise ValueError('ElasticitySolver: no material; call set_material')
@@ -92,7 +114,10 @@ class ElasticitySolver(NonlinearPhysics):
                 raise ValueError('ElasticitySolver: the mixed formulation needs order 2')
             self._spaces.append(FunctionSpace(self._Domain, {'order': 1}))
         self._Form      = HyperelasticForm(self._Material, {'kappa': self._kappa, 'mixed': self._mixed,
-                                                            'body_force': self._body_force})
+                                                            'body_force': self._body_force, 'rho': self._rho,
+                                                            'viscosity': self._viscosity})
+        if self._Scheme is None:
+            self._Scheme = TimeScheme(self._rho > 0.0, self._rho_inf)
         if self._Active is not None:
             # at rest, without calcium, until the first call of advance
             if self._settled is None:
@@ -100,8 +125,8 @@ class ElasticitySolver(NonlinearPhysics):
                 self._Active.Tension().start(0.0 * one, one)
             self._Form.set_active_stress(self._Active)
         self._Assembler = NonlinearAssembler(self._spaces, self._Form, {'quad_degree': self._quad_degree, 'batch_mb': self._batch_mb})
-        for select, load in self._pressures:
-            self._Assembler.add_boundary_form(load, select)
+        for select, form in self._pressures + self._supports:
+            self._Assembler.add_boundary_form(form, select)
         self._set_load(self._load)
 
     def _new_preconditioner(self, fixed: np.ndarray) -> AbstractPrecond:
@@ -157,8 +182,22 @@ class ElasticitySolver(NonlinearPhysics):
 
     def solve(self, load: float = 1.0) -> bool:
         """ solve(load) brings the solid to the equilibrium under load times the
-            loads; returns False, with the last equilibrium found, if it cannot """
+            loads; returns False, with the last equilibrium found, if it cannot. The
+            function of an imposed displacement receives the load as its time. """
         self._require_ready()
+        self._set_rates(0.0, 0.0, [])
+        self._Scheme.reset()
+        return(self._find(load))
+
+    def _set_rates(self, rate: float, accel: float, known: list):
+        """ the terms with the velocity and the acceleration, see TimeScheme """
+        self._Form.set_rates(rate, accel)
+        for _, support in self._supports:
+            support.set_rate(rate)
+        self._Assembler.set_old_states(known)
+
+    def _find(self, load: float, time: float = None) -> bool:
+        """ the solution under load times the loads, reached in steps of the load """
         solver = self._NonlinearSolver
         step   = float(np.copysign(min(abs(self._load_step), abs(load - self._load)), load - self._load))
         again  = self._load == load
@@ -168,7 +207,7 @@ class ElasticitySolver(NonlinearPhysics):
             if abs(load - target) < 1.0e-9 * max(abs(load), 1.0) or (load - target) * step < 0.0:
                 target = load
             self._set_load(target)
-            new    = solver.solve(self._guess(*self._imposed_values(target, target)))
+            new    = solver.solve(self._guess(*self._imposed_values(target if time is None else time, target)))
             if self._verbose:
                 print('load {:.5f}: {} in {} iterations'.format(target, 'converged' if solver.converged() else 'failed',
                                                                 solver.niters()), flush=True)
@@ -187,15 +226,24 @@ class ElasticitySolver(NonlinearPhysics):
         return(True)
 
     def advance(self, dt: float, calcium: np.ndarray = None, load: float = None) -> bool:
-        """ advance(dt,calcium,load) advances the active tension by dt (ms) and finds the
-            new equilibrium. calcium (uM) is the one at the end of the step: a number, or
-            one value per point of the mesh. load changes the load factor. The first call
-            starts the tension at rest with that calcium. Returns False, with everything
-            back at the beginning of the step, if there is no equilibrium: try a smaller dt.
+        """ advance(dt,calcium,load) advances by dt the active tension and the solid, with
+            its inertia if rho is not zero. calcium (uM) is the one at the end of the step: a
+            number, or one value per point of the mesh. load changes the load factor. The
+            first call starts the tension at rest with that calcium. LandTension needs dt in
+            ms. The function of an imposed displacement receives time(), and the load
+            factor multiplies it. Returns False, with everything back at the beginning of
+            the step, if there is no solution: try a smaller dt.
         """
         self._require_ready()
         if self._Active is None:
-            raise ValueError('ElasticitySolver: no active stress; call set_active_stress')
+            if self._rho == 0.0 and self._viscosity == 0.0 and not any(form.viscous() for _, form in self._supports):
+                raise ValueError('ElasticitySolver: no active stress, density or viscosity: nothing depends on the time; use solve')
+            before = (self._U, self._load)
+            if self._advance_solid(dt, load):
+                return(True)
+            self._U, self._load = before
+            self._set_load(self._load)
+            return(False)
         tension = self._Active.Tension()
         npt     = np.asarray(self._Domain.Pts()).shape[0]
         points  = self._Assembler.interpolate(np.broadcast_to(np.asarray(0.0 if calcium is None else calcium).reshape(-1), npt))
@@ -208,7 +256,7 @@ class ElasticitySolver(NonlinearPhysics):
         before  = (tension.state(), self._U, self._load)
         tension.advance(dt, points)
         self._Assembler.update_element_data()
-        if not self.solve(self._load if load is None else load):
+        if not self._advance_solid(dt, load):
             state, self._U, self._load = before
             tension.set_state(state)
             self._Assembler.update_element_data()
@@ -219,7 +267,44 @@ class ElasticitySolver(NonlinearPhysics):
         self._settled = self._U
         return(True)
 
+    def _advance_solid(self, dt: float, load: float) -> bool:
+        """ the step in time of the displacement """
+        rate, v0, accel, a0 = self._Scheme.start(dt, self._U)
+        self._set_rates(rate, accel, [v0, a0])
+        if not self._find(self._load if load is None else load, self._time + dt):
+            return(False)
+        self._Scheme.finish(self._U)
+        self._time += dt
+        return(True)
+
+    def set_velocity(self, velocity: np.ndarray):
+        """ set_velocity(velocity) sets the velocity of the nodes of space(), shape
+            (nnodes,ncomp), before the first step """
+        self._require_ready()
+        V = np.zeros((self._Assembler.size(), 1))
+        V[:self._spaces[0].size(), 0] = np.asarray(velocity, dtype=np.float64).ravel()
+        self._Scheme.reset(tf.constant(V))
+
     # ---- results ------------------------------------------------------------
+    def time(self) -> float:
+        """ time() returns the time reached by advance """
+        return(self._time)
+
+    def velocity(self) -> np.ndarray:
+        """ velocity() returns the velocity of the nodes of space(), shape (nnodes,ncomp) """
+        return(self._nodal(self._Scheme.velocity()))
+
+    def acceleration(self) -> np.ndarray:
+        """ acceleration() returns the acceleration of the nodes of space(), zero without
+            inertia. It is of first order in time, the displacement and the velocity of second """
+        return(self._nodal(self._Scheme.acceleration()))
+
+    def _nodal(self, V: tf.Tensor) -> np.ndarray:
+        field = self._spaces[0]
+        if V is None:
+            return(np.zeros((field.nnodes(), field.ncomp())))
+        return(V[:field.size()].numpy().reshape(-1, field.ncomp()))
+
     def load(self) -> float:
         """ load() returns the load factor of the present solution """
         return(self._load)

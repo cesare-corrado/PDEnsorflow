@@ -1,0 +1,193 @@
+#!/usr/bin/env python
+"""
+    Tier-1 unit test for the solid in motion: inertia, viscosity, viscoelastic support.
+
+    Copyright 2022-2023 Cesare Corrado (c.corrado@imperial.ac.uk)
+"""
+import os
+os.environ.setdefault('TF_CPP_MIN_LOG_LEVEL', '2')
+
+import numpy as np
+import pytest
+import tensorflow as tf
+
+from nonlinear_helpers import cube_mesh, scipy_jacobian
+from gpuSolve.entities.boxmesh import box_mesh
+from gpuSolve.entities.functionspace import FunctionSpace
+from gpuSolve.matrices.nonlinearAssembler import NonlinearAssembler
+from gpuSolve.physics import ElasticitySolver
+from gpuSolve.physics.mechanics import HyperelasticForm, NeoHooke, TimeScheme, TissueSupport
+
+
+def _bottom(x):
+    return(x[:, 1] < 1.0e-9)
+
+
+@pytest.mark.parametrize('rho_inf', [0.0, 0.5, 1.0])
+def test_scheme_on_an_oscillator(rho_inf):
+    """a + 0.4 v + 9 u = 0 from u = 0, v = 1: second order also for the velocity, and the
+    fastest vibrations are multiplied by rho_inf at each step."""
+    decay, freq = 0.2, np.sqrt(9.0 - 0.04)
+
+    def run(dt, steps, damping, stiffness, u=0.0):
+        scheme = TimeScheme(True, rho_inf)
+        scheme.reset(tf.constant([[1.0]], dtype=tf.float64))
+        u, path = tf.constant([[u]], dtype=tf.float64), []
+        for _ in range(steps):
+            rate, v0, accel, a0 = scheme.start(dt, u)
+            u = -(a0 + damping * v0) / (accel + damping * rate + stiffness)
+            scheme.finish(u)
+            path.append(u.numpy().item())
+        return(path, scheme.velocity().numpy().item())
+    error = []
+    for n in (100, 200, 400):
+        path, v = run(1.0 / n, n, 0.4, 9.0)
+        error.append((abs(path[-1] - np.exp(-decay) * np.sin(freq) / freq),
+                      abs(v - np.exp(-decay) * (np.cos(freq) - decay * np.sin(freq) / freq))))
+    order = np.log2(np.array(error[:-1]) / np.array(error[1:]))
+    assert order.min() > 1.85, order
+    fast, _ = run(1.0, 40, 0.0, 1.0e8, 1.0)
+    if rho_inf == 0.0:
+        assert abs(fast[-1]) < 1.0e-6 * abs(fast[0]) + 1.0e-12
+    else:
+        # a double eigenvalue: the ratio tends to rho_inf slowly
+        assert abs(abs(fast[-1] / fast[-2]) - rho_inf) < 0.06
+
+
+@pytest.mark.parametrize('dim,mixed', [(2, True), (3, False)])
+def test_jacobian(dim, mixed):
+    """Inertia, viscosity and support, against finite differences of the residual."""
+    mesh   = cube_mesh(dim, 2, distort=0.03)
+    spaces = [FunctionSpace(mesh, {'order': 2, 'ncomp': dim})] + ([FunctionSpace(mesh, {'order': 1})] if mixed else [])
+    form   = HyperelasticForm(NeoHooke({'mu': 3.0}), {'kappa': 20.0, 'mixed': mixed, 'rho': 1.3, 'viscosity': 0.7})
+    form.set_rates(5.0, 40.0)
+    tissue = TissueSupport({'stiffness': 1.1, 'damping': 0.2, 'normal_stiffness': 3.0, 'normal_damping': 0.4})
+    tissue.set_rate(5.0)
+    problem = NonlinearAssembler(spaces, form)
+    problem.add_boundary_form(tissue, _bottom)
+    rng    = np.random.default_rng(0)
+    U, V, v0, a0 = rng.standard_normal((4, problem.size(), 1))
+    problem.set_old_states([v0, a0])
+    U, h   = 0.02 * U, 1.0e-6
+    diff   = (problem.residual(U + h * V).numpy() - problem.residual(U - h * V).numpy()) / (2.0 * h)
+    assert np.abs(scipy_jacobian(problem, U) @ V - diff).max() < 1.0e-6 * np.abs(diff).max()
+
+
+def test_a_rotation_dissipates_nothing():
+    """The viscous stress is zero in a rigid rotation, whatever its velocity."""
+    mesh   = cube_mesh(3, 2)
+    space  = FunctionSpace(mesh, {'order': 1, 'ncomp': 3})
+    form   = HyperelasticForm(NeoHooke({'mu': 1.0}), {'viscosity': 10.0})
+    form.set_rates(0.0, 0.0)
+    problem = NonlinearAssembler([space], form)
+    x      = space.coordinates()
+    R      = np.array([[np.cos(0.7), -np.sin(0.7), 0.0], [np.sin(0.7), np.cos(0.7), 0.0], [0.0, 0.0, 1.0]])
+    spin   = np.array([[0.0, -2.0, 0.5], [2.0, 0.0, 1.0], [-0.5, -1.0, 0.0]])
+    velocity = (x @ R.T @ spin.T).reshape(-1, 1)
+    problem.set_old_states([velocity, 0.0 * velocity])
+    assert np.abs(problem.residual((x @ R.T - x).reshape(-1, 1))).max() < 1.0e-12
+
+
+@pytest.mark.parametrize('rho_inf', [0.0, 0.5])
+def test_shear_wave_of_finite_amplitude(rho_inf):
+    """u = A sin(pi y/2) cos(w t) along x, incompressible neo-Hooke, w = pi/2 sqrt(mu/rho):
+    an exact solution for any A. The pressure is mu/3 (A pi/2 cos(pi y/2) cos(w t))^2. The
+    stress P = mu (F - F^-T) has no component along x on the sides, so that they are free
+    there: nothing but the inertia moves the solid."""
+    mu, rho, A = 2.0, 1.5, 0.4
+    k, w       = 0.5 * np.pi, 0.5 * np.pi * np.sqrt(mu / rho)
+    error      = []
+    for n in (8, 16, 32):
+        solver = ElasticitySolver({'kappa': None, 'rho': rho, 'rho_inf': rho_inf, 'preconditioner': 'lu'})
+        solver.set_mesh(box_mesh((1, 6), (0.1, 1.0)))
+        solver.set_material(NeoHooke({'mu': mu}))
+        solver.impose(lambda x: np.minimum(x[:, 0], 0.1 - x[:, 0]) < 1.0e-9, 0.0, 1)
+        solver.impose(_bottom)
+        solver.finalize_for_run()
+        y      = solver.space().coordinates()[:, 1:2]
+        U      = np.zeros((solver.Assembler().size(), 1))
+        U[:2 * y.shape[0]:2] = A * np.sin(k * y)
+        solver.set_U(U)
+        for _ in range(n):
+            assert solver.advance(1.0 / n)
+        assert abs(solver.time() - 1.0) < 1.0e-12
+        exact  = np.hstack([A * np.sin(k * y), 0.0 * y])
+        slope  = A * k * np.cos(k * solver.Domain().Pts()[:, 1]) * np.cos(w)
+        error.append((np.abs(solver.displacement() - np.cos(w) * exact).max(), np.abs(solver.velocity() + w * np.sin(w) * exact).max(),
+                      np.abs(solver.acceleration() + w**2 * np.cos(w) * exact).max(),
+                      np.abs(solver.pressure() - mu / 3.0 * slope**2).max()))
+    error      = np.array(error)
+    print('rho_inf', rho_inf, error, np.log2(error[:-1] / error[1:]))
+    assert np.log2(error[1:2, :2] / error[2:, :2]).min() > 1.7 and error[-1, 0] < 5.0e-3
+
+
+def test_block_on_a_viscoelastic_tissue():
+    """An almost rigid block pushed against the tissue. Without inertia every step is the one
+    of the backward Euler method for damping u' + stiffness u = pressure; with inertia
+    the block is an oscillator with damping."""
+    stiffness, damping, pressure, height, dt = 2.0, 1.5, 0.3, 0.5, 0.1
+
+    def block(rho):
+        solver = ElasticitySolver({'kappa': 2.0e5, 'mixed': False, 'rho': rho, 'preconditioner': 'lu', 'toll': 1.0e-9})
+        solver.set_mesh(box_mesh((2, 1), (1.0, height)))
+        solver.set_material(NeoHooke({'mu': 1.0e5}))
+        solver.impose(lambda x: np.minimum(x[:, 0], 1.0 - x[:, 0]) < 1.0e-9, 0.0, 0)
+        solver.add_pressure(lambda x: x[:, 1] > height - 1.0e-9, pressure)
+        # one half in every direction, one half along the normal
+        solver.add_support(_bottom, {'stiffness': 0.5 * stiffness, 'normal_stiffness': 0.5 * stiffness,
+                                     'damping': 0.5 * damping, 'normal_damping': 0.5 * damping})
+        return(solver)
+    solver, u = block(0.0), 0.0
+    for _ in range(6):
+        assert solver.advance(dt, load=1.0)
+        u = (damping * u - dt * pressure) / (damping + dt * stiffness)
+        np.testing.assert_allclose(solver.displacement()[:, 1], u, atol=1.0e-5)
+    # solve gives the equilibrium, and forgets the velocity
+    assert solver.solve() and np.abs(solver.velocity()).max() == 0.0
+    np.testing.assert_allclose(solver.displacement()[:, 1], -pressure / stiffness, atol=1.0e-5)
+
+    solver = block(4.0)
+    mass   = 4.0 * height
+    decay  = 0.5 * damping / mass
+    freq   = np.sqrt(stiffness / mass - decay**2)
+    for _ in range(20):
+        assert solver.advance(dt, load=1.0)
+    exact  = -pressure / stiffness * (1.0 - np.exp(-2.0 * decay) * (np.cos(2.0 * freq) + decay / freq * np.sin(2.0 * freq)))
+    print('oscillator', solver.displacement()[:, 1].min(), solver.displacement()[:, 1].max(), exact)
+    np.testing.assert_allclose(solver.displacement()[:, 1], exact, rtol=0.01)
+
+
+def test_free_flight():
+    """No force and no support: the body keeps its velocity, exactly."""
+    solver = ElasticitySolver({'rho': 1.0, 'kappa': None, 'preconditioner': 'lu'})
+    solver.set_mesh(cube_mesh(2, 2))
+    solver.set_material(NeoHooke({'mu': 5.0}))
+    solver.finalize_for_run()
+    solver.set_velocity(np.tile([0.3, -0.2], (solver.space().nnodes(), 1)))
+    for _ in range(4):
+        assert solver.advance(0.25)
+    np.testing.assert_allclose(solver.displacement(), np.tile([0.3, -0.2], (solver.space().nnodes(), 1)), atol=1.0e-9)
+    np.testing.assert_allclose(solver.velocity(), np.tile([0.3, -0.2], (solver.space().nnodes(), 1)), atol=1.0e-8)
+
+
+def test_a_failed_step_changes_nothing():
+    """A step that cannot converge leaves displacement, load and time as they were."""
+    solver = ElasticitySolver({'rho': 1.0, 'kappa': None, 'preconditioner': 'lu', 'maxiter': 8})
+    solver.set_mesh(cube_mesh(2, 2))
+    solver.set_material(NeoHooke({'mu': 5.0}))
+    solver.impose(_bottom)
+    load   = solver.add_pressure(lambda x: x[:, 1] > 1.0 - 1.0e-9, 0.5)
+    assert solver.advance(0.1, load=1.0)
+    state  = (solver.U().numpy(), solver.velocity(), solver.time())
+    load.set_pressure(1.0e7)
+    assert not solver.advance(0.1)
+    load.set_pressure(0.5)
+    np.testing.assert_array_equal(solver.U().numpy(), state[0])
+    np.testing.assert_array_equal(solver.velocity(), state[1])
+    assert solver.time() == state[2] and solver.load() == 1.0
+    assert solver.advance(0.1)
+
+
+def test_configuration_errors():
+    with pytest.raises(ValueError, match='rho_inf'):
+        TimeScheme(True, 1.5)

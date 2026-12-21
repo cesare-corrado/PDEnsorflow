@@ -7,7 +7,7 @@ It contains the following modules:
 * `HeatSolver`: Solves the heat equation (parabolic solver)
 * `MonodomainSolver`: Solves the heat monodomain Problem. In inherints from HeatSolver for the solution of the diffusion.
 
-* `ElasticitySolver`: equilibrium of a hyperelastic solid in large deformations (see below).
+* `ElasticitySolver`: a hyperelastic solid in large deformations, at rest or in motion (see below).
 * `NavierStokesSolver`: incompressible flow, viscous (Navier-Stokes) or not (Euler) (see below).
 * `PressureCorrectionSolver`: the same flows in time, velocity and pressure one after the other (see below).
 
@@ -41,6 +41,21 @@ solver.add_pressure(lambda x: x[:, 2] < 1.0e-9, 0.004)
 solver.solve()
 u = solver.displacement()
 ```
+
+#### Motion, viscosity and surrounding tissue
+`advance(dt)` goes on in time. `solve()` finds a state of rest, with none of the terms below, and sets the velocity to zero.
+
+```python
+solver = ElasticitySolver({'kappa': None, 'rho': 1.0e-3, 'viscosity': 0.1})   # g/mm^3, kPa ms (mm, ms, kPa)
+solver.add_support(epicardium, {'normal_stiffness': 0.1, 'normal_damping': 5.0e-3})  # kPa/mm, kPa ms/mm
+solver.advance(1.0, load=1.0)
+```
+
+* `rho` is the density at rest. With 0, the default, every step is an equilibrium. The scheme is the one of Wood, Bossak and Zienkiewicz, of second order for the displacement and the velocity: all the forces, and J = 1 for an incompressible solid, hold at the end of the step. `rho_inf` (default 0.5) is the factor of the fastest vibrations at each step: 1 keeps them, 0 removes them.
+* `viscosity` adds the stress `viscosity dE/dt` to the second Piola-Kirchhoff stress, E being the Green-Lagrange strain.
+* `add_support` puts a viscoelastic tissue on a part of the surface: springs and dashpots in parallel, along the normal at rest (the solid slides), or in every direction. It is a Robin condition. The tissue has no memory other than that of the dashpots.
+* Without inertia the viscous terms use the backward Euler method, of first order.
+* For an incompressible solid the iterations of GMRES grow when the shear wave crosses only a small part of an element in a step (about 180 per solve at worst, on 8 cells per side); with a finite `kappa` they do not.
 
 #### Active contraction
 `set_active_stress(ActiveStress(tension, {'fibres': ...}))` adds the stress of the contracting fibres to any material, and `advance(dt, calcium)` follows it in time, with one equilibrium per step and no inertia.

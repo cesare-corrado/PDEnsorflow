@@ -70,6 +70,11 @@ a block in closed form, manufactured solutions with one and two fields.
 Mesh, surfaces and volume of the ventricle, its directions against the derivatives of the
 parametrisation; fibres per element and per quadrature point give the same residual.
 
+### `test_elastodynamics.py` &mdash; `TimeScheme`, `TissueSupport`, inertia and viscosity
+Order and damping of the scheme on an oscillator; the Jacobian; a shear wave of finite
+amplitude in an incompressible solid (exact, displacement and velocity of second order); a
+block on a viscoelastic tissue against the ODE; free flight; a failed step changes nothing.
+
 ### `test_navierstokes.py` &mdash; `NavierStokesForm`, `SlipWall`
 Jacobian, conservation of the kinetic energy (skew form) and of the momentum
 (conservative form) by the convection, Poiseuille flow,
