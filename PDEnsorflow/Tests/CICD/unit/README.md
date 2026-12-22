@@ -82,6 +82,12 @@ a cube with three openings keeps its exact volume under affine maps, and the for
 pressure has no resultant and no moment; closed surface and rigid motion; inflation of a
 ventricle with the force on the cap.
 
+### `test_circulation.py` &mdash; `Windkessel`, `CavityBorder`, `BorderedNewton`, `set_circulation`
+The Windkessel against an ODE solver (second order), its flow derivative against
+differences and its valves; the filling of a ventricle from the atrium towards the static
+inflation, the volume gained equal to the integral of the inflow; an isovolumic
+contraction with both time schemes, the volume constant to 1e-9.
+
 ### `test_ellipsoid_ventricle.py` &mdash; `EllipsoidVentricle`, fibres at the quadrature points
 Mesh, surfaces and volume of the ventricle, its directions against the derivatives of the
 parametrisation; fibres per element and per quadrature point give the same residual.

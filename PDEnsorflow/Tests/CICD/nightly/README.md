@@ -44,6 +44,11 @@ conda run -n <gpu-env> python -m pytest PDEnsorflow/Tests/CICD/unit PDEnsorflow/
   contraction of a ventricle, against the values of a participant, and the first
   quarter of a heartbeat (Arostica et al., 2025) against the mean of the groups. Marked
   `nightly` + `gpu`.
+- `test_pv_loop.py` &mdash; a beat of a small ventricle joined to an atrium and to a
+  three-element Windkessel (`Tests/FEM/Elasticity/pvloop.py`) with both time schemes:
+  the phases of a heartbeat in their order, a constant volume while both valves stay
+  closed, the ejection, and the volume change equal to the integral of the flows.
+  Marked `nightly` + `gpu`.
 - `test_mms_2d_regression.py` &mdash; 2-D modified Mitchell-Schaeffer monodomain
   regression on the real `Tests/data/triangulated_square.pkl` sheet (63001 nodes,
   RCM renumbering). A planar front is launched at one edge; two tests share a

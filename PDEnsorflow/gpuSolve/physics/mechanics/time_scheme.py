@@ -73,6 +73,14 @@ class TimeScheme:
         self._v = velocity
         self._a = None
 
+    def state(self) -> tuple:
+        """ state() returns what set_state needs to go back to the present time """
+        return((self._v, self._a))
+
+    def set_state(self, state: tuple):
+        """ set_state(state) goes back to a time saved with state() """
+        self._v, self._a = state
+
     def velocity(self) -> tf.Tensor:
         """ velocity() returns the velocity at the end of the last step, None at rest """
         return(self._v)

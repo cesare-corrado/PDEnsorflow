@@ -281,6 +281,11 @@ class NonlinearAssembler:
         self._free_mask = tf.constant(mask, dtype=self._dtype)
         self.__setup_fixed_entries()
 
+    def free_mask(self) -> tf.Tensor:
+        """ free_mask() returns 1 on the free unknowns and 0 on the fixed ones, shape
+            (size,1); None without fixed unknowns """
+        return(self._free_mask)
+
     def set_old_states(self, states: list):
         """ set_old_states(states) assigns the global vectors that the form
             receives as `old`, e.g. the solution at the previous time step """

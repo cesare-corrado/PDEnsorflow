@@ -1,0 +1,132 @@
+#!/usr/bin/env python
+"""
+    Tier-1 unit test for the circulation: Windkessel, CavityBorder, BorderedNewton and the
+    cavities of ElasticitySolver joined to them.
+
+    Copyright 2022-2023 Cesare Corrado (c.corrado@imperial.ac.uk)
+"""
+import os
+os.environ.setdefault('TF_CPP_MIN_LOG_LEVEL', '2')
+
+import numpy as np
+import pytest
+from scipy.integrate import solve_ivp
+
+from gpuSolve.entities.ellipsoidventricle import EllipsoidVentricle
+from gpuSolve.physics import ElasticitySolver
+from gpuSolve.physics.circulation import Windkessel
+from gpuSolve.physics.mechanics import ActiveStress, NeoHooke, PrescribedTension
+
+WK = {'inflow_resistance': 0.05, 'atrial_pressure': 0.0, 'impedance': 0.2, 'resistance': 4.0, 'compliance': 30.0,
+      'venous_pressure': 0.5, 'arterial_pressure': 8.0}
+
+
+def test_windkessel_against_the_ode():
+    """A cavity pressure that grows in time keeps the outflow valve open: p_c of second
+    order."""
+    p     = lambda t: 10.0 + 3.0 * np.sin(0.01 * t)
+    Z, R, C, pv = WK['impedance'], WK['resistance'], WK['compliance'], WK['venous_pressure']
+    exact = solve_ivp(lambda t, y: [((p(t) - y[0]) / Z - (y[0] - pv) / R) / C], (0.0, 100.0), [8.0],
+                      rtol=1.0e-11, atol=1.0e-12).y[0, -1]
+    error = []
+    for n in (50, 100, 200):
+        model = Windkessel({'cavities': [WK]})
+        dt    = 100.0 / n
+        for i in range(n):
+            model.begin_step(i * dt, dt)
+            while not model.check([p((i + 1) * dt)]):
+                pass
+            model.finish_step([p((i + 1) * dt)])
+        assert model.valves()[1][0] and not model.valves()[0][0]
+        error.append(abs(model.arterial_pressure()[0] - exact))
+    print(error)
+    assert min(np.log2(error[0] / error[1]), np.log2(error[1] / error[2])) > 1.9
+
+
+def test_flow_and_valves():
+    """The derivative of the mean flow against differences; each valve opens when the
+    pressure behind it is the higher and closes when its flow goes back."""
+    model = Windkessel({'cavities': [dict(WK, atrial_pressure=1.0), dict(WK, atrial_pressure=lambda t: 1.0 + 0.01 * t)]})
+    model.begin_step(0.0, 2.0)
+    assert not model.check([0.5, 9.0])
+    in_open, out_open = model.valves()
+    assert list(in_open) == [True, False] and list(out_open) == [False, True]
+    assert model.check([0.5, 9.0])
+    p, h  = np.array([0.5, 9.0]), 1.0e-6
+    _, dQ = model.flow(p)
+    for j in range(2):
+        e = np.eye(2)[j] * h
+        np.testing.assert_allclose((model.flow(p + e)[0] - model.flow(p - e)[0]) / (2.0 * h), dQ[:, j], rtol=1.0e-7)
+    # the second cavity: its pressure falls below the arterial one, the flow goes back,
+    # and below the atrial one
+    assert not model.check([0.5, 0.2])
+    assert list(model.valves()[1]) == [False, False] and list(model.valves()[0]) == [True, True]
+
+
+def _ventricle(circulation, tension_of, **config):
+    """ the small ventricle, on springs, with the cavity joined to the circulation and a
+        tension of the fibres tension_of(t) """
+    shape  = EllipsoidVentricle()
+    mesh   = shape.mesh((4, 6, 2))
+    solver = ElasticitySolver({'kappa': None, 'preconditioner': 'lu', **config})
+    solver.set_mesh(mesh)
+    solver.set_material(NeoHooke({'mu': 10.0}))
+    solver.add_support(shape.base, {'stiffness': 1.0})
+    solver.add_support(shape.epicardium, {'normal_stiffness': 1.0})
+    centres = np.asarray(mesh.Pts())[mesh.Elems()['Tetras'][:, :4]].mean(axis=1)
+    tension = PrescribedTension(0.0, centres.shape[0])
+    solver.set_active_stress(ActiveStress(tension, {'fibres': shape.directions(centres)[0]}))
+    cavity  = solver.add_cavity(shape.endocardium)
+    solver.set_circulation(circulation)
+    solver.finalize_for_run()
+    rest    = cavity.volume(np.zeros((solver.space().nnodes(), 3)))
+
+    def run(times):
+        volume = [rest]
+        for start, end in zip(times[:-1], times[1:]):
+            tension.set_tension(tension_of(end))
+            assert solver.advance(end - start, load=1.0)
+            volume.append(solver.cavity_volumes()[0])
+        return(np.array(volume))
+    return(solver, run)
+
+
+def test_filling_from_the_atrium():
+    """The atrium at 1 kPa fills the ventricle through its valve, with a time constant of
+    some 20 ms, towards the volume of the static inflation at 1 kPa; the volume gained is
+    the integral of the inflow."""
+    model       = Windkessel({'cavities': [dict(WK, atrial_pressure=1.0)]})
+    solver, run = _ventricle(model, lambda t: 0.0)
+    times       = np.arange(0.0, 100.0 + 1.0e-9, 10.0)
+    volume      = run(times)
+    history     = model.history()
+    static      = ElasticitySolver({'kappa': None, 'preconditioner': 'lu'})
+    shape       = EllipsoidVentricle()
+    static.set_mesh(shape.mesh((4, 6, 2)))
+    static.set_material(NeoHooke({'mu': 10.0}))
+    static.add_support(shape.base, {'stiffness': 1.0})
+    static.add_support(shape.epicardium, {'normal_stiffness': 1.0})
+    static.add_cavity(shape.endocardium, 1.0)
+    assert static.solve()
+    target      = static.cavity_volumes()[0]
+    inflow      = np.concatenate([[0.0], history['inflow'][:, 0]])
+    gained      = np.cumsum(0.5 * (inflow[1:] + inflow[:-1]) * 10.0)
+    print(volume, target, history['pressure'][:, 0])
+    assert np.all(np.diff(volume) > 0.0) and np.all(history['inflow_open'][:, 0]) and not np.any(history['outflow_open'])
+    assert abs(volume[-1] - target) < 0.03 * (target - volume[0])
+    np.testing.assert_allclose(volume[1:] - volume[0], gained, rtol=1.0e-6)
+
+
+@pytest.mark.parametrize('scheme', ['bossak', 'generalized_alpha'])
+def test_isovolumic_contraction(scheme):
+    """Both valves closed: the tension raises the pressure and the volume does not change
+    (to the tolerance 1e-9 of the volume at rest), at the end of the step also with the
+    generalized-alpha method."""
+    model       = Windkessel({'cavities': [dict(WK, arterial_pressure=20.0)]})
+    solver, run = _ventricle(model, lambda t: 0.5 * t, rho=1.0e-3, time_scheme=scheme)
+    volume      = run(np.arange(0.0, 20.0 + 1.0e-9, 5.0))
+    pressure    = model.history()['pressure'][:, 0]
+    print(scheme, volume, pressure)
+    assert not np.any(model.history()['inflow_open']) and not np.any(model.history()['outflow_open'])
+    assert np.abs(volume - volume[0]).max() < 1.0e-8 * volume[0]
+    assert np.all(np.diff(pressure) > 0.0) and pressure[-1] > 0.5

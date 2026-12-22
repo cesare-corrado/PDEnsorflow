@@ -6,6 +6,8 @@ gpuSolve.matrices.nonlinearAssembler.NonlinearAssembler
 Contains:
   * newton:  Newton method with line search
   * broyden: Broyden method, which assembles the Jacobian once
+  * bordered_newton: Newton method with a few more unknowns and equations (a border),
+                     by the Schur complement on them
 
 """
 
@@ -22,3 +24,4 @@ def version():
 from gpuSolve.nonlinearsolvers.abstract_nonlinear import AbstractNonlinearSolver
 from gpuSolve.nonlinearsolvers.newton import Newton
 from gpuSolve.nonlinearsolvers.broyden import Broyden
+from gpuSolve.nonlinearsolvers.bordered_newton import BorderedNewton
