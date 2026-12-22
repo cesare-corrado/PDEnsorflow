@@ -82,11 +82,18 @@ a cube with three openings keeps its exact volume under affine maps, and the for
 pressure has no resultant and no moment; closed surface and rigid motion; inflation of a
 ventricle with the force on the cap.
 
+### `test_circadapt.py` &mdash; `CircAdapt`
+The closed circulation alone conserves the blood (1e-12) and the valves open in the order
+of a beat; the integration converges with the substep; a cavity given from outside with the
+pressure of the chamber alone follows its volume (5e-6 of the stroke) and loses dt Q in a
+step; the derivative of the flows against central differences; `state`/`set_state`; errors.
+
 ### `test_circulation.py` &mdash; `Windkessel`, `CavityBorder`, `BorderedNewton`, `set_circulation`
 The Windkessel against an ODE solver (second order), its flow derivative against
 differences and its valves; the filling of a ventricle from the atrium towards the static
 inflation, the volume gained equal to the integral of the inflow; an isovolumic
-contraction with both time schemes, the volume constant to 1e-9.
+contraction with both time schemes, the volume constant to 1e-9; the small ventricle as the
+left ventricle of `CircAdapt`, its volume that of the chamber of the model to 1e-8.
 
 ### `test_ellipsoid_ventricle.py` &mdash; `EllipsoidVentricle`, fibres at the quadrature points
 Mesh, surfaces and volume of the ventricle, its directions against the derivatives of the

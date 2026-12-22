@@ -41,6 +41,11 @@ class AbstractCirculation(metaclass=ABCMeta):
             shape (k,k) """
         pass
 
+    def set_cavity_volumes(self, volumes: np.ndarray):
+        """ set_cavity_volumes(volumes) gives the model the volumes of the cavities at the
+            beginning, for a model that needs them """
+        pass
+
     def check(self, pressures: np.ndarray) -> bool:
         """ check(pressures) returns True if the state of the valves agrees with the
             pressures at the end of the step; otherwise it changes that state and returns

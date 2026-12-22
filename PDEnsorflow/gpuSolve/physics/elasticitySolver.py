@@ -200,6 +200,7 @@ class ElasticitySolver(NonlinearPhysics):
                 raise ValueError('ElasticitySolver: a circulation needs the Newton solver')
             self._Border = CavityBorder(self._cavities, self._Circulation, self._Assembler.free_mask())
             self._Border.setup(self._spaces[0].size(), np.zeros(self._spaces[0].size()))
+            self._Circulation.set_cavity_volumes(self._Border.rest())
             solver = BorderedNewton(self._Assembler, self._LinearSolver,
                                     {'toll': self._toll, 'toll_rel': self._toll_rel, 'linear_toll': self._linear_toll,
                                      'maxiter': self._maxiter, 'line_search_on': 'residual', 'verbose': self._verbose})

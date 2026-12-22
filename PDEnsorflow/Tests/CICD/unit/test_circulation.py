@@ -14,7 +14,7 @@ from scipy.integrate import solve_ivp
 
 from gpuSolve.entities.ellipsoidventricle import EllipsoidVentricle
 from gpuSolve.physics import ElasticitySolver
-from gpuSolve.physics.circulation import Windkessel
+from gpuSolve.physics.circulation import CircAdapt, Windkessel
 from gpuSolve.physics.mechanics import ActiveStress, NeoHooke, PrescribedTension
 
 WK = {'inflow_resistance': 0.05, 'atrial_pressure': 0.0, 'impedance': 0.2, 'resistance': 4.0, 'compliance': 30.0,
@@ -130,3 +130,18 @@ def test_isovolumic_contraction(scheme):
     assert not np.any(model.history()['inflow_open']) and not np.any(model.history()['outflow_open'])
     assert np.abs(volume - volume[0]).max() < 1.0e-8 * volume[0]
     assert np.all(np.diff(pressure) > 0.0) and pressure[-1] > 0.5
+
+
+def test_circadapt_joined_to_a_ventricle():
+    """The small ventricle as the left ventricle of the closed circulation: it fills from
+    the atrium of zero dimension; its volume is that of the chamber of the model, and no
+    blood is lost."""
+    model       = CircAdapt({'cavities': ['LV'], 'substep': 2.0e-4})
+    solver, run = _ventricle(model, lambda t: 0.0)
+    blood       = model.blood_volume()
+    volume      = run(np.arange(0.0, 3.0 + 1.0e-9, 1.0))
+    history     = model.history()
+    print(volume, history['volume'][:, 0], history['flow'][:, 2], model.blood_volume() - blood)
+    assert np.all(np.diff(volume) > 0.0) and np.all(history['flow'][:, 2] > 0.0)
+    assert np.abs(history['volume'][:, 0] - volume[1:]).max() < 1.0e-8 * volume[0]
+    assert abs(model.blood_volume() - blood) < 1.0e-9 * blood
