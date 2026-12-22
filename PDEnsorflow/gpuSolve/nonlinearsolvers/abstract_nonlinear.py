@@ -135,6 +135,10 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
         self._state  = U
         self._values = self._Problem.jacobian_values(U)
         self._LinearSolver.set_matrix(self._Problem.matrix(self._values))
+        # a derivative outside the pattern, e.g. that of a cavity pressure on a cap
+        extra = self._Problem.extra_jacobian(U) if hasattr(self._Problem, 'extra_jacobian') else None
+        if extra is not None or hasattr(self._LinearSolver, 'set_extra_matrix'):
+            self._LinearSolver.set_extra_matrix(extra)
         self._njacobian += 1
         if self._precond_growth <= 0.0:
             self._precond_ready = False

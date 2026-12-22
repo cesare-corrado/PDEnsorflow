@@ -75,6 +75,13 @@ and its tangent; contraction under a prescribed tension; with inertia and the
 generalized-alpha method, second order in time thanks to the tension between the two ends
 of the step (first order with the tension of the end).
 
+### `test_cavity_volume.py` &mdash; `CavityVolume`, `add_cavity`
+Volume of the ventricle and of its wall to round-off, convergence to the ellipsoid; dV/du
+and the derivative of the force on the caps against differences (2D, 3D, orders 1 and 2);
+a cube with three openings keeps its exact volume under affine maps, and the force of a
+pressure has no resultant and no moment; closed surface and rigid motion; inflation of a
+ventricle with the force on the cap.
+
 ### `test_ellipsoid_ventricle.py` &mdash; `EllipsoidVentricle`, fibres at the quadrature points
 Mesh, surfaces and volume of the ventricle, its directions against the derivatives of the
 parametrisation; fibres per element and per quadrature point give the same residual.

@@ -40,6 +40,7 @@ The interface is the one of `ConjGrad` (`set_matrix`, `set_RHS`, `set_X0`, `set_
   preconditioner is on the right; `ConjGrad` tests the preconditioned residual;
 * `set_restart(restart)`: size of the Krylov basis before a restart (default 50). The
   memory is `restart` vectors, twice that for the flexible variant;
+* `set_extra_matrix(E)`: a second sparse matrix in the products, not in the preconditioner (the Newton solvers give it `extra_jacobian` of the problem);
 * `set_flexible(True)`: flexible GMRES, required when the preconditioner changes between
   iterations (for instance when it contains an iterative solver);
 * `converged()`, `niters()`, `residual()`, `residual_history()`: outcome of the last solve.

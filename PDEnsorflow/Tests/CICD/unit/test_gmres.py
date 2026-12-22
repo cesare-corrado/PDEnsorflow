@@ -242,3 +242,18 @@ def test_one_solver_serves_different_systems():
 
 def test_jacobi_precision_default_is_unchanged():
     assert JacobiPrecond()._dtype == tf.float32
+
+
+def test_extra_matrix():
+    """A second matrix in the products and not in the preconditioner: the solution is the one
+    of the sum."""
+    A      = _convection_diffusion(8)
+    E      = 0.3 * sp.random(A.shape[0], A.shape[0], density=0.02, random_state=5)
+    b      = _rhs(A.shape[0])
+    solver = GMRES({'precond': _jacobi(A, tf.float64), 'maxiter': 400, 'restart': 60, 'toll': 0.0, 'toll_rel': 1.0e-12})
+    solver.set_matrix(_tensor(A, tf.float64))
+    solver.set_extra_matrix(_tensor(E, tf.float64))
+    solver.set_RHS(tf.constant(b))
+    solver.set_X0(tf.zeros_like(tf.constant(b)))
+    solver.solve()
+    np.testing.assert_allclose(solver.X().numpy(), spla.spsolve((A + E).tocsc(), b)[:, None], rtol=1.0e-8, atol=1.0e-10)

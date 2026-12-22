@@ -9,8 +9,8 @@ import tensorflow as tf
 from gpuSolve.entities.functionspace import FunctionSpace
 from gpuSolve.linearsolvers import AbstractPrecond, AMGPrecond, BlockPrecond, LUPrecond, MassSchur
 from gpuSolve.matrices.nonlinearAssembler import NonlinearAssembler
-from gpuSolve.physics.mechanics import (AbstractMaterial, ActiveStress, HyperelasticForm, PressureLoad, TimeScheme,
-                                        TissueSupport)
+from gpuSolve.physics.mechanics import (AbstractMaterial, ActiveStress, CavityVolume, HyperelasticForm, PressureLoad,
+                                        TimeScheme, TissueSupport)
 from gpuSolve.physics.nonlinearPhysics import NonlinearPhysics
 
 
@@ -75,6 +75,7 @@ class ElasticitySolver(NonlinearPhysics):
         self._Form : HyperelasticForm     = None
         self._pressures : list            = []
         self._supports : list             = []
+        self._cavities : list             = []
         self._Scheme : TimeScheme         = None
         self._time : float                = 0.0
         self._load : float                = 0.0
@@ -106,6 +107,25 @@ class ElasticitySolver(NonlinearPhysics):
         self._pressures.append((select, load))
         self._ready_for_run = False
         return(load)
+
+    def add_cavity(self, select, pressure: float = 0.0, config: dict = None) -> CavityVolume:
+        """ add_cavity(select,pressure,config) adds a cavity whose lining is the facets chosen
+            by select, closed at its openings, with a pressure that does the work pressure
+            dV. config goes to CavityVolume. Returns the CavityVolume """
+        cavity = CavityVolume(select, config)
+        cavity.set_pressure(pressure)
+        self._cavities.append(cavity)
+        self._ready_for_run = False
+        return(cavity)
+
+    def cavities(self) -> list:
+        """ cavities() returns the CavityVolume of add_cavity """
+        return(self._cavities)
+
+    def cavity_volumes(self) -> np.ndarray:
+        """ cavity_volumes() returns the volume of every cavity at the present solution """
+        self._require_ready()
+        return(np.array([cavity.volume(self.displacement()) for cavity in self._cavities]))
 
     def add_support(self, select, config: dict) -> TissueSupport:
         """ add_support(select,config) puts a viscoelastic tissue on the facets chosen by
@@ -140,6 +160,11 @@ class ElasticitySolver(NonlinearPhysics):
         self._Assembler = NonlinearAssembler(self._spaces, self._Form, {'quad_degree': self._quad_degree, 'batch_mb': self._batch_mb})
         for select, form in self._pressures + self._supports:
             self._Assembler.add_boundary_form(form, select)
+        for cavity in self._cavities:
+            cavity.setup(self._spaces[0])
+            self._Assembler.add_boundary_form(cavity.lining_load(), cavity.select())
+            if cavity.openings() > 0:
+                self._Assembler.add_global_term(cavity.cap_residual, cavity.cap_jacobian)
         self._set_load(self._load)
 
     def _new_preconditioner(self, fixed: np.ndarray) -> AbstractPrecond:
@@ -176,6 +201,8 @@ class ElasticitySolver(NonlinearPhysics):
         self._Form.set_load(load)
         for _, pressure in self._pressures:
             pressure.set_load(load)
+        for cavity in self._cavities:
+            cavity.set_load(load)
 
     def _guess(self, dofs: np.ndarray, values: np.ndarray) -> tf.Tensor:
         """ initial guess with the new imposed displacements. Written in the nodes of

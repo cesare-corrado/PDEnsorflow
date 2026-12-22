@@ -6,6 +6,7 @@
     Copyright 2022-2023 Cesare Corrado (c.corrado@imperial.ac.uk)
 """
 import numpy as np
+import scipy.sparse as sp
 import tensorflow as tf
 from tensorflow.python.ops.linalg.sparse.sparse_csr_matrix_ops import CSRSparseMatrix
 from gpuSolve.matrices.abstractForm import AbstractForm
@@ -66,6 +67,8 @@ class NonlinearAssembler:
         # the integrals to add: the form on all the elements, then the boundary
         # forms, whose facets are grouped by their place in the element
         self._groups : list          = []
+        # functions of U added to the residual, and their derivatives, see add_global_term
+        self._global_terms : list    = []
         self.__setup_geometry()
 
     # ---- set-up (host) ------------------------------------------------------
@@ -174,6 +177,34 @@ class NonlinearAssembler:
                                                  {'normal': -grad / length}))
         # the pattern may gain a block
         self._pattern = None
+
+    def add_global_term(self, term, jacobian=None):
+        """ add_global_term(term,jacobian) adds term(U), an array of shape (n,1) with n up
+            to size(), to the first n rows of the residual: a force that joins the unknowns
+            of many elements, e.g. a cavity pressure on the cap of an opening. jacobian(U),
+            a scipy sparse matrix (n,n) or None, is its derivative: it is not in the
+            pattern of the Jacobian but in extra_jacobian. """
+        self._global_terms.append((term, jacobian))
+
+    def extra_jacobian(self, U: tf.Tensor) -> tf.sparse.SparseTensor:
+        """ extra_jacobian(U) returns the derivative of the global terms, shape (size,size),
+            with the rows and the columns of the fixed unknowns empty; None without one """
+        parts = [jacobian(U) for _, jacobian in self._global_terms if jacobian is not None]
+        parts = [part for part in parts if part is not None]
+        if len(parts) == 0:
+            return(None)
+        total = sp.csr_matrix((self.size(), self.size()))
+        for part in parts:
+            part = sp.csr_matrix(part)
+            part.resize((self.size(), self.size()))
+            total = total + part
+        if self._fixed is not None:
+            free  = sp.diags(self._free_mask.numpy()[:, 0])
+            total = free @ total @ free
+        total = total.tocoo()
+        total.eliminate_zeros()
+        return(tf.sparse.reorder(tf.sparse.SparseTensor(np.stack([total.row, total.col], axis=1).astype(np.int64),
+                                                        tf.constant(total.data, dtype=self._dtype), (self.size(), self.size()))))
 
     def __setup_pattern(self, blocks: list):
         """ for every block: the node pairs, and the one of every element entry;
@@ -357,7 +388,11 @@ class NonlinearAssembler:
         prm  = self._parameters()
         for g, part, _ in self._batches():
             sums = self._residual_batch(g, part, U, self._old, prm[g], sums)
-        return(tf.concat([tf.reshape(s, (-1, 1)) for s in sums], axis=0))
+        R    = tf.concat([tf.reshape(s, (-1, 1)) for s in sums], axis=0)
+        for term, _ in self._global_terms:
+            extra = tf.reshape(tf.cast(term(U), self._dtype), (-1, 1))
+            R     = R + tf.pad(extra, [[0, R.shape[0] - extra.shape[0]], [0, 0]])
+        return(R)
 
     def integrate(self, function, U: tf.Tensor) -> float:
         """ integrate(function,U) returns the integral on the mesh of function(fields),
