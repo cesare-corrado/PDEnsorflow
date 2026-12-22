@@ -32,7 +32,10 @@ class ElasticitySolver(NonlinearPhysics):
         u = solver.displacement()
 
     advance(dt) goes on in time. With a density rho the solid has inertia (see TimeScheme);
-    with rho = 0, the default, every step is an equilibrium. The viscosity of the material
+    with rho = 0, the default, every step is an equilibrium. With time_scheme
+    'generalized_alpha' the equations of a step hold between its two ends (the mid-point
+    when rho_inf = 1); the displacement is that of the end, the pressure that of the time
+    where the equations hold. The viscosity of the material
     and the dashpots of add_support act in both cases. solve() finds a state of rest: it
     has none of these terms, and sets the velocity to zero.
 
@@ -56,8 +59,10 @@ class ElasticitySolver(NonlinearPhysics):
         # density at rest, and viscosity of the material
         self._rho : float            = 0.0
         self._viscosity : float      = 0.0
-        # damping of the fastest vibrations, from 0 (all) to 1 (none), see TimeScheme
+        # damping of the fastest vibrations, from 0 (all) to 1 (none), and the method in
+        # time with inertia, 'bossak' or 'generalized_alpha': see TimeScheme
         self._rho_inf : float        = 0.5
+        self._time_scheme : str      = 'bossak'
         # the first increment of the load factor, and the smallest before solve
         # gives up
         self._load_step : float      = 1.0
@@ -76,6 +81,12 @@ class ElasticitySolver(NonlinearPhysics):
         self._load_history : list         = []
         # the solution whose stretch the active tension has received
         self._settled : tf.Tensor         = None
+        # during a step of the generalized-alpha method: af, the solution and the load
+        # factor at its beginning, and the load factor at its end
+        self._alpha_step : tuple          = None
+        # tension and stretch at the end of the last step, for the generalized-alpha method:
+        # the model may have changed since (PrescribedTension.set_tension)
+        self._tension_start : tuple       = None
 
     def set_material(self, material: AbstractMaterial):
         """ set_material(material) assigns the material """
@@ -119,7 +130,7 @@ class ElasticitySolver(NonlinearPhysics):
                                                             'body_force': self._body_force, 'rho': self._rho,
                                                             'viscosity': self._viscosity, 'volume_law': self._volume_law})
         if self._Scheme is None:
-            self._Scheme = TimeScheme(self._rho > 0.0, self._rho_inf)
+            self._Scheme = TimeScheme(self._rho > 0.0, self._rho_inf, self._time_scheme)
         if self._Active is not None:
             # at rest, without calcium, until the first call of advance
             if self._settled is None:
@@ -249,16 +260,28 @@ class ElasticitySolver(NonlinearPhysics):
         tension = self._Active.Tension()
         npt     = np.asarray(self._Domain.Pts()).shape[0]
         points  = self._Assembler.interpolate(np.broadcast_to(np.asarray(0.0 if calcium is None else calcium).reshape(-1), npt))
+        between = self._Scheme.method() == 'generalized_alpha'
         if self._settled is None:
             tension.start(points, self.stretch())
+            self._tension_start = None
         elif self._settled is not self._U:
             # solve() was called in between
             tension.settle(self.stretch())
+            self._tension_start = None
         self._settled = self._U
+        if between and self._tension_start is None:
+            self._tension_start = self._tension_now()
+        start   = self._tension_start
         before  = (tension.state(), self._U, self._load)
         tension.advance(dt, points)
+        if between:
+            self._Active.set_interpolation(self._Scheme.alpha_f(), *start)
         self._Assembler.update_element_data()
-        if not self._advance_solid(dt, load):
+        done    = self._advance_solid(dt, load)
+        if between:
+            # alpha = 0 gives the tension of the end of the step, for solve
+            self._Active.set_interpolation(0.0, *start)
+        if not done:
             state, self._U, self._load = before
             tension.set_state(state)
             self._Assembler.update_element_data()
@@ -267,17 +290,53 @@ class ElasticitySolver(NonlinearPhysics):
         tension.settle(self.stretch())
         self._Assembler.update_element_data()
         self._settled = self._U
+        if between:
+            self._tension_start = self._tension_now()
         return(True)
+
+    def _tension_now(self) -> tuple:
+        """ the tension and the stretch of the present solution, at the quadrature points """
+        tension = self._Active.Tension()
+        stretch = self.stretch()
+        data    = {name: tf.constant(value, dtype=tf.float64) for name, value in tension.point_data().items()}
+        return((tension.tension(tf.constant(stretch, dtype=tf.float64), data, False)[0].numpy(), stretch))
 
     def _advance_solid(self, dt: float, load: float) -> bool:
         """ the step in time of the displacement """
+        load                = self._load if load is None else load
+        af                  = self._Scheme.alpha_f()
         rate, v0, accel, a0 = self._Scheme.start(dt, self._U)
         self._set_rates(rate, accel, [v0, a0])
-        if not self._find(self._load if load is None else load, self._time + dt):
-            return(False)
-        self._Scheme.finish(self._U)
+        if af == 0.0:
+            if not self._find(load, self._time + dt):
+                return(False)
+            self._Scheme.finish(self._U)
+        else:
+            # the unknown is w = (1 - af) u_new + af u_old, under the load factor between
+            self._alpha_step = (af, self._U, self._load, load)
+            try:
+                found = self._find((1.0 - af) * load + af * self._load, self._time + dt)
+            finally:
+                self._alpha_step = None
+            if not found:
+                return(False)
+            w       = self._U
+            # the end of the step for the displacement; the pressure is that of w
+            first   = self._spaces[0].size()
+            self._U = tf.concat([self._Scheme.finish(w)[:first], w[first:]], axis=0)
+            self._load = load
+            self._set_load(load)
         self._time += dt
         return(True)
+
+    def _imposed_values(self, time: float, factor: float) -> tuple:
+        """ the imposed unknowns and their values; during a step of the generalized-alpha
+            method those of w, for the load factor of w """
+        if self._alpha_step is None:
+            return(super()._imposed_values(time, factor))
+        af, old, old_load, _ = self._alpha_step
+        dofs, values         = super()._imposed_values(time, (factor - af * old_load) / (1.0 - af))
+        return(dofs, (1.0 - af) * values + af * old.numpy()[dofs, 0])
 
     def set_velocity(self, velocity: np.ndarray):
         """ set_velocity(velocity) sets the velocity of the nodes of space(), shape

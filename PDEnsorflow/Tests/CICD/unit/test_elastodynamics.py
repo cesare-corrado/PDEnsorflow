@@ -23,22 +23,29 @@ def _bottom(x):
     return(x[:, 1] < 1.0e-9)
 
 
+def _oscillator(method, rho_inf, dt, steps, damping, stiffness, u=0.0):
+    """a + damping v + stiffness u = 0 from u, v = 1: the displacements and the last velocity"""
+    scheme = TimeScheme(True, rho_inf, method)
+    scheme.reset(tf.constant([[1.0]], dtype=tf.float64))
+    u, path, speed = tf.constant([[u]], dtype=tf.float64), [], []
+    for _ in range(steps):
+        rate, v0, accel, a0 = scheme.start(dt, u)
+        u = scheme.finish(-(a0 + damping * v0) / (accel + damping * rate + stiffness))
+        path.append(u.numpy().item())
+        speed.append(scheme.velocity().numpy().item())
+    return(path, speed)
+
+
+@pytest.mark.parametrize('method', ['bossak', 'generalized_alpha'])
 @pytest.mark.parametrize('rho_inf', [0.0, 0.5, 1.0])
-def test_scheme_on_an_oscillator(rho_inf):
+def test_scheme_on_an_oscillator(method, rho_inf):
     """a + 0.4 v + 9 u = 0 from u = 0, v = 1: second order also for the velocity, and the
     fastest vibrations are multiplied by rho_inf at each step."""
     decay, freq = 0.2, np.sqrt(9.0 - 0.04)
 
     def run(dt, steps, damping, stiffness, u=0.0):
-        scheme = TimeScheme(True, rho_inf)
-        scheme.reset(tf.constant([[1.0]], dtype=tf.float64))
-        u, path = tf.constant([[u]], dtype=tf.float64), []
-        for _ in range(steps):
-            rate, v0, accel, a0 = scheme.start(dt, u)
-            u = -(a0 + damping * v0) / (accel + damping * rate + stiffness)
-            scheme.finish(u)
-            path.append(u.numpy().item())
-        return(path, scheme.velocity().numpy().item())
+        path, speed = _oscillator(method, rho_inf, dt, steps, damping, stiffness, u)
+        return(path, speed[-1])
     error = []
     for n in (100, 200, 400):
         path, v = run(1.0 / n, n, 0.4, 9.0)
@@ -52,6 +59,24 @@ def test_scheme_on_an_oscillator(rho_inf):
     else:
         # a double eigenvalue: the ratio tends to rho_inf slowly
         assert abs(abs(fast[-1] / fast[-2]) - rho_inf) < 0.06
+
+
+def test_generalized_alpha_damps_slow_vibrations_less():
+    """u'' + u = 0 with 10 steps per period: for the same rho_inf the method of Chung and
+    Hulbert keeps more of the amplitude than the one of Bossak, and with rho_inf = 1 both
+    keep all of it after the first step (the amplitude of the oscillator is
+    sqrt(u^2 + v^2)). The mid-point rule keeps it in the first step too."""
+    dt, steps = 2.0 * np.pi / 10.0, 200
+    loss = {}
+    for method in ('bossak', 'generalized_alpha'):
+        for rho_inf in (0.5, 1.0):
+            path, speed = _oscillator(method, rho_inf, dt, steps, 0.0, 1.0)
+            loss[method, rho_inf] = (1.0 - np.hypot(path[-1], speed[-1]) / np.hypot(path[0], speed[0]),
+                                     1.0 - np.hypot(path[0], speed[0]))
+    print(loss)
+    assert abs(loss['generalized_alpha', 1.0][0]) < 1.0e-12 and abs(loss['bossak', 1.0][0]) < 1.0e-12
+    assert abs(loss['generalized_alpha', 1.0][1]) < 1.0e-12 and loss['bossak', 1.0][1] > 0.1
+    assert 0.0 < loss['generalized_alpha', 0.5][0] < 0.6 * loss['bossak', 0.5][0]
 
 
 @pytest.mark.parametrize('dim,mixed', [(2, True), (3, False)])
@@ -88,17 +113,24 @@ def test_a_rotation_dissipates_nothing():
     assert np.abs(problem.residual((x @ R.T - x).reshape(-1, 1))).max() < 1.0e-12
 
 
-@pytest.mark.parametrize('rho_inf', [0.0, 0.5])
-def test_shear_wave_of_finite_amplitude(rho_inf):
+@pytest.mark.parametrize('method,rho_inf', [('bossak', 0.0), ('bossak', 0.5), ('generalized_alpha', 0.5),
+                                            ('generalized_alpha', 1.0)])
+def test_shear_wave_of_finite_amplitude(method, rho_inf):
     """u = A sin(pi y/2) cos(w t) along x, incompressible neo-Hooke, w = pi/2 sqrt(mu/rho):
     an exact solution for any A. The pressure is mu/3 (A pi/2 cos(pi y/2) cos(w t))^2. The
     stress P = mu (F - F^-T) has no component along x on the sides, so that they are free
-    there: nothing but the inertia moves the solid."""
+    there: nothing but the inertia moves the solid.
+    The initial displacement is not exactly incompressible on the mesh: it starts fast
+    vibrations that the mid-point rule (rho_inf = 1) does not damp. Their velocity changes
+    sign at every step, grows as dt goes down and decreases with h (measured at the node
+    of the largest error, 32 steps: 1.9e-3 with 6 elements, 6.9e-4 with 12; 9.3e-4 with 16
+    steps and 6 elements). There only the displacement is of second order."""
     mu, rho, A = 2.0, 1.5, 0.4
     k, w       = 0.5 * np.pi, 0.5 * np.pi * np.sqrt(mu / rho)
     error      = []
     for n in (8, 16, 32):
-        solver = ElasticitySolver({'kappa': None, 'rho': rho, 'rho_inf': rho_inf, 'preconditioner': 'lu'})
+        solver = ElasticitySolver({'kappa': None, 'rho': rho, 'rho_inf': rho_inf, 'time_scheme': method,
+                                   'preconditioner': 'lu'})
         solver.set_mesh(box_mesh((1, 6), (0.1, 1.0)))
         solver.set_material(NeoHooke({'mu': mu}))
         solver.impose(lambda x: np.minimum(x[:, 0], 0.1 - x[:, 0]) < 1.0e-9, 0.0, 1)
@@ -117,8 +149,9 @@ def test_shear_wave_of_finite_amplitude(rho_inf):
                       np.abs(solver.acceleration() + w**2 * np.cos(w) * exact).max(),
                       np.abs(solver.pressure() - mu / 3.0 * slope**2).max()))
     error      = np.array(error)
-    print('rho_inf', rho_inf, error, np.log2(error[:-1] / error[1:]))
-    assert np.log2(error[1:2, :2] / error[2:, :2]).min() > 1.7 and error[-1, 0] < 5.0e-3
+    print(method, 'rho_inf', rho_inf, error, np.log2(error[:-1] / error[1:]))
+    checked    = 1 if rho_inf == 1.0 else 2
+    assert np.log2(error[1:2, :checked] / error[2:, :checked]).min() > 1.7 and error[-1, 0] < 5.0e-3
 
 
 def test_block_on_a_viscoelastic_tissue():
@@ -170,14 +203,15 @@ def test_free_flight():
     np.testing.assert_allclose(solver.velocity(), np.tile([0.3, -0.2], (solver.space().nnodes(), 1)), atol=1.0e-8)
 
 
-def test_a_failed_step_changes_nothing():
+@pytest.mark.parametrize('method', ['bossak', 'generalized_alpha'])
+def test_a_failed_step_changes_nothing(method):
     """A step that cannot converge leaves displacement, load and time as they were."""
-    solver = ElasticitySolver({'rho': 1.0, 'kappa': None, 'preconditioner': 'lu', 'maxiter': 8})
+    solver = ElasticitySolver({'rho': 1.0, 'kappa': None, 'preconditioner': 'lu', 'maxiter': 8, 'time_scheme': method})
     solver.set_mesh(cube_mesh(2, 2))
     solver.set_material(NeoHooke({'mu': 5.0}))
     solver.impose(_bottom)
     load   = solver.add_pressure(lambda x: x[:, 1] > 1.0 - 1.0e-9, 0.5)
-    assert solver.advance(0.1, load=1.0)
+    assert solver.advance(0.1, load=1.0) and solver.advance(0.1)
     state  = (solver.U().numpy(), solver.velocity(), solver.time())
     load.set_pressure(1.0e7)
     assert not solver.advance(0.1)
@@ -188,6 +222,47 @@ def test_a_failed_step_changes_nothing():
     assert solver.advance(0.1)
 
 
+def _angular_momentum(solver) -> float:
+    """int rho x ^ v of a 2D solid, with its consistent mass matrix"""
+    field  = solver.space()
+    form   = HyperelasticForm(NeoHooke({'mu': 1.0}), {'rho': 1.0, 'mixed': False})
+    mass   = NonlinearAssembler([field], form)
+    form.set_rates(0.0, 1.0)
+    mass.set_old_states([np.zeros((field.size(), 1))] * 2)
+    M      = scipy_jacobian(mass, np.zeros((field.size(), 1)))
+    form.set_rates(0.0, 0.0)
+    M      = M - scipy_jacobian(mass, np.zeros((field.size(), 1)))
+    x      = field.coordinates()[:, :2] + solver.displacement()
+    p      = (M @ solver.velocity().reshape(-1, 1)).reshape(-1, 2)
+    return(float(np.sum(x[:, 0] * p[:, 1] - x[:, 1] * p[:, 0])))
+
+
+@pytest.mark.parametrize('method', ['bossak', 'generalized_alpha'])
+def test_mid_point_rule_keeps_the_angular_momentum(method):
+    """A free square that spins, and stretches as it does. With rho_inf = 1 the generalized-
+    alpha method is the mid-point rule: the angular momentum stays the same to round-off
+    (Simo and Tarnow 1992); the trapezoidal rule (Bossak, rho_inf = 1) changes it."""
+    solver = ElasticitySolver({'rho': 1.0, 'kappa': 30.0, 'rho_inf': 1.0, 'time_scheme': method,
+                               'preconditioner': 'lu', 'toll': 1.0e-13, 'toll_rel': 1.0e-12})
+    solver.set_mesh(cube_mesh(2, 3, distort=0.05))
+    solver.set_material(NeoHooke({'mu': 1.0}))
+    solver.finalize_for_run()
+    x      = solver.space().coordinates()[:, :2] - 0.5
+    solver.set_velocity(1.5 * np.stack([-x[:, 1], x[:, 0]], axis=1))
+    start  = _angular_momentum(solver)
+    change = []
+    for _ in range(8):
+        assert solver.advance(0.2)
+        change.append(abs(_angular_momentum(solver) / start - 1.0))
+    print(method, start, change)
+    if method == 'generalized_alpha':
+        assert max(change) < 1.0e-9
+    else:
+        assert max(change) > 1.0e-5
+
+
 def test_configuration_errors():
     with pytest.raises(ValueError, match='rho_inf'):
         TimeScheme(True, 1.5)
+    with pytest.raises(ValueError, match='method'):
+        TimeScheme(True, 0.5, 'newmark')
