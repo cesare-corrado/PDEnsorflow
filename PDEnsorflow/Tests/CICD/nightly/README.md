@@ -49,6 +49,14 @@ conda run -n <gpu-env> python -m pytest PDEnsorflow/Tests/CICD/unit PDEnsorflow/
   the phases of a heartbeat in their order, a constant volume while both valves stay
   closed, the ejection, and the volume change equal to the integral of the flows.
   Marked `nightly` + `gpu`.
+- `test_circadapt_reference.py` &mdash; `CircAdapt` alone for 30 beats against the
+  circulation tool of the reference simulator (same parameters, no septum, no
+  pericardium, blood conserved): left ventricle and aorta within 2-3%, right ventricle
+  within 10%. Marked `nightly`; needs no GPU (about 100 s).
+- `test_closed_loop.py` &mdash; a beat of the ventricle of the 2025 benchmark as the left
+  ventricle of `CircAdapt` (`Tests/FEM/Elasticity/closedloop.py`): the phases of a beat,
+  the volume of the cavity equal to that of the chamber of the model, the blood conserved.
+  Marked `nightly` + `gpu`.
 - `test_mms_2d_regression.py` &mdash; 2-D modified Mitchell-Schaeffer monodomain
   regression on the real `Tests/data/triangulated_square.pkl` sheet (63001 nodes,
   RCM renumbering). A planar front is launched at one edge; two tests share a

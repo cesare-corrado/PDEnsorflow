@@ -45,6 +45,10 @@ class CavityBorder:
         self._nfield = nfield
         self._rest   = np.array([cavity.volume(rest) for cavity in self._cavities])
 
+    def rest(self) -> np.ndarray:
+        """ rest() returns the volumes of the cavities at rest """
+        return(self._rest)
+
     def size(self) -> int:
         return(len(self._cavities))
 

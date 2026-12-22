@@ -1,0 +1,109 @@
+#!/usr/bin/env python
+"""
+    Unit tests of CircAdapt: the closed circulation, alone and with a cavity whose pressure
+    is given from outside.
+
+    Copyright 2022-2023 Cesare Corrado (c.corrado@imperial.ac.uk)
+"""
+import numpy as np
+import pytest
+from gpuSolve.physics.circulation import CircAdapt
+
+
+def _alone(duration: float, record: float, substep: float = 2.0e-4, impedance: bool = True) -> CircAdapt:
+    model = CircAdapt({'cavities': [], 'substep': substep, 'chamber_impedance': impedance})
+    model.advance(duration, record)
+    return(model)
+
+
+def test_the_blood_is_conserved():
+    model = CircAdapt({'cavities': [], 'substep': 2.0e-4})
+    start = model.blood_volume()
+    model.advance(300.0, 10.0)
+    history = model.history()
+    total   = history['volume'].sum(axis=1)
+    print(start, total.min(), total.max())
+    assert np.abs(total - start).max() < 1.0e-12 * start
+    # the left ventricle has filled from the atrium and begun to eject: the mitral and the
+    # aortic valves have opened in that order
+    mitral, aortic = history['flow'][:, 2], history['flow'][:, 0]
+    assert mitral.max() > 100.0 and aortic.max() > 100.0
+    assert np.flatnonzero(mitral > 1.0)[0] < np.flatnonzero(aortic > 1.0)[0]
+
+
+def test_the_integration_converges():
+    """Classical Runge-Kutta, but the valves open and close: the error falls more slowly
+    than at fourth order (measured: 1.5e-5, 4.9e-6, 9.9e-7 kPa)."""
+    exact  = _alone(300.0, 10.0, 2.5e-5).history()['pressure']
+    errors = [np.abs(_alone(300.0, 10.0, h).history()['pressure'] - exact).max() for h in (4.0e-4, 2.0e-4, 1.0e-4)]
+    print(errors)
+    assert errors[0] < 1.0e-4 and errors[1] < 0.5 * errors[0] and errors[2] < 0.5 * errors[1]
+
+
+def test_a_cavity_given_from_outside_follows_the_flows():
+    """The left ventricle as a cavity of a solid that has the pressure of the ventricle of
+    zero dimension: the volume of the cavity follows that of the ventricle, and the mean
+    outflow of a step is the volume lost in it. A cavity has no wave impedance: the
+    chambers of the model alone have none either."""
+    dt      = 0.5
+    alone   = _alone(250.0, dt, impedance=False)
+    history = alone.history()
+    # the pressure of the ventricle alone at the beginning
+    pressure = np.concatenate([[CircAdapt({'cavities': []})._rhs(0.0, CircAdapt({'cavities': []})._y[None, :], np.zeros((1, 0)))[1][0, 0] / 1.0e3],
+                               history['pressure'][:, 0]])
+    model    = CircAdapt({'cavities': ['LV'], 'substep': 2.0e-4, 'pressures': [pressure[0]], 'chamber_impedance': False})
+    volumes  = []
+    for n in range(history['time'].shape[0]):
+        model.begin_step(n * dt, dt)
+        before  = model.volumes()[0]
+        Q, dQ   = model.flow(np.array([pressure[n + 1]]))
+        model.finish_step(np.array([pressure[n + 1]]))
+        assert abs(before - Q[0] * dt - model.volumes()[0]) < 1.0e-9 * before
+        volumes.append(model.volumes()[0])
+    error = np.abs(np.array(volumes) - history['volume'][:, 0]).max()
+    print(error, np.ptp(history['volume'][:, 0]))
+    # the pressure of the solid is linear in a step: an error of second order in dt
+    assert error < 1.0e-3 * np.ptp(history['volume'][:, 0])
+    assert np.abs(model.history()['volume'].sum(axis=1) - alone.blood_volume()).max() < 1.0e-9 * alone.blood_volume()
+
+
+def test_the_derivative_of_the_flow():
+    model = CircAdapt({'cavities': ['LV', 'RV'], 'substep': 2.0e-4})
+    model.set_time(120.0)
+    p     = np.array([1.2, 0.4])
+    model.begin_step(120.0, 5.0)
+    Q, dQ = model.flow(p)
+    for j in range(2):
+        e     = np.zeros(2)
+        e[j]  = 1.0e-4
+        exact = (model.flow(p + e)[0] - model.flow(p - e)[0]) / 2.0e-4
+        print(dQ[:, j], exact)
+        assert np.allclose(dQ[:, j], exact, rtol=1.0e-4, atol=1.0e-6 * np.abs(dQ).max())
+    # the ventricles fill: more pressure, less inflow
+    assert dQ[0, 0] > 0.0 and dQ[1, 1] > 0.0
+
+
+def test_state_goes_back():
+    model = CircAdapt({'cavities': ['LV'], 'substep': 2.0e-4})
+    model.set_cavity_volumes([100.0e3])
+    saved = model.state()
+    model.begin_step(0.0, 5.0)
+    model.flow(np.array([1.0]))
+    model.finish_step(np.array([1.0]))
+    first = model.volumes().copy()
+    model.set_state(saved)
+    assert len(model.history()['time']) == 0
+    model.begin_step(0.0, 5.0)
+    model.finish_step(np.array([1.0]))
+    assert np.array_equal(model.volumes(), first)
+
+
+@pytest.mark.parametrize('config', [{'cavities': ['LX']}, {'cavities': ['LV', 'LV']}, {'parameters': {'heart_rate': 1.0}}])
+def test_errors(config):
+    with pytest.raises(ValueError):
+        CircAdapt(config)
+
+
+def test_advance_needs_no_cavity():
+    with pytest.raises(ValueError):
+        CircAdapt({'cavities': ['LV']}).advance(1.0)
