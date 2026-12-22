@@ -7,6 +7,7 @@ Contains:
   * MaterialProperties: a container for material properties; allows function definitions.
   * box_mesh: structured mesh of a segment, a rectangle or a box
   * EllipsoidVentricle: a left ventricle between two ellipsoids, with its fibres
+  * FourChamberBox: a block of tissue with four closed cavities, for tests of several cavities
   * FunctionSpace: elements of order 1 or 2 on a Triangulation (import it from gpuSolve.entities.functionspace)
 
 """
@@ -27,3 +28,4 @@ from gpuSolve.entities.triangulation import Triangulation
 from gpuSolve.entities.materialproperties import MaterialProperties
 from gpuSolve.entities.boxmesh import box_mesh
 from gpuSolve.entities.ellipsoidventricle import EllipsoidVentricle
+from gpuSolve.entities.fourchamberbox import FourChamberBox

@@ -125,3 +125,6 @@ Continuous finite elements of order 1 or 2 on a `Triangulation`, for a scalar or
 
 ## EllipsoidVentricle
 A left ventricle between two truncated ellipsoids. `mesh(cells)` returns the `Triangulation`, with one fibre per element; `directions(x)` gives the fibre, the normal of the wall and the third direction at any points, for the depth in the wall of the ellipsoids or for one given to it; `endocardium`, `epicardium` and `base` choose the facets of a boundary condition. Example: `Tests/FEM/Elasticity/ventricle.py`.
+
+## FourChamberBox
+A block of tissue with four closed cavities that are boxes: the two ventricles below, the two atria above, the septum between left and right, and a plate of tissue between each atrium and its ventricle in place of the valves (as in meshes of four chambers where the planes of the valves are tissue). `mesh()` returns the `Triangulation` with the regions (1 LV, 2 RV, 3 LA, 4 RA, 5 plates) and the fibres; `directions(x)` gives the fibres, around the vertical axis of each chamber, and the sheets; `lining(chamber)`, `epicardium` and `top` choose the facets. Every cavity is closed, so `add_cavity` takes `{'caps': False}`. Sizes are numbers of cells (`cell`, `wall`, `ventricle`, `atrium`); the default cavities are 96 and 48 mL. Example: `Tests/FEM/Elasticity/fourchamber.py`.

@@ -57,6 +57,11 @@ conda run -n <gpu-env> python -m pytest PDEnsorflow/Tests/CICD/unit PDEnsorflow/
   ventricle of `CircAdapt` (`Tests/FEM/Elasticity/closedloop.py`): the phases of a beat,
   the volume of the cavity equal to that of the chamber of the model, the blood conserved.
   Marked `nightly` + `gpu`.
+- `test_four_chambers.py` &mdash; a beat of the four closed cavities of `FourChamberBox` as
+  the four chambers of `CircAdapt` (`Tests/FEM/Elasticity/fourchamber.py`): the phases of
+  the left ventricle, its volume constant while its valves are closed, the right ventricle
+  ejects, the four volumes equal to those of the chambers of the model, the blood conserved,
+  and the measured volumes and pressures. About 12 minutes. Marked `nightly` + `gpu`.
 - `test_mms_2d_regression.py` &mdash; 2-D modified Mitchell-Schaeffer monodomain
   regression on the real `Tests/data/triangulated_square.pkl` sheet (63001 nodes,
   RCM renumbering). A planar front is launched at one edge; two tests share a
