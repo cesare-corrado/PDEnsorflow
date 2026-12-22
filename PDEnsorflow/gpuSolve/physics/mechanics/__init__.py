@@ -4,6 +4,8 @@ This module contains the nonlinear elasticity problem
 Contains:
   * hyperelastic_form: equilibrium of a hyperelastic solid, one field or displacement-pressure
   * pressure_load:     pressure on the deformed surface
+  * cavity_volume:     volume enclosed by a lining, closed at its openings, and the
+                       force of a cavity pressure
   * tissue_support:    springs and dashpots on the surface (Robin condition)
   * time_scheme:       velocity and acceleration, for the inertia and the viscous terms
   * neohooke, mooneyrivlin, guccione, holzapfelogden: materials
@@ -22,5 +24,6 @@ from gpuSolve.physics.mechanics.prescribed_tension import PrescribedTension
 from gpuSolve.physics.mechanics.active_stress import ActiveStress
 from gpuSolve.physics.mechanics.hyperelastic_form import HyperelasticForm
 from gpuSolve.physics.mechanics.pressure_load import PressureLoad
+from gpuSolve.physics.mechanics.cavity_volume import CavityVolume
 from gpuSolve.physics.mechanics.tissue_support import TissueSupport
 from gpuSolve.physics.mechanics.time_scheme import TimeScheme

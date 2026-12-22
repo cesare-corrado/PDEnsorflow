@@ -123,6 +123,7 @@ derivatives at the quadrature points; everything else is shared.
     * `set_fixed_dofs(dofs)`: imposed values; `reactions(U)`: the forces that hold them
     * `set_old_states(states)`: solutions at the previous time steps
     * `add_boundary_form(form, select)`: an integral on a part of the boundary
+    * `add_global_term(term, jacobian)`: a function of U added to the residual, that joins the unknowns of many elements (the force of a cavity pressure on the cap of an opening); its derivative, a SciPy matrix, comes out of `extra_jacobian(U)`, outside the pattern
     * `integrate(function, U)`: the integral of a quantity on the mesh
     * config: `quad_degree`, `dtype` (default float64), `batch_mb` (device memory of a batch of elements, default 256 MiB) or `batch` (its number of elements)
 

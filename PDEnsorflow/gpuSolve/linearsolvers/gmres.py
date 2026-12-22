@@ -69,6 +69,8 @@ class GMRES:
 
         self._A : tf.sparse.SparseTensor = None
         self._A_csr                      = None
+        # a second matrix in the products, not in the preconditioner; None without one
+        self._extra_csr                  = None
         self._RHS : tf.Variable          = None
         self._X : tf.Variable            = None
         self._niters : int               = 0
@@ -117,6 +119,12 @@ class GMRES:
         else:
             self._A     = None
             self._A_csr = Amat
+
+    def set_extra_matrix(self, extra: tf.sparse.SparseTensor):
+        """ set_extra_matrix(extra) adds a second sparse matrix to the one of the system, in
+            the products and not in the preconditioner: e.g. a derivative that has not the
+            pattern of the first. None removes it. """
+        self._extra_csr = None if extra is None else CSRSparseMatrix(tf.sparse.reorder(extra))._matrix
 
     def set_RHS(self, RHS: tf.constant):
         """ set_RHS(RHS) assigns the right-hand side of the linear problem """
@@ -205,7 +213,10 @@ class GMRES:
     # ---- solver -------------------------------------------------------------
     def _spmv(self, v: tf.Tensor) -> tf.Tensor:
         """ product of the matrix by the column vector v """
-        return(tf.raw_ops.SparseMatrixMatMul(a=self._A_csr, b=v))
+        Av = tf.raw_ops.SparseMatrixMatMul(a=self._A_csr, b=v)
+        if self._extra_csr is None:
+            return(Av)
+        return(Av + tf.raw_ops.SparseMatrixMatMul(a=self._extra_csr, b=v))
 
     def _precondition(self, v: tf.Tensor) -> tf.Tensor:
         """ M^-1 v, or v without a preconditioner """
