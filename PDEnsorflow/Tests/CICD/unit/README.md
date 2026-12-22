@@ -95,6 +95,14 @@ inflation, the volume gained equal to the integral of the inflow; an isovolumic
 contraction with both time schemes, the volume constant to 1e-9; the small ventricle as the
 left ventricle of `CircAdapt`, its volume that of the chamber of the model to 1e-8.
 
+### `test_four_chamber_box.py` &mdash; `FourChamberBox`, several cavities in one solid
+The four cavities are closed (no opening) and have the exact volumes of their boxes; the
+regions and the fibres. The four cavities joined together to a circulation whose valves stay
+closed, with only the left ventricle contracting: every volume constant to 1e-9, a pressure
+in the other three cavities through the septum and the plates, and the solid under those
+four pressures and the tension, solved without circulation, keeps the volumes at rest
+(1e-8) and the same displacement (1e-6).
+
 ### `test_ellipsoid_ventricle.py` &mdash; `EllipsoidVentricle`, fibres at the quadrature points
 Mesh, surfaces and volume of the ventricle, its directions against the derivatives of the
 parametrisation; fibres per element and per quadrature point give the same residual.
