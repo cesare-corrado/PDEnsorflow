@@ -201,6 +201,29 @@ def test_contraction_under_a_prescribed_tension(precond):
     assert max(solver.NonlinearSolver().linear_history()) <= 10
 
 
+def test_a_contraction_with_inertia_is_of_second_order():
+    """The cube with a density, under a tension that grows as sin^2, with the
+    generalized-alpha method: the tension is the one between the two ends of the step
+    (ActiveStress.set_interpolation). Measured orders, steps of 1/8, 1/16, 1/32 against
+    1/128: 1.85 and 2.04; with the tension of the end of the step 0.79 and 1.10; Bossak
+    1.70 and 1.97."""
+    nelem = cube_mesh(3, 1).Elems()['Tetras'].shape[0]
+
+    def run(steps):
+        tension = PrescribedTension(0.0, nelem)
+        solver  = _cube(tension)
+        solver._rho, solver._time_scheme = 10.0, 'generalized_alpha'
+        dt      = 1.0 / steps
+        for n in range(1, steps + 1):
+            tension.set_tension(6.0 * np.sin(0.5 * np.pi * n * dt)**2)
+            assert solver.advance(dt)
+        return(solver.displacement())
+    reference = run(64)
+    error     = [np.abs(run(steps) - reference).max() for steps in (8, 16)]
+    print(error, np.log2(error[0] / error[1]))
+    assert np.log2(error[0] / error[1]) > 1.8 and np.abs(reference).max() > 0.15
+
+
 def test_a_free_contraction_follows_the_ode():
     """The calcium, the tension and the equilibrium together, against an ODE
     solver. Measured errors of the stretch over 120 ms: 0.033, 0.0079, 0.0019 and

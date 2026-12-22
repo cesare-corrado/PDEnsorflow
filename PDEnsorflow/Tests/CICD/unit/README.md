@@ -69,14 +69,23 @@ a block in closed form, manufactured solutions with one and two fields.
 The material `HolzapfelOgden` has terms of C itself, not only of its part without change of
 volume; both volume laws are checked, on the Jacobian and on a block under pressure.
 
+### `test_active_stress.py` &mdash; `ActiveStress`, `LandTension`, `PrescribedTension`
+The tension model at rest, at full activation and against an ODE solver; the active stress
+and its tangent; contraction under a prescribed tension; with inertia and the
+generalized-alpha method, second order in time thanks to the tension between the two ends
+of the step (first order with the tension of the end).
+
 ### `test_ellipsoid_ventricle.py` &mdash; `EllipsoidVentricle`, fibres at the quadrature points
 Mesh, surfaces and volume of the ventricle, its directions against the derivatives of the
 parametrisation; fibres per element and per quadrature point give the same residual.
 
 ### `test_elastodynamics.py` &mdash; `TimeScheme`, `TissueSupport`, inertia and viscosity
-Order and damping of the scheme on an oscillator; the Jacobian; a shear wave of finite
-amplitude in an incompressible solid (exact, displacement and velocity of second order); a
-block on a viscoelastic tissue against the ODE; free flight; a failed step changes nothing.
+Order and damping of both schemes (Bossak and generalized-alpha) on an oscillator; the
+generalized-alpha method damps the slow vibrations less, and with rho_inf = 1 (mid-point
+rule) keeps the angular momentum of a free spinning square to round-off; the Jacobian; a
+shear wave of finite amplitude in an incompressible solid (exact, displacement and velocity
+of second order; only the displacement with rho_inf = 1); a block on a viscoelastic tissue
+against the ODE; free flight; a failed step changes nothing.
 
 ### `test_navierstokes.py` &mdash; `NavierStokesForm`, `SlipWall`
 Jacobian, conservation of the kinetic energy (skew form) and of the momentum

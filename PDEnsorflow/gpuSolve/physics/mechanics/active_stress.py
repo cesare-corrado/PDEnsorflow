@@ -34,6 +34,12 @@ class ActiveStress:
     fibres and sheets hold one vector per element, or one per quadrature point, shape
     (nelem,nq,3) (see quadrature_points). A dispersion of the fibres is
     not included.
+
+    set_interpolation(alpha,T0,l0) is for a configuration between two times, as in the
+    generalized-alpha method (see TimeScheme): the tension there is
+        (1 - alpha) T(l_end) + alpha T0,   l_end = (l - alpha l0) / (1 - alpha),
+    with T0 and l0 the tension and the stretch at the beginning of the step, and T the
+    model at its end. With alpha = 0 it is T(l).
     """
 
     _POWER = {'sqrt': 1, 'scaled': 2, 'constant': 0}
@@ -48,6 +54,9 @@ class ActiveStress:
                 if attribute[1:] in config.keys():
                     setattr(self, attribute, config[attribute[1:]])
         self._Tension : AbstractTension = tension
+        # alpha (nelem,1), tension and stretch (nelem,npoints) at the beginning of the
+        # step, see set_interpolation; None for the end of the step
+        self._interpolation : tuple     = None
         if self._scaling not in self._POWER:
             raise ValueError('ActiveStress: scaling is one of {}'.format(', '.join(self._POWER)))
         if self._fibres is None:
@@ -69,10 +78,22 @@ class ActiveStress:
         """ nelem() returns the number of elements """
         return(self._axes['f'].shape[0])
 
+    def set_interpolation(self, alpha: float, tension: np.ndarray, stretch: np.ndarray):
+        """ set_interpolation(alpha,tension,stretch) evaluates the tension at the time
+            t_old + (1 - alpha) dt, with the tension and the stretch at t_old, shape
+            (nelem,npoints); see the class. The assembler sees it after its
+            update_element_data """
+        if not 0.0 <= alpha < 1.0:
+            raise ValueError('ActiveStress: alpha = {}, expected a value from 0 to 1 (excluded)'.format(alpha))
+        tension = np.asarray(tension, dtype=np.float64)
+        self._interpolation = (np.full((tension.shape[0], 1), alpha), tension, np.asarray(stretch, dtype=np.float64))
+
     def element_data(self) -> dict:
         """ element_data() returns the directions and the data of the tension """
         data = {'active_' + name: axis for name, axis in self._axes.items()}
         data.update(self._Tension.point_data())
+        if self._interpolation is not None:
+            data.update(dict(zip(('active_alpha', 'active_T0', 'active_l0'), self._interpolation)))
         return(data)
 
     @staticmethod
@@ -85,7 +106,13 @@ class ActiveStress:
             second is False). The tangent is not symmetric with a tension across
             the fibres, which depends on the stretch along them. """
         lf      = self.stretch(C, data['active_f'])
-        T, dT   = self._Tension.tension(lf, data, second)
+        if 'active_alpha' in data:
+            # d/dl of (1 - alpha) T(l_end) is T'(l_end): dT does not change
+            alpha   = data['active_alpha']
+            T, dT   = self._Tension.tension((lf - alpha * data['active_l0']) / (1.0 - alpha), data, second)
+            T       = (1.0 - alpha) * T + alpha * data['active_T0']
+        else:
+            T, dT   = self._Tension.tension(lf, data, second)
         n       = self._POWER[self._scaling]
         Mf      = tf.einsum('eqA,eqB->eqAB', data['active_f'], data['active_f'])
         S, D    = 0.0, 0.0 if second else None
