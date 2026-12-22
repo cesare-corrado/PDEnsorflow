@@ -222,6 +222,10 @@ class CavityVolume:
         self._load = load
         self._Lining.set_load(load)
 
+    def load(self) -> float:
+        """ load() returns the factor that multiplies the pressure """
+        return(self._load)
+
     def lining_load(self) -> PressureLoad:
         """ lining_load() returns the PressureLoad of the cavity pressure on the lining """
         return(self._Lining)

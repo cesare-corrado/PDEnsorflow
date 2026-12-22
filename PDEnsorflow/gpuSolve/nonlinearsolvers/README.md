@@ -4,7 +4,8 @@ This sub-module of `gpuSolve` finds `U` with `F(U) = 0`. It contains:
 
 * `Newton`: the Jacobian is assembled at every iteration; quadratic convergence.
 * `Broyden`: the Jacobian is assembled once, and its inverse is corrected after every step with two vectors. More iterations, each with one residual and one linear solve with the same preconditioner. It assembles a new Jacobian when its memory is full or when it finds no descent.
-* `AbstractNonlinearSolver`: what the two share.
+* `BorderedNewton`: Newton for a problem with a few more unknowns and equations, a border (the pressures of the cavities of a solid joined to a circulation). Each iteration solves with the Jacobian of the problem alone, once for the residual and once for each unknown of the border, then a small dense system (bordering, Keller 1983). The border gives `size()`, `values()`, `set_values(lam)`, `residual(U)`, `columns(U)` (dF/dlam), `rows(U)` (dg/dU) and `diagonal(U)` (dg/dlam). Converges quadratically (border residual 2e-2, 1e-4, 3e-9, 2e-15 on the filling of a ventricle).
+* `AbstractNonlinearSolver`: what they share.
 
 The problem is any object with `residual(U)`, `jacobian_values(U)`, `pattern()`, `matrix(values)` and `size()`, such as `gpuSolve.matrices.NonlinearAssembler`. The linear solver carries its own preconditioner.
 

@@ -49,6 +49,8 @@ Usage: `python twitch.py [duration (ms)] [mechanical step (ms)]`. With the defau
 
 The result has no published value to compare with. The parts were checked separately: the tension against the reference single-cell tool (differences below 0.006 kPa for a peak of 3.2 kPa), and the coupling of tension and shortening against an ODE solver, on a cube that contracts freely.
 
+`pvloop.py`: a beat of a small ventricle (EllipsoidVentricle, 7338 unknowns) joined to an atrium at 0.3 kPa and to a three-element Windkessel through two valves that open and close, under a tension of the fibres that rises and falls in 200 ms. The cavity pressure is an unknown (`BorderedNewton`). With both time schemes: the phases in the order of a heartbeat (filling, isovolumic contraction, ejection, isovolumic relaxation, filling), 8.4% of the volume ejected, peak pressure 6.06 kPa, the volume constant to 1.3e-10 of itself while both valves stay closed, and the volume change equal to the integral of the flows to 1e-9; 4 Newton iterations per step, 128 s for 300 ms in steps of 5 ms on one GPU. Usage: `python pvloop.py [bossak|generalized_alpha] [time step (ms)] [end (ms)] [file.npz]`.
+
 `heartbeat.py`: one beat of a ventricle with inertia, viscosity and a viscoelastic support, the monoventricular problem of R. Arostica et al., "A software benchmark for cardiac elastodynamics", CMAME 435, 117485 (2025). Case 0A has the active stress alone, 0B the pressure alone, 1 both. Usage: `python heartbeat.py [case] [time step (ms)] [end (ms)] [cells on a side of the square at the apex] [rings] [layers] [file for the curves]`.
 
 **Distance (mm) of the displacement of two points from the mean of the ten groups, root mean square over the beat**

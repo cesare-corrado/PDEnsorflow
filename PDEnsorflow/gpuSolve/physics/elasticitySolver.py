@@ -11,7 +11,9 @@ from gpuSolve.linearsolvers import AbstractPrecond, AMGPrecond, BlockPrecond, LU
 from gpuSolve.matrices.nonlinearAssembler import NonlinearAssembler
 from gpuSolve.physics.mechanics import (AbstractMaterial, ActiveStress, CavityVolume, HyperelasticForm, PressureLoad,
                                         TimeScheme, TissueSupport)
+from gpuSolve.physics.circulation import AbstractCirculation, CavityBorder
 from gpuSolve.physics.nonlinearPhysics import NonlinearPhysics
+from gpuSolve.nonlinearsolvers import BorderedNewton
 
 
 class ElasticitySolver(NonlinearPhysics):
@@ -38,6 +40,10 @@ class ElasticitySolver(NonlinearPhysics):
     where the equations hold. The viscosity of the material
     and the dashpots of add_support act in both cases. solve() finds a state of rest: it
     has none of these terms, and sets the velocity to zero.
+
+    A circulation (set_circulation) joins the cavities of add_cavity to a model of zero
+    dimension: their pressures become unknowns, found with the displacement by
+    BorderedNewton, and the valves open and close (see CavityBorder).
 
     A contraction: advance(dt,calcium) follows the active stress in time too
         active = ActiveStress(LandTension(), {'fibres': mesh.Fibres()})
@@ -76,6 +82,8 @@ class ElasticitySolver(NonlinearPhysics):
         self._pressures : list            = []
         self._supports : list             = []
         self._cavities : list             = []
+        self._Circulation : AbstractCirculation = None
+        self._Border : CavityBorder       = None
         self._Scheme : TimeScheme         = None
         self._time : float                = 0.0
         self._load : float                = 0.0
@@ -117,6 +125,22 @@ class ElasticitySolver(NonlinearPhysics):
         self._cavities.append(cavity)
         self._ready_for_run = False
         return(cavity)
+
+    def set_circulation(self, circulation: AbstractCirculation):
+        """ set_circulation(circulation) joins the cavities, in the order of add_cavity, to
+            the circulation. The pressures of the cavities are then unknowns of advance;
+            solve keeps them as they are. The load factor multiplies them, as all the
+            loads: it must not be 0 (advance(dt,load=1) the first time). """
+        self._Circulation   = circulation
+        self._ready_for_run = False
+
+    def Circulation(self) -> AbstractCirculation:
+        """ Circulation() returns the circulation, or None """
+        return(self._Circulation)
+
+    def cavity_pressures(self) -> np.ndarray:
+        """ cavity_pressures() returns the pressure of every cavity """
+        return(np.array([cavity.pressure() for cavity in self._cavities]))
 
     def cavities(self) -> list:
         """ cavities() returns the CavityVolume of add_cavity """
@@ -166,6 +190,20 @@ class ElasticitySolver(NonlinearPhysics):
             if cavity.openings() > 0:
                 self._Assembler.add_global_term(cavity.cap_residual, cavity.cap_jacobian)
         self._set_load(self._load)
+
+    def finalize_for_run(self):
+        """ finalize_for_run() builds the spaces, the assembler and the solvers """
+        super().finalize_for_run()
+        self._Border = None
+        if self._Circulation is not None:
+            if self._nonlinear_solver != 'newton':
+                raise ValueError('ElasticitySolver: a circulation needs the Newton solver')
+            self._Border = CavityBorder(self._cavities, self._Circulation, self._Assembler.free_mask())
+            self._Border.setup(self._spaces[0].size(), np.zeros(self._spaces[0].size()))
+            solver = BorderedNewton(self._Assembler, self._LinearSolver,
+                                    {'toll': self._toll, 'toll_rel': self._toll_rel, 'linear_toll': self._linear_toll,
+                                     'maxiter': self._maxiter, 'line_search_on': 'residual', 'verbose': self._verbose})
+            self._NonlinearSolver = solver
 
     def _new_preconditioner(self, fixed: np.ndarray) -> AbstractPrecond:
         if self._preconditioner == 'lu':
@@ -329,7 +367,43 @@ class ElasticitySolver(NonlinearPhysics):
         return((tension.tension(tf.constant(stretch, dtype=tf.float64), data, False)[0].numpy(), stretch))
 
     def _advance_solid(self, dt: float, load: float) -> bool:
-        """ the step in time of the displacement """
+        """ the step in time of the displacement, with the circulation if there is one """
+        if self._Border is None:
+            return(self._advance_alone(dt, load))
+        if (self._load if load is None else load) == 0.0:
+            raise ValueError('ElasticitySolver: the load factor is 0 and multiplies the cavity pressures; give load=1 to advance')
+        circulation = self._Circulation
+        start       = (self._U, self._load, circulation.state(), self._Border.values(), self._Scheme.state())
+        self._NonlinearSolver.set_border(self._Border)
+        try:
+            # one try for each state of the valves, and one more
+            for _ in range(2**(2 * len(self._cavities)) + 1):
+                self._Border.begin_step(self._U, dt, self._Scheme.alpha_f())
+                circulation.begin_step(self._time, dt)
+                time = self._time
+                if not self._advance_alone(dt, load):
+                    break
+                pressures = self._Border.end_pressures()
+                if circulation.check(pressures):
+                    circulation.finish_step(pressures)
+                    self._Border.set_values(pressures)
+                    return(True)
+                # solve again from the beginning, with the valves that check has set
+                self._U, self._load, self._time = start[0], start[1], time
+                self._set_load(self._load)
+                self._Scheme.set_state(start[4])
+                self._Border.set_values(start[3])
+            self._U, self._load = start[0], start[1]
+            self._set_load(self._load)
+            self._Scheme.set_state(start[4])
+            circulation.set_state(start[2])
+            self._Border.set_values(start[3])
+            return(False)
+        finally:
+            self._NonlinearSolver.set_border(None)
+
+    def _advance_alone(self, dt: float, load: float) -> bool:
+        """ the step in time of the displacement, the cavity pressures being given """
         load                = self._load if load is None else load
         af                  = self._Scheme.alpha_f()
         rate, v0, accel, a0 = self._Scheme.start(dt, self._U)
