@@ -10,7 +10,7 @@
 """
 import numpy as np
 import tensorflow as tf
-from gpuSolve.physics.mechanics.abstract_material import AbstractMaterial, unit_vectors
+from gpuSolve.physics.mechanics.abstract_material import AbstractMaterial, unit_vectors, per_element
 
 
 class Guccione(AbstractMaterial):
@@ -22,7 +22,11 @@ class Guccione(AbstractMaterial):
         A(E) = bt E + (bfs - bt) (M E + E M) + (bf - 2 bfs + bt) (E : M) M
     fibres holds one vector per element, e.g. Domain().Fibres(), or one per quadrature
     point, shape (nelem,nq,3) (see quadrature_points): better where they turn fast.
+    c, bf, bt and bfs are numbers, or one value per element: the parts of a heart differ
+    in stiffness, and one material with values per element costs one evaluation where a
+    material per part (RegionMaterial) costs one per part.
     """
+    PARAMETERS = ('c', 'bf', 'bt', 'bfs')
 
     def __init__(self, config: dict = None):
         self._c : float             = 0.876
@@ -33,44 +37,62 @@ class Guccione(AbstractMaterial):
         super().__init__(config)
         if self._fibres is None:
             raise ValueError('Guccione: the fibre directions are required')
-        self._fibres = unit_vectors(self._fibres, 'Guccione')
+        self._fibres    = unit_vectors(self._fibres, 'Guccione')
+        self._cells : dict = per_element(self, self.PARAMETERS, self._fibres.shape[0], 'Guccione')
+
+    def c(self):
+        """ c() returns the stiffness c: a number or one value per element """
+        return(self._c)
 
     def element_data(self) -> dict:
-        return({'fibre': self._fibres})
+        data = {'fibre': self._fibres}
+        data.update({'guccione_' + name: value for name, value in self._cells.items()})
+        return(data)
 
-    def _operator(self, E: tf.Tensor, M: tf.Tensor) -> tf.Tensor:
+    def _value(self, data: dict, name: str, rank: int):
+        """ the parameter name: the number, or the values of the elements of the batch
+            with rank more axes of length 1 after the axis of the quadrature points """
+        if name not in self._cells:
+            return(getattr(self, '_' + name))
+        return(data['guccione_' + name][(Ellipsis,) + (None,) * rank])
+
+    def _operator(self, E: tf.Tensor, M: tf.Tensor, data: dict) -> tf.Tensor:
+        bf, bt, bfs = (self._value(data, name, 2) for name in ('bf', 'bt', 'bfs'))
         ME = tf.linalg.matmul(M, E)
         EM = tf.reduce_sum(E * M, axis=(-2, -1), keepdims=True)
-        return(self._bt * E + (self._bfs - self._bt) * (ME + tf.linalg.matrix_transpose(ME))
-               + (self._bf - 2.0 * self._bfs + self._bt) * EM * M)
+        return(bt * E + (bfs - bt) * (ME + tf.linalg.matrix_transpose(ME))
+               + (bf - 2.0 * bfs + bt) * EM * M)
 
     def _strain(self, Cbar: tf.Tensor, data: dict) -> tuple:
         eye = tf.eye(3, dtype=Cbar.dtype)
         E   = 0.5 * (Cbar - eye)
         M   = tf.einsum('eqA,eqB->eqAB', data['fibre'], data['fibre']) * tf.ones_like(E)
-        AE  = self._operator(E, M)
+        AE  = self._operator(E, M, data)
         return(M, AE, tf.reduce_sum(E * AE, axis=(-2, -1)))
 
     def energy(self, Cbar: tf.Tensor, data: dict) -> tf.Tensor:
         _, _, Q = self._strain(Cbar, data)
-        return(0.5 * self._c * (tf.exp(Q) - 1.0))
+        return(0.5 * self._value(data, 'c', 0) * (tf.exp(Q) - 1.0))
 
     def derivatives(self, Cbar: tf.Tensor, data: dict, second: bool) -> tuple:
         # 2 d/dCbar = d/dEbar
         M, AE, Q = self._strain(Cbar, data)
-        scale    = (self._c * tf.exp(Q))[..., None, None]
+        scale    = (self._value(data, 'c', 0) * tf.exp(Q))[..., None, None]
         if not second:
             return(scale * AE, None)
+        bf, bt, bfs = (self._value(data, name, 4) for name in ('bf', 'bt', 'bfs'))
         eye  = tf.eye(3, dtype=Cbar.dtype)
         unit = 0.5 * (tf.einsum('AC,BD->ABCD', eye, eye) + tf.einsum('AD,BC->ABCD', eye, eye))
         MI   = tf.einsum('eqAC,BD->eqABCD', M, eye)
         # symmetric part of M E + E M in both pairs of indices
         MI   = 0.5 * (MI + tf.transpose(MI, (0, 1, 2, 3, 5, 4)))
         MI   = MI + tf.transpose(MI, (0, 1, 3, 2, 4, 5))
-        A    = (self._bt * unit + (self._bfs - self._bt) * MI
-                + (self._bf - 2.0 * self._bfs + self._bt) * tf.einsum('eqAB,eqCD->eqABCD', M, M))
+        A    = (bt * unit + (bfs - bt) * MI
+                + (bf - 2.0 * bfs + bt) * tf.einsum('eqAB,eqCD->eqABCD', M, M))
         return(scale * AE, scale[..., None, None] * (A + 2.0 * tf.einsum('eqAB,eqCD->eqABCD', AE, AE)))
 
     def shear_modulus(self) -> float:
-        # W is c/2 A for small strains, mu E:E for an isotropic material
-        return(0.5 * self._c * max(self._bt, self._bfs, self._bf))
+        # W is c/2 A for small strains, mu E:E for an isotropic material; with values per
+        # element, the softest one, whose pressure block is the worst conditioned
+        stiff = np.maximum(np.maximum(self._bt, self._bfs), self._bf)
+        return(float(np.min(0.5 * np.asarray(self._c) * stiff)))

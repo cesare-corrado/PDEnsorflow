@@ -9,6 +9,7 @@ Contains:
   * tissue_support:    springs and dashpots on the surface (Robin condition)
   * time_scheme:       velocity and acceleration, for the inertia and the viscous terms
   * neohooke, mooneyrivlin, guccione, holzapfelogden: materials
+  * region_material:   a different material in each part of the body
   * active_stress:     stress along the fibres, with the tension of land_tension (from the
                        calcium) or prescribed_tension
 
@@ -18,6 +19,7 @@ from gpuSolve.physics.mechanics.neohooke import NeoHooke
 from gpuSolve.physics.mechanics.mooneyrivlin import MooneyRivlin
 from gpuSolve.physics.mechanics.guccione import Guccione
 from gpuSolve.physics.mechanics.holzapfelogden import HolzapfelOgden
+from gpuSolve.physics.mechanics.region_material import RegionMaterial
 from gpuSolve.physics.mechanics.abstract_tension import AbstractTension
 from gpuSolve.physics.mechanics.land_tension import LandTension
 from gpuSolve.physics.mechanics.prescribed_tension import PrescribedTension
