@@ -36,6 +36,8 @@ class HyperelasticForm(AbstractForm):
     An active stress, if there is one, is added to S in both. During a step in time
     (set_rates) there are also
       * the inertia, rho a . v, with rho the density at rest;
+      * a mass damping, rho mass_damping u' . v (1/ms), the first part of the
+        damping of Rayleigh (the second, the stiffness damping, is in ElasticitySolver);
       * a viscous stress viscosity dE/dt in S, E = (F^T F - I)/2.
 
     In two dimensions the strain is plane.
@@ -47,6 +49,8 @@ class HyperelasticForm(AbstractForm):
         self._volume_law : str         = 'quadratic'
         self._rho : float              = 0.0
         self._viscosity : float        = 0.0
+        # 0 (default): no damping proportional to the mass
+        self._mass_damping : float     = 0.0
         # force per unit of reference volume, one value per component
         self._body_force : tuple       = None
         if config is not None:
@@ -150,6 +154,8 @@ class HyperelasticForm(AbstractForm):
         f0         = None if b is None else -b
         if len(old) > 0 and self._rho != 0.0:
             inertia = self._rho * (params['accel'] * u + old[1][0][0])
+            if self._mass_damping != 0.0:
+                inertia = inertia + self._rho * self._mass_damping * (params['rate'] * u + old[0][0][0])
             f0     = inertia if f0 is None else f0 + inertia
         out        = {0: (f0, P[..., :dim, :dim])}
         if self._mixed:
@@ -193,7 +199,8 @@ class HyperelasticForm(AbstractForm):
                                                        + tf.einsum('eqik,JL->eqiJkL', FG, tf.eye(dim, dtype=du.dtype)))
         c00           = None
         if len(old) > 0 and self._rho != 0.0:
-            c00       = self._rho * params['accel'] * tf.eye(dim, dtype=du.dtype) * tf.ones_like(J)[..., None, None]
+            factor    = params['accel'] + self._mass_damping * params['rate']
+            c00       = self._rho * factor * tf.eye(dim, dtype=du.dtype) * tf.ones_like(J)[..., None, None]
         out           = {(0, 0): (c00, None, None, c11)}
         if self._mixed:
             # J F^-T, the derivative of J

@@ -37,8 +37,9 @@ class ElasticitySolver(NonlinearPhysics):
     with rho = 0, the default, every step is an equilibrium. With time_scheme
     'generalized_alpha' the equations of a step hold between its two ends (the mid-point
     when rho_inf = 1); the displacement is that of the end, the pressure that of the time
-    where the equations hold. The viscosity of the material
-    and the dashpots of add_support act in both cases. solve() finds a state of rest: it
+    where the equations hold. The viscosity of the material, the damping of Rayleigh
+    (mass_damping rho M + stiffness_damping K, with K the stiffness of the volume at the
+    beginning of the step) and the dashpots of add_support act in both cases. solve() finds a state of rest: it
     has none of these terms, and sets the velocity to zero.
 
     A circulation (set_circulation) joins the cavities of add_cavity to a model of zero
@@ -65,6 +66,10 @@ class ElasticitySolver(NonlinearPhysics):
         # density at rest, and viscosity of the material
         self._rho : float            = 0.0
         self._viscosity : float      = 0.0
+        # damping of Rayleigh, C = mass_damping rho M + stiffness_damping K (1/ms and ms):
+        # 0 (default) for none of them, which leaves the previous numerics unchanged
+        self._mass_damping : float   = 0.0
+        self._stiffness_damping : float = 0.0
         # damping of the fastest vibrations, from 0 (all) to 1 (none), and the method in
         # time with inertia, 'bossak' or 'generalized_alpha': see TimeScheme
         self._rho_inf : float        = 0.5
@@ -96,6 +101,8 @@ class ElasticitySolver(NonlinearPhysics):
         # tension and stretch at the end of the last step, for the generalized-alpha method:
         # the model may have changed since (PrescribedTension.set_tension)
         self._tension_start : tuple       = None
+        # during a step with stiffness damping: K at its beginning (CSR), rate and v0
+        self._damping : tuple             = None
 
     def set_material(self, material: AbstractMaterial):
         """ set_material(material) assigns the material """
@@ -172,7 +179,8 @@ class ElasticitySolver(NonlinearPhysics):
             self._spaces.append(FunctionSpace(self._Domain, {'order': 1}))
         self._Form      = HyperelasticForm(self._Material, {'kappa': self._kappa, 'mixed': self._mixed,
                                                             'body_force': self._body_force, 'rho': self._rho,
-                                                            'viscosity': self._viscosity, 'volume_law': self._volume_law})
+                                                            'viscosity': self._viscosity, 'volume_law': self._volume_law,
+                                                            'mass_damping': self._mass_damping})
         if self._Scheme is None:
             self._Scheme = TimeScheme(self._rho > 0.0, self._rho_inf, self._time_scheme)
         if self._Active is not None:
@@ -189,7 +197,35 @@ class ElasticitySolver(NonlinearPhysics):
             self._Assembler.add_boundary_form(cavity.lining_load(), cavity.select())
             if cavity.openings() > 0:
                 self._Assembler.add_global_term(cavity.cap_residual, cavity.cap_jacobian)
+        if self._stiffness_damping != 0.0:
+            self._Assembler.add_global_term(self._damping_force)
         self._set_load(self._load)
+
+    def _damping_force(self, U: tf.Tensor) -> tf.Tensor:
+        """ stiffness_damping K v, with K the stiffness at the beginning of the step and v
+            the velocity of the configuration of the equations; its derivative is in the
+            Jacobian (set_jacobian_addition). Zero outside a step in time """
+        if self._damping is None:
+            return(tf.zeros((1, 1), dtype=U.dtype))
+        K, rate, v0 = self._damping
+        first       = self._spaces[0].size()
+        v           = rate * U[:first] + v0[:first]
+        return(self._stiffness_damping * tf.raw_ops.SparseMatrixMatMul(a=K, b=v)[:first])
+
+    def _begin_damping(self, rate: float, v0: tf.Tensor):
+        """ freezes the stiffness at the displacement of the beginning of the step: the
+            damping is linear in the step, and its derivative is exact. The stiffness is the
+            one of the volume, material and geometric, without the loads of the boundary """
+        if self._stiffness_damping == 0.0 or rate == 0.0:
+            return
+        values        = self._Assembler.stiffness_values(self._U)
+        K             = self._Assembler.matrix(values)
+        self._damping = (K._matrix, rate, tf.zeros_like(self._U) if v0 is None else v0)
+        self._Assembler.set_jacobian_addition(self._stiffness_damping * rate * values)
+
+    def _end_damping(self):
+        self._damping = None
+        self._Assembler.set_jacobian_addition(None)
 
     def finalize_for_run(self):
         """ finalize_for_run() builds the spaces, the assembler and the solvers """
@@ -315,7 +351,8 @@ class ElasticitySolver(NonlinearPhysics):
         """
         self._require_ready()
         if self._Active is None:
-            if self._rho == 0.0 and self._viscosity == 0.0 and not any(form.viscous() for _, form in self._supports):
+            if (self._rho == 0.0 and self._viscosity == 0.0 and self._stiffness_damping == 0.0
+                    and not any(form.viscous() for _, form in self._supports)):
                 raise ValueError('ElasticitySolver: no active stress, density or viscosity: nothing depends on the time; use solve')
             before = (self._U, self._load)
             if self._advance_solid(dt, load):
@@ -409,6 +446,14 @@ class ElasticitySolver(NonlinearPhysics):
         af                  = self._Scheme.alpha_f()
         rate, v0, accel, a0 = self._Scheme.start(dt, self._U)
         self._set_rates(rate, accel, [v0, a0])
+        self._begin_damping(rate, v0)
+        try:
+            return(self._advance_rated(dt, load, af))
+        finally:
+            self._end_damping()
+
+    def _advance_rated(self, dt: float, load: float, af: float) -> bool:
+        """ the step in time, once the rates are set """
         if af == 0.0:
             if not self._find(load, self._time + dt):
                 return(False)
