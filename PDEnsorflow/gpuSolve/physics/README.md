@@ -71,7 +71,7 @@ for calcium in trace:            # uM, one number or one value per point of the 
     solver.advance(1.0, calcium) # ms; False when there is no equilibrium
 ```
 
-* `LandTension` computes the tension (kPa) from the calcium, with the human model of Land et al. (2017). `PrescribedTension` takes a known value. Another model derives from `AbstractTension`.
+* `LandTension` computes the tension (kPa) from the calcium, with the human model of Land et al. (2017). `PrescribedTension` takes a known value. `TanhTension(nelem, {'activation': t_act, ...})` is a function of the time since the activation of each element (Niederer et al. 2011), with the parameters, the units and the defaults of the TanhStress plugin of the reference simulator; it agrees with a single cell of that plugin within 1e-5 kPa, with and without the length dependence (`ldOn`). `cycle` repeats the twitch. Another model derives from `AbstractTension`.
 * `scaling` gives the second Piola-Kirchhoff stress from the tension `T` and the stretch `l` of the fibre: `'sqrt'` (default) `T/l`, `'scaled'` `T/l^2`, `'constant'` `T`. `fractions` adds a part of the tension along the sheets and their normals. There is no fibre dispersion.
 * The tension depends on the stretch that the solver is computing. With a tension frozen during the equilibrium the contraction of a cube oscillates and fails, with steps of 2 and 0.5 ms.
 * The coupling goes one way. The deformation changes neither the conduction nor the calcium, and the calcium bound to troponin is not taken from the cell.
