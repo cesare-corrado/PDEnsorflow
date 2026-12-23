@@ -62,6 +62,8 @@ solver.advance(1.0, load=1.0)
 * Without inertia the viscous terms use the backward Euler method, of first order.
 * For an incompressible solid the iterations of GMRES grow when the shear wave crosses only a small part of an element in a step (about 180 per solve at worst, on 8 cells per side); with a finite `kappa` they do not.
 
+* Damping of Rayleigh: `'mass_damping'` (1/ms, needs `rho`) and `'stiffness_damping'` (ms) add `mass_damping rho M v + stiffness_damping K v`. K is the stiffness of the volume (material and geometric, without the loads of the boundary) at the displacement of the beginning of the step: the term is linear in a step and its derivative is exact (two Newton iterations per step on a block). Without inertia every mode then relaxes with the time constant `stiffness_damping` (checked against the backward Euler formula to 1e-6 at small strain). In the mixed formulation only the block of the displacement is used.
+
 #### Active contraction
 `set_active_stress(ActiveStress(tension, {'fibres': ...}))` adds the stress of the contracting fibres to any material, and `advance(dt, calcium)` follows it in time, with one equilibrium per step and no inertia.
 

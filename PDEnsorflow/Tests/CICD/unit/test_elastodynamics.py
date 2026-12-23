@@ -8,6 +8,7 @@ import os
 os.environ.setdefault('TF_CPP_MIN_LOG_LEVEL', '2')
 
 import numpy as np
+import scipy.sparse as sp
 import pytest
 import tensorflow as tf
 
@@ -266,3 +267,86 @@ def test_configuration_errors():
         TimeScheme(True, 1.5)
     with pytest.raises(ValueError, match='method'):
         TimeScheme(True, 0.5, 'newmark')
+
+
+@pytest.mark.parametrize('mixed', [False, True])
+def test_jacobian_with_mass_damping(mixed):
+    """The mass damping in the residual and in its derivative, against differences."""
+    dim    = 3
+    mesh   = cube_mesh(dim, 2, distort=0.03)
+    spaces = [FunctionSpace(mesh, {'order': 2, 'ncomp': dim})] + ([FunctionSpace(mesh, {'order': 1})] if mixed else [])
+    form   = HyperelasticForm(NeoHooke({'mu': 3.0}), {'kappa': 20.0, 'mixed': mixed, 'rho': 1.3, 'mass_damping': 0.9})
+    form.set_rates(5.0, 40.0)
+    problem = NonlinearAssembler(spaces, form)
+    rng    = np.random.default_rng(1)
+    U, V, v0, a0 = rng.standard_normal((4, problem.size(), 1))
+    problem.set_old_states([v0, a0])
+    U, h   = 0.02 * U, 1.0e-6
+    diff   = (problem.residual(U + h * V).numpy() - problem.residual(U - h * V).numpy()) / (2.0 * h)
+    assert np.abs(scipy_jacobian(problem, U) @ V - diff).max() < 1.0e-6 * np.abs(diff).max()
+
+
+def test_the_stiffness_of_the_damping_is_that_of_the_volume():
+    """stiffness_values: the derivative of the residual of the volume at rest, without the
+    inertia and the loads of the boundary; set_jacobian_addition adds to the Jacobian."""
+    mesh    = cube_mesh(3, 2, distort=0.03)
+    space   = FunctionSpace(mesh, {'order': 1, 'ncomp': 3})
+    form    = HyperelasticForm(NeoHooke({'mu': 3.0}), {'kappa': 20.0, 'rho': 1.3})
+    problem = NonlinearAssembler([space], form)
+    problem.add_boundary_form(TissueSupport({'normal_stiffness': 3.0}), _bottom)
+    rng     = np.random.default_rng(2)
+    U, V    = rng.standard_normal((2, problem.size(), 1))
+    U, h    = 0.02 * U, 1.0e-6
+    K       = sp.csr_matrix((problem.stiffness_values(U).numpy(), problem.pattern()), shape=(problem.size(),) * 2)
+    alone   = NonlinearAssembler([space], form)
+    diff    = (alone.residual(U + h * V).numpy() - alone.residual(U - h * V).numpy()) / (2.0 * h)
+    assert np.abs(K @ V - diff).max() < 1.0e-6 * np.abs(diff).max()
+    base    = scipy_jacobian(problem, U)
+    problem.set_jacobian_addition(0.5 * problem.stiffness_values(U))
+    np.testing.assert_allclose((scipy_jacobian(problem, U) - base).toarray(), 0.5 * K.toarray(), atol=1.0e-12)
+    problem.set_jacobian_addition(None)
+    # to round-off: on a GPU the sums of the assembly are atomic, in no fixed order
+    assert abs(scipy_jacobian(problem, U) - base).max() < 1.0e-12 * abs(base).max()
+
+
+@pytest.mark.parametrize('method', ['bossak', 'generalized_alpha'])
+def test_mass_damping_slows_a_free_flight(method):
+    """A free body in uniform motion: no elastic force, so every point follows
+    a + mass_damping v = 0 with the scheme (the oscillator above with no stiffness). The
+    stiffness damping does nothing: K v = 0 for a translation."""
+    solver = ElasticitySolver({'rho': 1.0, 'kappa': 30.0, 'mixed': False, 'order': 1, 'preconditioner': 'lu',
+                               'time_scheme': method, 'mass_damping': 0.8, 'stiffness_damping': 0.3,
+                               'toll': 1.0e-11, 'toll_rel': 0.0})
+    solver.set_mesh(cube_mesh(2, 2))
+    solver.set_material(NeoHooke({'mu': 5.0}))
+    solver.finalize_for_run()
+    v0     = np.array([0.3, -0.2])
+    solver.set_velocity(np.tile(v0, (solver.space().nnodes(), 1)))
+    path, speed = _oscillator(method, 0.5, 0.25, 4, 0.8, 0.0)
+    for _ in range(4):
+        assert solver.advance(0.25)
+    np.testing.assert_allclose(solver.displacement(), np.tile(path[-1] * v0, (solver.space().nnodes(), 1)), atol=1.0e-9)
+    np.testing.assert_allclose(solver.velocity(), np.tile(speed[-1] * v0, (solver.space().nnodes(), 1)), atol=1.0e-8)
+    assert speed[-1] < 0.5
+
+
+def test_stiffness_damping_relaxes_with_its_time_constant():
+    """Without inertia, stiffness_damping K u' + K u = f: every mode relaxes with the
+    time constant stiffness_damping, and a step of the backward Euler method multiplies
+    the distance to the equilibrium by 1 / (1 + dt / stiffness_damping). Exact for a
+    linear K; the load is small, so the rest is of the order of the strain."""
+    beta, dt = 0.4, 0.1
+    solver = ElasticitySolver({'kappa': 30.0, 'mixed': False, 'order': 1, 'preconditioner': 'lu',
+                               'stiffness_damping': beta, 'toll': 1.0e-12, 'toll_rel': 0.0})
+    solver.set_mesh(cube_mesh(3, 2, distort=0.03))
+    solver.set_material(NeoHooke({'mu': 5.0}))
+    solver.impose(lambda x: x[:, 2] < 1.0e-9)
+    solver.add_pressure(lambda x: x[:, 2] > 1.0 - 1.0e-9, 1.0e-4)
+    solver.finalize_for_run()
+    assert solver.solve(1.0)
+    final  = solver.displacement()
+    assert solver.solve(0.0)
+    for n in range(1, 6):
+        assert solver.advance(dt, load=1.0)
+        expected = final * (1.0 - (1.0 + dt / beta)**(-n))
+        np.testing.assert_allclose(solver.displacement(), expected, atol=1.0e-3 * np.abs(final).max())

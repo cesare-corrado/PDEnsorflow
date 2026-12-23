@@ -122,6 +122,10 @@ rule) keeps the angular momentum of a free spinning square to round-off; the Jac
 shear wave of finite amplitude in an incompressible solid (exact, displacement and velocity
 of second order; only the displacement with rho_inf = 1); a block on a viscoelastic tissue
 against the ODE; free flight; a failed step changes nothing.
+Damping of Rayleigh: the mass damping in the Jacobian, the stiffness of the volume against
+differences, a free flight slowed as the scalar ODE with the same scheme (a translation is
+not damped by the stiffness term), and the relaxation with the time constant
+stiffness_damping without inertia.
 
 ### `test_navierstokes.py` &mdash; `NavierStokesForm`, `SlipWall`
 Jacobian, conservation of the kinetic energy (skew form) and of the momentum

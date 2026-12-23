@@ -69,6 +69,8 @@ class NonlinearAssembler:
         self._groups : list          = []
         # functions of U added to the residual, and their derivatives, see add_global_term
         self._global_terms : list    = []
+        # entries added to the Jacobian, see set_jacobian_addition; None adds nothing
+        self._addition : tf.Tensor   = None
         self.__setup_geometry()
 
     # ---- set-up (host) ------------------------------------------------------
@@ -459,9 +461,40 @@ class NonlinearAssembler:
         values = tf.concat([tf.zeros((self._nzeros,), dtype=self._dtype)] + [tf.reshape(s, (-1,)) for s in sums.values()], axis=0)
         del sums
         values = tf.gather(values, self._order)
+        if self._addition is not None:
+            values = values + self._addition
         if self._fixed is not None:
             values = tf.tensor_scatter_nd_update(values, self._fixed_entries, self._fixed_values)
         return(values)
+
+    def stiffness_values(self, U: tf.Tensor) -> tf.Tensor:
+        """ stiffness_values(U) returns, in the order of pattern(), the entries of the
+            derivative of the residual of the form of the volume alone, at rest (no old
+            states: no inertia, no viscous term), in the block of the first field and 0
+            elsewhere; the rows and the columns of the fixed unknowns are kept. It is the
+            stiffness K(U) of a damping of Rayleigh """
+        U = tf.convert_to_tensor(U)
+        if self._pattern is None:
+            self.__setup_pattern(self._find_blocks(U))
+        block = (0, 0)
+        sums  = {b: tf.Variable(tf.zeros((p['npairs'], self._spaces[b[0]].ncomp() * self._spaces[b[1]].ncomp()), dtype=self._dtype))
+                 for b, p in self._pattern.items()}
+        prm   = self._parameters()
+        for g, part, piece in self._batches():
+            if g > 0:
+                break
+            local = self._jacobian_batch(g, part, U, [], prm[g])[block]
+            sums[block].scatter_add(tf.IndexedSlices(local, tf.constant(self._groups[g]['slots'][block][piece].ravel())))
+            del local
+        values = tf.concat([tf.zeros((self._nzeros,), dtype=self._dtype)] + [tf.reshape(s, (-1,)) for s in sums.values()], axis=0)
+        del sums
+        return(tf.gather(values, self._order))
+
+    def set_jacobian_addition(self, values: tf.Tensor):
+        """ set_jacobian_addition(values) adds values, in the order of pattern(), to the
+            entries of the Jacobian before the rows and the columns of the fixed unknowns
+            are replaced; None (default) adds nothing """
+        self._addition = None if values is None else tf.convert_to_tensor(values, dtype=self._dtype)
 
     def matrix(self, values: tf.Tensor) -> CSRSparseMatrix:
         """ matrix(values) returns the sparse matrix with the given entries, in the
