@@ -8,6 +8,16 @@ This is the sub-directory of I/O contains functions for reading data from files 
 * `StateReader`:    a class to read checkpoint (saved state) files
 * `RoeReader`:      a class to read binary ionic state files (`.roe`)
 * `LatReader`:      a class to read per-node activation time files
+* `SurfReader`:     a class to read `.surf` surface files
+
+## SurfReader
+Reads the triangles of a part of the boundary (the lining of a cavity, the
+epicardium): blocks of a count line followed by `Tr a b c` lines, 0-based node
+indices. Every block is read, and its count is checked. Quadrilaterals (`Qd`) are
+refused: the mechanics uses tetrahedra.
+
+* `read(fname)`: returns the faces, shape (n,3) of int64.
+* `faces()`, `fname()`: the result and the name of the last read.
 
 ## LatReader
 Reads a nodal vector of local activation times: the values in mesh order,

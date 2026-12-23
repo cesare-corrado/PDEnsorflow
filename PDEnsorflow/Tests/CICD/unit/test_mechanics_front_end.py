@@ -1,0 +1,331 @@
+#!/usr/bin/env python
+"""
+    Tier-1 tests of the mechanics of the parameter-file front end: SurfReader,
+    MechanicsMapper and MechanicsRunner, on a block of 2 x 1 x 1 mm written in the
+    three-file format (um).
+
+    A static run must be the problem that the solver builds from the same numbers in
+    its own units (mm), and an active run must take its activation from the monodomain
+    run of the same parameters and give the tension of TanhTension at those times.
+
+    Copyright 2022-2023 Cesare Corrado (c.corrado@imperial.ac.uk)
+"""
+import os
+os.environ.setdefault('TF_CPP_MIN_LOG_LEVEL', '2')
+
+import numpy as np
+import pytest
+
+from gpuSolve.carp_compatibility.main import main
+from gpuSolve.carp_compatibility.mechanicsmapper import face_selector
+from gpuSolve.carp_compatibility.mechanicsrunner import MechanicsRunner
+from gpuSolve.carp_compatibility.optionreader import OptionReader
+from gpuSolve.carp_compatibility.parametermapper import ParameterMapper
+from gpuSolve.entities.boxmesh import box_mesh
+from gpuSolve.entities.functionspace import FunctionSpace
+from gpuSolve.IO.readers import LatReader, SurfReader
+from gpuSolve.physics import ElasticitySolver
+from gpuSolve.physics.mechanics import ActiveStress, Guccione, NeoHooke, TanhTension
+
+SIZE = (2000.0, 1000.0, 1000.0)
+
+
+def _write_block(folder: str, halves: bool = False) -> tuple:
+    """The block as block.pts/.elem/.lon (fibres along x, tag 1, or 1 and 2 on the two
+    halves along x), with the nodes of x = 0 in block_left.vtx and the faces of x = L in
+    block_right.surf"""
+    mesh = box_mesh((4, 2, 2), SIZE)
+    pts, el = mesh.Pts(), mesh.Elems()['Tetras']
+    tags = 1 + (pts[el[:, :4]].mean(axis=1)[:, 0] > 0.5 * SIZE[0]).astype(int) if halves else np.ones(el.shape[0], dtype=int)
+    with open(os.path.join(folder, 'block.pts'), 'w') as f:
+        f.write('{}\n'.format(pts.shape[0]))
+        np.savetxt(f, pts, fmt='%.6f')
+    with open(os.path.join(folder, 'block.elem'), 'w') as f:
+        f.write('{}\n'.format(el.shape[0]))
+        np.savetxt(f, np.column_stack([el[:, :4], tags]), fmt='Tt %d %d %d %d %d')
+    with open(os.path.join(folder, 'block.lon'), 'w') as f:
+        f.write('2\n')
+        np.savetxt(f, np.tile([1.0, 0.0, 0.0, 0.0, 1.0, 0.0], (el.shape[0], 1)), fmt='%.6f')
+    left  = np.flatnonzero(pts[:, 0] < 1.0e-6)
+    with open(os.path.join(folder, 'block_left.vtx'), 'w') as f:
+        f.write('{}\nintra\n'.format(left.size))
+        np.savetxt(f, left, fmt='%d')
+    faces = FunctionSpace(mesh, {'order': 1}).boundary_facets()
+    right = faces[np.all(pts[faces][:, :, 0] > SIZE[0] - 1.0e-6, axis=1)]
+    with open(os.path.join(folder, 'block_right.surf'), 'w') as f:
+        f.write('{}\n'.format(right.shape[0]))
+        np.savetxt(f, right, fmt='Tr %d %d %d')
+    return(mesh, left, right)
+
+
+COMMON = """meshname = block
+spacedt = 4
+timedt = 4
+mechDT = 4
+mech_vol_function = 5
+num_mechanic_dbc = 1
+mechanic_dbc[0].vtx_file = block_left.vtx
+mechanic_dbc[0].apply_ux = 1
+mechanic_dbc[0].apply_uy = 1
+mechanic_dbc[0].apply_uz = 1
+newton_tol_mech = 1e-10
+newton_atol_mech = 1e-12
+krylov_tol_mech = 1e-10
+"""
+
+STATIC = COMMON + """simID = out_static
+tend = 0
+num_mregions = 1
+mregion[0].type = 2
+mregion[0].params = "kappa=200,c=10"
+num_mechanic_nbc = 1
+mechanic_nbc[0].surf_file = block_right
+mechanic_nbc[0].pressure = -2.0
+"""
+
+ACTIVE = COMMON + """simID = out_active
+dt = 25
+tend = 8
+num_phys_regions = 2
+phys_region[0].ptype = 0
+phys_region[0].num_IDs = 1
+phys_region[0].ID[0] = 1
+phys_region[1].ptype = 2
+num_imp_regions = 1
+imp_region[0].im = tenTusscherPanfilov
+imp_region[0].plugins = TanhStress
+imp_region[0].plug_param = "Tpeak=20,t_emd=0"
+num_mregions = 1
+mregion[0].type = 9
+mregion[0].params = "kappa=200,a=2.0,b_f=8,b_t=3,b_fs=4"
+num_stim = 1
+stim[0].elec.vtx_file = block_left.vtx
+stim[0].ptcl.start = 0
+stim[0].ptcl.duration = 2
+stim[0].pulse.strength = 60
+"""
+
+
+def _runner(folder: str, text: str) -> MechanicsRunner:
+    with open(os.path.join(folder, 'run.par'), 'w') as f:
+        f.write(text)
+    mapper = ParameterMapper()
+    mapper.resolve(OptionReader().read(['+F', os.path.join(folder, 'run.par')]))
+    runner = MechanicsRunner({'verbose': False})
+    runner.set_mapper(mapper)
+    return(runner)
+
+
+def _frames(fname: str, npt: int) -> np.ndarray:
+    raw = open(fname, 'rb').read()
+    assert b'type:vec3f' in raw[:1024]
+    return(np.frombuffer(raw[1024:], dtype='<f4').reshape(-1, npt, 3))
+
+
+def test_surf_reader(tmp_path):
+    fname = tmp_path / 'two.surf'
+    fname.write_text('2 lining\nTr 0 1 2\nTr 1 2 3\n1\nTr 4 5 6\n')
+    np.testing.assert_array_equal(SurfReader().read(str(fname)), [[0, 1, 2], [1, 2, 3], [4, 5, 6]])
+    fname.write_text('3\nTr 0 1 2\nTr 1 2 3\n')
+    with pytest.raises(ValueError, match='announces 3 faces and holds 2'):
+        SurfReader().read(str(fname))
+    fname.write_text('1\nQd 0 1 2 3\n')
+    with pytest.raises(ValueError, match='quadrilateral'):
+        SurfReader().read(str(fname))
+
+
+def test_a_static_run_is_the_problem_of_the_solver(tmp_path, monkeypatch):
+    """Units (um to mm), the vertex file, the surface file and the material: the same
+    displacement as the solver built by hand, to the rounding of the float32 output."""
+    monkeypatch.chdir(tmp_path)
+    mesh, left, right = _write_block(str(tmp_path))
+    with open('run.par', 'w') as f:
+        f.write(STATIC)
+    assert main(['+F', 'run.par']) == 0
+    mesh.set_Pts(mesh.Pts() * 1.0e-3)
+    solver = ElasticitySolver({'order': 1, 'mixed': False, 'kappa': 200.0, 'volume_law': 'logarithmic',
+                               'preconditioner': 'amg', 'toll': 1.0e-12, 'toll_rel': 1.0e-10, 'linear_toll': 1.0e-10})
+    solver.set_mesh(mesh)
+    solver.set_material(NeoHooke({'mu': 10.0}))
+    solver.impose(left, [0.0, 0.0, 0.0], [0, 1, 2])
+    solver.add_pressure(face_selector(mesh.Pts(), right), -2.0)
+    solver.finalize_for_run()
+    assert solver.solve(1.0)
+    u = solver.displacement() * 1.0e3
+    frames = _frames(os.path.join('out_static', 'u.igb'), u.shape[0])
+    assert frames.shape[0] == 1 and np.abs(u).max() > 100.0
+    np.testing.assert_allclose(frames[0], u, atol=1.0e-6 * np.abs(u).max())
+
+
+def test_an_active_run_takes_its_activation_from_the_monodomain(tmp_path, monkeypatch):
+    """TanhStress: the activation of each element is the mean of the first crossings of
+    -60 mV of its nodes in the monodomain run, which travel from the stimulus; the solid
+    is the one of TanhTension at those times, and shortens along its fibres."""
+    monkeypatch.chdir(tmp_path)
+    mesh, left, _ = _write_block(str(tmp_path))
+    runner = _runner(str(tmp_path), ACTIVE)
+    runner.build()
+    runner.run()
+    lat = LatReader().read(os.path.join('out_active', 'activation', 'init_acts_tanh_activation.dat'), mesh.Pts().shape[0])
+    x   = mesh.Pts()[:, 0]
+    assert lat[x < 1.0].max() < lat[x > SIZE[0] - 1.0].min()
+    elements = mesh.Elems()['Tetras'][:, :4]
+    np.testing.assert_allclose(runner.activation(), lat[elements].mean(axis=1), rtol=1.0e-12)
+
+    mesh.set_Pts(mesh.Pts() * 1.0e-3)
+    nelem  = elements.shape[0]
+    fibres = np.tile([1.0, 0.0, 0.0], (nelem, 1))
+    solver = ElasticitySolver({'order': 1, 'mixed': False, 'kappa': 200.0, 'volume_law': 'logarithmic',
+                               'preconditioner': 'amg', 'toll': 1.0e-12, 'toll_rel': 1.0e-10, 'linear_toll': 1.0e-10})
+    solver.set_mesh(mesh)
+    solver.set_material(Guccione({'c': 2.0, 'bf': 8.0, 'bt': 3.0, 'bfs': 4.0, 'fibres': fibres}))
+    solver.impose(left, [0.0, 0.0, 0.0], [0, 1, 2])
+    tension = TanhTension(nelem, {'Tpeak': 20.0, 't_emd': 0.0, 'activation': lat[elements].mean(axis=1)})
+    solver.set_active_stress(ActiveStress(tension, {'fibres': fibres}))
+    solver.finalize_for_run()
+    assert solver.solve(1.0)
+    for _ in range(2):
+        assert solver.advance(4.0, load=1.0)
+    np.testing.assert_allclose(runner.solver().displacement(), solver.displacement(), atol=1.0e-9)
+    frames = _frames(os.path.join('out_active', 'u.igb'), x.shape[0])
+    assert frames.shape[0] == 3
+    assert frames[-1][x > SIZE[0] - 1.0, 0].mean() < -10.0
+
+
+@pytest.mark.parametrize('extra,message', [
+    ('mech_finite_element = 2\n', 'mech_finite_element'),
+    ('mregion[0].type = 5\n', 'mregion.0..type = 5'),
+    ('mech_vol_function = 3\n', 'mech_vol_function'),
+    ('num_phys_regions = 1\nphys_region[0].ptype = 2\nphys_region[0].num_IDs = 1\nphys_region[0].ID[0] = 2\n',
+     'leaves out the tags .1.'),
+])
+def test_what_is_not_provided_is_refused(tmp_path, monkeypatch, extra, message):
+    monkeypatch.chdir(tmp_path)
+    _write_block(str(tmp_path))
+    runner = _runner(str(tmp_path), STATIC + extra)
+    with pytest.raises(ValueError, match=message):
+        runner.build()
+
+
+def test_two_materials_in_two_regions(tmp_path, monkeypatch):
+    """Guccione on tag 1 and neo-Hooke on tag 2 make one RegionMaterial; two bulk moduli
+    are refused, since the body has one."""
+    monkeypatch.chdir(tmp_path)
+    _write_block(str(tmp_path), halves=True)
+    two = STATIC.replace("""num_mregions = 1
+mregion[0].type = 2
+mregion[0].params = "kappa=200,c=10"
+""", """num_mregions = 2
+mregion[0].type = 9
+mregion[0].params = "kappa=200,a=2.0"
+mregion[0].ID = 1
+mregion[1].type = 2
+mregion[1].params = "kappa=200,c=10"
+mregion[1].ID = 2
+""")
+    runner = _runner(str(tmp_path), two)
+    runner.build()
+    material = runner.solver().Material()
+    assert type(material).__name__ == 'RegionMaterial'
+    np.testing.assert_array_equal(np.bincount(material.index()), [16 * 3, 16 * 3])
+    runner = _runner(str(tmp_path), two.replace('kappa=200,c=10', 'kappa=300,c=10'))
+    with pytest.raises(ValueError, match='one bulk modulus'):
+        runner.build()
+
+
+def _write_ventricle(folder: str):
+    """An ellipsoidal ventricle (mm, written in um), open at its base: its lining in
+    lv_endo.surf, the nodes of its base in lv_base.vtx"""
+    from gpuSolve.entities.ellipsoidventricle import EllipsoidVentricle
+    shape = EllipsoidVentricle()
+    mesh  = shape.mesh((2, 3, 1))
+    pts, el = mesh.Pts() * 1.0e3, mesh.Elems()['Tetras']
+    with open(os.path.join(folder, 'lv.pts'), 'w') as f:
+        f.write('{}\n'.format(pts.shape[0]))
+        np.savetxt(f, pts, fmt='%.6f')
+    with open(os.path.join(folder, 'lv.elem'), 'w') as f:
+        f.write('{}\n'.format(el.shape[0]))
+        np.savetxt(f, el, fmt='Tt %d %d %d %d %d')
+    with open(os.path.join(folder, 'lv.lon'), 'w') as f:
+        f.write('1\n')
+        np.savetxt(f, np.reshape(mesh.Fibres(), (el.shape[0], -1))[:, :3], fmt='%.6f')
+    space = FunctionSpace(mesh, {'order': 1})
+    faces = space.boundary_facets()
+    centre = mesh.Pts()[faces].mean(axis=1)
+    with open(os.path.join(folder, 'lv_endo.surf'), 'w') as f:
+        endo = faces[shape.endocardium(centre)]
+        f.write('{}\n'.format(endo.shape[0]))
+        np.savetxt(f, endo, fmt='Tr %d %d %d')
+    base = np.unique(faces[shape.base(centre)])
+    with open(os.path.join(folder, 'lv_base.vtx'), 'w') as f:
+        f.write('{}\nintra\n'.format(base.size))
+        np.savetxt(f, base, fmt='%d')
+
+
+VENTRICLE = """meshname = lv
+simID = out_lv
+tend = 0
+spacedt = 1
+mechDT = 1
+mech_vol_function = 5
+num_mregions = 1
+mregion[0].type = 2
+mregion[0].params = "kappa=100,c=10"
+num_mechanic_dbc = 1
+mechanic_dbc[0].vtx_file = lv_base.vtx
+mechanic_dbc[0].apply_ux = 1
+mechanic_dbc[0].apply_uy = 1
+mechanic_dbc[0].apply_uz = 1
+num_mechanic_nbc = 1
+mechanic_nbc[0].surf_file = lv_endo
+numSurfVols = 1
+surfVols[0].surf_file = lv_endo
+num_cavities = 1
+cavities[0].cav_type = 0
+cavities[0].cavVol = 0
+cavities[0].cavP = 0
+cavities[0].p0_cav = {}
+CVS_mode = 1
+cvs_cycle_length = 0.8
+cvs_systemic_pressure_drop = 80.0
+"""
+
+
+def test_a_cavity_and_its_circulation(tmp_path, monkeypatch):
+    """A ventricle open at its base: its lining has an opening, so it gets a cap; the
+    pressure of the beginning (mmHg in the file) inflates it, and the keys of the
+    circulation reach CircAdapt in SI units."""
+    monkeypatch.chdir(tmp_path)
+    _write_ventricle(str(tmp_path))
+    volumes = []
+    for p0 in (0.0, 8.0):
+        runner = _runner(str(tmp_path), VENTRICLE.format(p0))
+        runner.build()
+        solver = runner.solver()
+        assert solver.cavities()[0].openings() > 0
+        np.testing.assert_allclose(solver.cavity_pressures(), [p0 * 0.133322368])
+        runner.run()
+        table = np.loadtxt(os.path.join('out_lv', 'cavities.dat'), ndmin=2)
+        np.testing.assert_allclose(table[0, 1], p0, rtol=1.0e-9)
+        volumes.append(table[0, 2])
+    circulation = runner.solver().Circulation()
+    assert circulation.parameter('cycle_length') == 0.8
+    np.testing.assert_allclose(circulation.parameter('pressure_drop'), [80.0 * 133.322368, 11.250924 * 133.322368])
+    assert volumes[1] > 1.02 * volumes[0] > 0.0
+
+
+def test_the_units_of_the_solver_settings(tmp_path, monkeypatch):
+    """loadStepping -N is 2^N steps of the load; the absolute tolerance of Newton is a
+    force, N with mechanics_unit 0 (mm, MPa) and kPa um^2 with 1, mN here."""
+    from gpuSolve.carp_compatibility.mechanicsmapper import MechanicsMapper
+    monkeypatch.chdir(tmp_path)
+    _write_block(str(tmp_path))
+    tags = np.ones(96, dtype=int)
+    for extra, step, toll in (('loadStepping = -5\n', 1.0 / 32.0, 1.0e-12 * 1.0e3),
+                              ('mechanics_unit = 1\n', None, 1.0e-12 * 1.0e-6)):
+        runner = _runner(str(tmp_path), STATIC + extra)
+        mm = MechanicsMapper(runner.mapper())
+        mm.material(tags, np.tile([1.0, 0.0, 0.0, 0.0, 1.0, 0.0], (96, 1)))
+        config = mm.solver_config(tags)
+        assert config.get('load_step') == step
+        assert abs(config['toll'] - toll) < 1.0e-6 * toll

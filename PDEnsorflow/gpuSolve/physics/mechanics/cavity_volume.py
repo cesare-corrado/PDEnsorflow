@@ -145,10 +145,22 @@ class CavityVolume:
             return(self._mean_nodes(np.array(cap, dtype=int).reshape(-1, order + 1), rows, n, starts.shape[0]))
         local  = np.array([[0, 1, 3], [1, 2, 4], [2, 0, 5]]) if order == 2 else np.array([[0, 1], [1, 2], [2, 0]])
         edges  = facets[:, local].reshape(-1, local.shape[1])
+        # each edge is run by as many facets one way as the other where the lining is
+        # closed, by one more one way on the border of an opening (that way is the
+        # border): a difference of 2 or more is a flipped facet. Counts, not one facet
+        # each way: two sheets of a real mesh may touch along an edge (4 facets)
         code   = edges[:, 0] * n + edges[:, 1]
-        if np.unique(code).shape[0] != code.shape[0]:
+        back   = edges[:, 1] * n + edges[:, 0]
+        keys, first, count = np.unique(code, return_index=True, return_counts=True)
+        where  = np.searchsorted(keys, back)
+        found  = (where < keys.shape[0]) & (keys[np.minimum(where, keys.shape[0] - 1)] == back)
+        excess = count[np.searchsorted(keys, code)] - np.where(found, count[np.minimum(where, keys.shape[0] - 1)], 0)
+        if np.any(excess > 1):
             raise ValueError('CavityVolume: the facets of the lining do not have one orientation')
-        open_  = edges[~np.isin(code, edges[:, 1] * n + edges[:, 0])]
+        # one border edge for each edge run once more one way
+        border = np.zeros(code.shape[0], dtype=bool)
+        border[first[excess[first] == 1]] = True
+        open_  = edges[border]
         if open_.shape[0] == 0:
             return(np.zeros((0, facets.shape[1]), dtype=int), sp.csr_matrix((0, n)), 0)
         ring   = np.unique(open_[:, :2])

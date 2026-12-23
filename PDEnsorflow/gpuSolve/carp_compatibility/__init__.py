@@ -8,6 +8,8 @@ Contains:
     * OptionReader:     assembles files and flags into one ordered store
     * ParameterMapper:  turns that store into gpuSolve objects and settings
     * SimulationRunner: builds the solver, owns the time loop and the output
+    * MechanicsMapper:  the keys of the mechanics (mechanicskeys) as ElasticitySolver settings
+    * MechanicsRunner:  the mechanics of a solid (mechDT > 0), after the activation run
     * main:             the entry point of the `PDEnsorflow` executable
 """
 

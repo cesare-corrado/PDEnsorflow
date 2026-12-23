@@ -1,7 +1,8 @@
 #!/usr/bin/env python
 """
     Entry point of the `PDEnsorflow` executable: a parameter-file front end for
-    the finite-element monodomain and heat solvers.
+    the finite-element monodomain and heat solvers, and for the mechanics of a solid
+    (mechDT > 0, see MechanicsRunner).
 
         PDEnsorflow +F run.par
         PDEnsorflow +F run.par -meshname atrium -tend 500
@@ -29,6 +30,8 @@ from gpuSolve.carp_compatibility.parametermapper import IONIC_MODELS
 from gpuSolve.carp_compatibility.parametermapper import IONIC_MODEL_ALIASES
 from gpuSolve.carp_compatibility.parametermapper import IONIC_PLUGINS
 from gpuSolve.carp_compatibility.simulationrunner import SimulationRunner
+from gpuSolve.carp_compatibility.mechanicsmapper import MechanicsMapper
+from gpuSolve.carp_compatibility.mechanicsrunner import MechanicsRunner
 
 
 USAGE = """PDEnsorflow [+F file | --file file] [+Save file] [-key value] ...
@@ -113,7 +116,8 @@ def main(argv: list = None) -> int:
         return(1)
 
     print_banner()
-    runner = SimulationRunner()
+    # mechDT > 0 asks for the mechanics, which runs its own activation if it needs one
+    runner = MechanicsRunner() if MechanicsMapper(mapper).active() else SimulationRunner()
     runner.set_mapper(mapper)
     try:
         runner.build()

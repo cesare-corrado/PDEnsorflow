@@ -56,6 +56,8 @@
 """
 import re
 
+from gpuSolve.carp_compatibility.mechanicskeys import MECHANICS_REGISTRY, MECHANICS_COUNTERS, TENSION_PLUGINS
+
 from gpuSolve.ionic.mms2v import ModifiedMS2v
 from gpuSolve.ionic.ms2v import MitchellSchaeffer2v
 from gpuSolve.ionic.fenton4v import Fenton4v
@@ -85,18 +87,25 @@ ARRAY_COUNTERS = {'gregion': 'num_gregions',
                   'tsav': 'num_tsav',
                   'tsav_ext': 'num_tsav',
                   'lats': 'num_LATs'}
+# the families of the mechanics (mechanicskeys)
+ARRAY_COUNTERS.update(MECHANICS_COUNTERS)
 
 # Physics types of phys_region[].ptype (the reference's PHYSREG_* values).
 # Intracellular electrics is what this monodomain front end solves; the
 # extracellular domain only exists in a bidomain run, which it does not do;
-# the others are physics it does not provide.
+# the others are physics it does not provide. The two references number type 2
+# differently: eikonal in the one without mechanics, mechanics (and 3
+# hemodynamics) in the one with it, whose keys the mechanics reads. So 2 is the
+# solid when mechDT > 0 asks for one, and the eikonal otherwise.
 PHYSICS_REGION_TYPES = {0: 'intracellular electrics',
                         1: 'extracellular electrics',
                         2: 'eikonal',
+                        3: 'hemodynamics',
                         5: 'Laplace',
                         6: 'EMI'}
 PHYSREG_INTRA_ELEC : int = 0
 PHYSREG_EXTRA_ELEC : int = 1
+PHYSREG_MECHANICS : int = 2
 
 # The format accepts at most this many save times.
 MAX_SAVE_TIMES : int = 50
@@ -384,6 +393,9 @@ REGISTRY = {
     'meshformat':                   ('int',   0,         False),
 }
 
+# the keys of the mechanics, with their own defaults and units (mechanicskeys)
+REGISTRY.update(MECHANICS_REGISTRY)
+
 # Keys of the legacy stimulus family that openCARP reads with the same meaning
 # as a stim[] key, by the stim[] key they are translated onto.
 LEGACY_STIM_KEYS = {'name': 'name',
@@ -576,6 +588,15 @@ class ParameterMapper:
             (a restart that overwrites an existing output file)
         """
         self.__notes.append(note)
+
+    def assigned(self) -> list:
+        """ assigned() returns the keys that the parameters assign, in their order """
+        return(list(self.__store.keys()))
+
+    def store(self) -> dict:
+        """ store() returns a copy of the resolved parameters, {key: text}: what a run
+            built from these parameters (e.g. the activation of a mechanics run) starts from """
+        return(dict(self.__store))
 
     def count(self, prefix: str) -> int:
         """ count(prefix) returns the number of entries of an indexed family
@@ -1001,6 +1022,9 @@ class ParameterMapper:
             if ptype == PHYSREG_INTRA_ELEC:
                 found = True
                 tags |= set(int(tag) for tag in self.region_tags('phys_region', index))
+            elif ptype == PHYSREG_MECHANICS and self.value('mechDT') > 0.0:
+                # the solid, solved by MechanicsRunner
+                continue
             elif ptype == PHYSREG_EXTRA_ELEC:
                 self.__note_once('phys_region[{}] ("{}") is an extracellular region: it is ignored, '
                                  'because it needs a bidomain run and gpuSolve solves the '
@@ -1147,10 +1171,11 @@ class ParameterMapper:
         text  = self.value('imp_region[{}].plugins'.format(index))
         names = [name.strip() for name in text.split(PLUGIN_LIST_SEPARATOR) if len(name.strip()) > 0]
         for name in names:
-            if name not in IONIC_PLUGINS:
+            if name not in IONIC_PLUGINS and name not in TENSION_PLUGINS:
                 raise ValueError('imp_region[{}].plugins: unknown plugin "{}"; this front end '
                                  'provides {}'.format(index, name,
-                                                      ', '.join(sorted(IONIC_PLUGINS.keys()))))
+                                                      ', '.join(sorted(list(IONIC_PLUGINS.keys())
+                                                                       + list(TENSION_PLUGINS.keys())))))
         repeated = sorted(set(name for name in names if names.count(name) > 1))
         if len(repeated) > 0:
             raise ValueError('imp_region[{}].plugins lists {} more than once. The reference '
@@ -1205,6 +1230,9 @@ class ParameterMapper:
         classes : list = []
         for index in range(self.count('imp_region')):
             for name in self.region_plugins(index):
+                # a tension is not a current: MechanicsRunner reads it
+                if name in TENSION_PLUGINS:
+                    continue
                 if IONIC_PLUGINS[name] not in classes:
                     classes.append(IONIC_PLUGINS[name])
         if len(classes) > 0 and len(self.ionic_model_name()) == 0:
@@ -1236,6 +1264,8 @@ class ParameterMapper:
                                      index, len(lists), len(names), '' if len(names) == 1 else 's'))
             per_region[index] = {}
             for iplug, name in enumerate(names):
+                if name in TENSION_PLUGINS:
+                    continue
                 text_i = lists[iplug] if iplug < len(lists) else ''
                 per_region[index][IONIC_PLUGINS[name].__name__] = parse_im_param(text_i, {})
         maps : dict = {}

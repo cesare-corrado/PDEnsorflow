@@ -104,6 +104,10 @@ class ElasticitySolver(NonlinearPhysics):
         # during a step with stiffness damping: K at its beginning (CSR), rate and v0
         self._damping : tuple             = None
 
+    def Material(self) -> AbstractMaterial:
+        """ Material() returns the material """
+        return(self._Material)
+
     def set_material(self, material: AbstractMaterial):
         """ set_material(material) assigns the material """
         self._Material      = material

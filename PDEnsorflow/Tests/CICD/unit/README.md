@@ -585,6 +585,15 @@ A **pure-diffusion run** (no cell model) must stay finite: it starts from
 `U = 0` with nothing driving it, so its output must stay exactly 0 rather than
 turning into NaN on the first step.
 
+### `test_mechanics_front_end.py` &mdash; `SurfReader`, `MechanicsMapper`, `MechanicsRunner`
+On a block written in the three-file format (um): a static run equal to the solver built
+by hand in mm (to the float32 rounding of `u.igb`); an active run whose activation is the
+monodomain crossing of -60 mV (it travels from the stimulus, and each element has the
+mean of its nodes) and whose solid is the one of `TanhTension` at those times; two laws in
+two regions (`RegionMaterial`, one bulk modulus); a ventricle open at its base, capped,
+inflated by its `p0_cav`, with the `cvs_*` keys in CircAdapt; what is not provided is
+refused.
+
 ### `test_ttp_per_node.py` &mdash; per-node ten Tusscher-Panfilov parameters
 * **per-node conductances** &mdash; `GNa`, `GKr`, `GKs` set as `(n, 1)` columns
   reach `differentiate()` as `(n,)` vectors (no `(n, n)` broadcast), and each
@@ -635,7 +644,9 @@ myocardium-only mesh gives the same potential as without the keys, bit for bit;
 a tag outside every intracellular region, or an element without a fibre
 direction under the fibre rule, is bath and is refused (it needs a bidomain
 run). An extracellular region (`ptype 1`) is noted and ignored; eikonal, EMI,
-an unknown type, and physics regions with none intracellular are refused.
+hemodynamics (`ptype 3`), an unknown type, and physics regions with none
+intracellular are refused. Type 2 is the eikonal without mechanics and the solid
+with it (`mechDT > 0`), as the two references number it.
 
 ### `test_roe_state.py` &mdash; the reference's binary state files in a run
 The paced cable in two ionic regions (tag 2 on its second half), saving with the
