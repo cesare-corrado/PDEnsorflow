@@ -101,6 +101,22 @@ def sym_inverse(C: tf.Tensor, J: tf.Tensor) -> tf.Tensor:
     return(cof / (J * J)[..., None, None])
 
 
+def per_element(material, names: tuple, nelem: int, owner: str) -> dict:
+    """ per_element(material,names,nelem,owner) returns, for each parameter of names that
+        material holds as an array rather than a number, its values shape (nelem,1): one
+        per element, with an axis for the quadrature points """
+    cells = {}
+    for name in names:
+        value = getattr(material, '_' + name)
+        if np.ndim(value) == 0:
+            continue
+        value = np.asarray(value, dtype=np.float64).ravel()
+        if value.shape[0] != nelem:
+            raise ValueError('{}: {} has {} values for {} elements'.format(owner, name, value.shape[0], nelem))
+        cells[name] = value[:, None]
+    return(cells)
+
+
 def unit_vectors(v: np.ndarray, owner: str) -> np.ndarray:
     """ unit_vectors(v,owner) returns directions of length 1, shape (nelem,1,3) for one
         vector per element and (nelem,nq,3) for one per quadrature point """

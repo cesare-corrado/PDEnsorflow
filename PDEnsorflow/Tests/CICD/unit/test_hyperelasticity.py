@@ -16,20 +16,34 @@ from nonlinear_helpers import cube_mesh, newton_order, scipy_jacobian
 from gpuSolve.entities.functionspace import FunctionSpace
 from gpuSolve.matrices.nonlinearAssembler import NonlinearAssembler
 from gpuSolve.matrices.referenceElement import quadrature, shape_functions
-from gpuSolve.physics.mechanics import Guccione, HolzapfelOgden, HyperelasticForm, MooneyRivlin, NeoHooke, PressureLoad
+from gpuSolve.physics.mechanics import (Guccione, HolzapfelOgden, HyperelasticForm, MooneyRivlin, NeoHooke, PressureLoad,
+                                       RegionMaterial)
 
 
 def _material(name: str, nelem: int):
     if name == 'guccione':
         fibres = np.random.default_rng(7).standard_normal((nelem, 3))
         return(Guccione({'c': 2.0, 'bf': 8.0, 'bt': 2.0, 'bfs': 4.0, 'fibres': fibres}))
+    if name == 'guccione_cells':
+        rng    = np.random.default_rng(7)
+        fibres = rng.standard_normal((nelem, 3))
+        return(Guccione({'c': rng.uniform(1.0, 3.0, nelem), 'bf': rng.uniform(6.0, 10.0, nelem), 'bt': 2.0, 'bfs': 4.0,
+                         'fibres': fibres}))
+    if name == 'neohooke_cells':
+        return(NeoHooke({'mu': np.random.default_rng(7).uniform(1.0, 5.0, nelem)}))
+    if name == 'region':
+        # the volume energy of Holzapfel-Ogden goes through the mask too
+        index = np.arange(nelem) % 3
+        return(RegionMaterial({'materials': [_material('guccione_cells', nelem), NeoHooke({'mu': 3.0}),
+                                             _material('holzapfel', nelem)], 'index': index}))
     if name.startswith('holzapfel'):
         fibres, sheets = np.random.default_rng(7).standard_normal((2, nelem, 3))
         return(HolzapfelOgden({'fibres': fibres, 'sheets': sheets, 'switch': 20.0 if name == 'holzapfel' else None}))
     return({'neohooke': NeoHooke({'mu': 3.0}), 'mooney': MooneyRivlin({'c1': 1.2, 'c2': 0.7})}[name])
 
 
-MATERIALS = ['neohooke', 'mooney', 'guccione', 'holzapfel', 'holzapfel_step']
+MATERIALS = ['neohooke', 'mooney', 'guccione', 'holzapfel', 'holzapfel_step', 'guccione_cells', 'neohooke_cells',
+             'region']
 
 
 @pytest.mark.parametrize('name', MATERIALS)
@@ -73,6 +87,71 @@ def test_guccione_in_the_fibre_frame():
            + 8.0 * (L[..., 0, 1]**2 + L[..., 0, 2]**2))
     W   = mat.energy(tf.constant(2.0 * E + np.eye(3)), {'fibre': tf.constant(mat.element_data()['fibre'])})
     np.testing.assert_allclose(W, np.exp(Q) - 1.0, rtol=1.0e-12)
+
+
+def _stress(mat, C, J):
+    data = {k: tf.constant(v) for k, v in mat.element_data().items()}
+    return(mat.energy(J[..., None, None]**(-2.0 / 3.0) * C, data), *mat.stress(C, J, data, True)[1:])
+
+
+def _strains(nelem):
+    F = tf.constant(np.eye(3) + 0.25 * np.random.default_rng(1).uniform(-1, 1, (nelem, 2, 3, 3)))
+    return(tf.linalg.matmul(F, F, transpose_a=True), tf.linalg.det(F))
+
+
+def test_values_per_element_are_those_of_each_element():
+    """Guccione and NeoHooke with one value per element against the same material with
+    the number of each element."""
+    nelem = 5
+    C, J  = _strains(nelem)
+    for mat in (_material('guccione_cells', nelem), _material('neohooke_cells', nelem)):
+        W, S, D = _stress(mat, C, J)
+        for e in range(nelem):
+            if isinstance(mat, Guccione):
+                one = Guccione({'c': mat.c()[e], 'bf': mat._bf[e], 'bt': 2.0, 'bfs': 4.0, 'fibres': mat.element_data()['fibre'][e:e + 1]})
+            else:
+                one = NeoHooke({'mu': mat.mu()[e]})
+            W1, S1, D1 = _stress(one, C[e:e + 1], J[e:e + 1])
+            np.testing.assert_allclose(W[e:e + 1], W1, rtol=1.0e-13)
+            np.testing.assert_allclose(S[e:e + 1], S1, rtol=1.0e-13, atol=1.0e-13 * np.abs(S1).max())
+            if D1 is not None:
+                np.testing.assert_allclose(D[e:e + 1], D1, rtol=1.0e-13, atol=1.0e-13 * np.abs(D1).max())
+        assert mat.shear_modulus() > 0.0
+
+
+def test_a_region_material_is_the_material_of_each_element():
+    nelem  = 6
+    C, J   = _strains(nelem)
+    region = _material('region', nelem)
+    W, S, D = _stress(region, C, J)
+    for k, mat in enumerate(region.materials()):
+        mine = region.index() == k
+        Wk, Sk, Dk = _stress(mat, C, J)
+        np.testing.assert_allclose(W.numpy()[mine], Wk.numpy()[mine], rtol=1.0e-13)
+        np.testing.assert_allclose(S.numpy()[mine], Sk.numpy()[mine], rtol=1.0e-13, atol=1.0e-14)
+        if Dk is not None:
+            np.testing.assert_allclose(D.numpy()[mine], Dk.numpy()[mine], rtol=1.0e-13, atol=1.0e-14)
+    assert region.shear_modulus() == min(m.shear_modulus() for m in region.materials())
+
+
+def test_a_region_material_in_a_solve():
+    """A block of two halves with neo-Hooke in each, as a RegionMaterial, has the same
+    solution as one NeoHooke with the shear modulus of each element."""
+    mesh   = cube_mesh(3, 2, distort=0.03)
+    centre = mesh.Pts()[mesh.Elems()['Tetras'][:, :4]].mean(axis=1)
+    index  = (centre[:, 0] > 0.5).astype(np.int64)
+    mu     = np.where(index == 1, 6.0, 2.0)
+    fields = []
+    for mat in (RegionMaterial({'materials': [NeoHooke({'mu': 2.0}), NeoHooke({'mu': 6.0})], 'index': index}),
+                NeoHooke({'mu': mu})):
+        space   = FunctionSpace(mesh, {'order': 2, 'ncomp': 3})
+        problem = NonlinearAssembler([space], HyperelasticForm(mat, {'kappa': 50.0}))
+        problem.add_boundary_form(PressureLoad(1.5), lambda x: x[:, 0] > 1.0 - 1.0e-9)
+        problem.set_fixed_dofs(np.concatenate([space.dofs(space.boundary_nodes(lambda x, i=i: x[:, i] < 1.0e-9), i)
+                                               for i in range(3)]))
+        fields.append(_newton(problem, np.zeros((problem.size(), 1)))[0])
+    assert np.abs(fields[0]).max() > 0.05
+    np.testing.assert_allclose(fields[0], fields[1], atol=1.0e-12)
 
 
 def _problem(dim, n, name='neohooke', mixed=False, kappa=50.0, order=2, form=HyperelasticForm, distort=0.03, **kw):
@@ -253,3 +332,9 @@ def test_configuration_errors():
         HyperelasticForm(NeoHooke(), {'kappa': None})
     with pytest.raises(ValueError, match='fibre'):
         Guccione()
+    with pytest.raises(ValueError, match='values for'):
+        Guccione({'c': np.ones(3), 'fibres': np.ones((4, 3))})
+    with pytest.raises(ValueError, match='materials'):
+        RegionMaterial({'index': np.zeros(3, dtype=int)})
+    with pytest.raises(ValueError, match='between'):
+        RegionMaterial({'materials': [NeoHooke()], 'index': np.array([0, 1])})
