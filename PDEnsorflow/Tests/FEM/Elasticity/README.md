@@ -71,3 +71,17 @@ The result has no published value to compare with. The parts were checked separa
 
 * The curves of the groups and the published mesh are at https://doi.org/10.5281/zenodo.14260459; they are not in this repository. The largest displacement is about 36 mm. The meshes of the script need more cells than the last one of the table.
 * In case 0B the ventricle loses its stability at about 220 ms and moves 16 mm to one side. The problem has the symmetry of a rotation, so that the mesh chooses the side: compare on the published mesh. After that, elements at the apex are crushed (det F down to 0.07 at a quadrature point) and some steps must be shorter; the script halves a step that does not converge.
+
+## From a parameter file
+
+`parfile.py`: a block of myocardium of 4 x 1 x 1 mm, run from a `.par` file as the `PDEnsorflow` executable runs it (`PDEnsorflow +F block.par`). The script writes the mesh in the three-file format (um, fibres along x), the vertex file of the face x = 0 and `block.par` in a new folder (a temporary one unless a folder is given), then calls the front end. With `mechDT > 0` the front end first runs the monodomain (ten Tusscher-Panfilov) to get the activation time of each element, then contracts a Guccione material (`mregion` type 9, kappa 200 kPa) with the TanhStress tension (Tpeak 20 kPa). The block is held and stimulated on the face x = 0.
+
+Usage: `python parfile.py [folder] [command-line options]`; the options override `block.par`, e.g. `python parfile.py /tmp/block -tend 60`.
+
+**Shortening of the free end of the block (8 x 2 x 2 cells, CPU, 65 s)**
+
+| t (ms) | 0 | 8 | 16 | 24 | 32 | 40 |
+|---|---:|---:|---:|---:|---:|---:|
+| mean u_x of the face x = 4 mm (um) | 0.0 | -45.0 | -328.0 | -686.1 | -931.7 | -1081.2 |
+
+The activation reaches all 192 elements; Newton takes 3 or 4 iterations a step. The equality of this route with the solver built by hand is the subject of `Tests/CICD/unit/test_mechanics_front_end.py`. The script reads `u.igb` itself: its frames are `vec3f`, which `IGBReader` does not read.
