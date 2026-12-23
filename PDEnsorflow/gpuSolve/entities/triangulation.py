@@ -170,6 +170,12 @@ class Triangulation:
         """
         return(self._Pts)
 
+    def set_Pts(self, pts: np.ndarray):
+        """ set_Pts(pts) assigns the coordinates of the points, e.g. those of the same mesh
+            in other units. The contravariant basis of the old points is dropped """
+        self._Pts          = np.asarray(pts, dtype=np.float64)
+        self._contravbasis = None
+
         
     def Elems(self) -> dict:
         """ function Elems():

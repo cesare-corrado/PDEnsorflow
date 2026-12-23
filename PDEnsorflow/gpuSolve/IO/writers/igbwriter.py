@@ -29,6 +29,9 @@ class IGBWriter(BaseWriter):
         self._units_z : str        = None
         self._units_t : str        = None
         self._units   : str        = None
+        # the type of a value: 'float' (default), or 'vec3f' for three per point, e.g. a
+        # displacement, given as frames of shape (nx*3,) in the order x0 y0 z0 x1 ...
+        self._type    : str        = 'float'
         self.__fobj                = None
         self.__hwrt   : bool       = True
         self.__data   : np.ndarray = None         # used for manual operations
@@ -245,7 +248,7 @@ class IGBWriter(BaseWriter):
         # the mandatory keys followed by the optional ones that are defined
         keyvals = ['x:{}'.format(self._nx), 'y:{}'.format(self._ny),
                    'z:{}'.format(self._nz), 't:{}'.format(self._nt),
-                   'type:float', 'systeme:little_endian',
+                   'type:{}'.format(self._type), 'systeme:little_endian',
                    'org_t:{}'.format(self._org_t), 'dim_t:{}'.format(self._dim_t)]
 
         if (self._units_x is not None) and (self._units_y is not None) and (self._units_z is not None):

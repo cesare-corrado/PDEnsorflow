@@ -146,6 +146,24 @@ and as a Python script so the two can be compared, is in
 shows `imp_region[].im_sv_init` against the single-cell trajectory it comes
 from.
 
+### Mechanics
+
+`mechDT > 0` makes the same command run the mechanics of the mesh: the materials of
+`mregion[]` (neo-Hooke, type 2, and Guccione, type 9, with `mech_vol_function` 1 or
+5), the fixed nodes of `mechanic_dbc[]` (`.vtx`), the pressures and the springs of
+`mechanic_nbc[]` and `mechanic_bs[]` (`.surf`), the cavities of `cavities[]` and
+`surfVols[]` joined to CircAdapt (`CVS_mode = 1`, the `cvs_*` keys), and the active
+tension of the `TanhStress` plugin of `imp_region[].plugins`. The activation of
+that tension comes from a monodomain run of the same parameters on the elements of
+the intracellular `phys_region`, as in the reference simulator; it is written in
+`<simID>/activation`. The output is the displacement (`u.igb`, vec3f, um) and the
+pressures and the volumes of the cavities (`cavities.dat`). The element is of
+order 1 for the displacement (`mech_finite_element = 0`, P1-P0: the deformation of
+a linear tetrahedron is constant, so the pressure of order 0 adds nothing). A key
+that asks for something gpuSolve does not provide stops the run with its name.
+`phys_region[].ptype = 2` is the solid, as in the reference simulator with mechanics
+(the one without it calls type 2 the eikonal, which is what it means when `mechDT = 0`).
+
 ## Single-cell interface
 
 Installing the package also installs a `singlecell` command. It runs one cell

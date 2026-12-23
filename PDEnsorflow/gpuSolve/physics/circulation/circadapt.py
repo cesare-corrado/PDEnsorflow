@@ -149,6 +149,10 @@ class CircAdapt(AbstractCirculation):
     def ncavities(self) -> int:
         return(len(self._cavities))
 
+    def parameter(self, name: str) -> np.ndarray:
+        """ parameter(name) returns the value of a parameter of DEFAULTS in this model (SI) """
+        return(self._values[name])
+
     def cavities(self) -> list:
         """ cavities() returns the chambers that are cavities of the solid """
         return(self._cavities)

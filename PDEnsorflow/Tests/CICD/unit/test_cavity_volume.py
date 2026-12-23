@@ -150,6 +150,23 @@ def test_inflation_of_a_ventricle():
     assert inflated > found['pressure'][1] + 0.2 * (found['pressure'][1] - rest)
 
 
+def test_two_sheets_that_touch_along_an_edge():
+    """Two unit cubes that share one edge: their outer surface is closed, with an edge of
+    4 facets (two run it one way, two the other), as where two sheets of a real lining
+    touch. It needs no cap and holds the volume of both."""
+    mesh   = box_mesh((2, 2, 1), (2.0, 2.0, 1.0))
+    pts, el = mesh.Pts(), mesh.Elems()['Tetras']
+    centre = pts[el[:, :4]].mean(axis=1)
+    keep   = el[((centre[:, 0] < 1.0) & (centre[:, 1] < 1.0)) | ((centre[:, 0] > 1.0) & (centre[:, 1] > 1.0))]
+    used, local = np.unique(keep[:, :4], return_inverse=True)
+    mesh._Elems = {'Tetras': np.hstack([local.reshape(-1, 4), keep[:, 4:]])}
+    mesh.set_Pts(pts[used])
+    space  = FunctionSpace(mesh, {'order': 1, 'ncomp': 3})
+    cavity = _cavity(space, lambda x: np.ones(x.shape[0], dtype=bool), {"caps": False})
+    assert cavity.openings() == 0
+    assert abs(cavity.volume(0.0 * space.coordinates()) - 2.0) < 1.0e-13
+
+
 def test_errors():
     space = FunctionSpace(box_mesh((2, 2, 2)), {'order': 2, 'ncomp': 3})
     with pytest.raises(ValueError, match='openings'):

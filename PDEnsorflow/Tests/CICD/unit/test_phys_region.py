@@ -98,7 +98,10 @@ def test_the_intracellular_region_follows_the_reference():
 @pytest.mark.parametrize('argv,message', [
     (['-num_phys_regions', '1', '-phys_region[0].ptype', '2'], '(eikonal) is not provided'),
     (['-num_phys_regions', '1', '-phys_region[0].ptype', '6'], '(EMI) is not provided'),
-    (['-num_phys_regions', '1', '-phys_region[0].ptype', '3'], 'is not a physics type'),
+    (['-num_phys_regions', '1', '-phys_region[0].ptype', '3'], '(hemodynamics) is not provided'),
+    (['-num_phys_regions', '1', '-phys_region[0].ptype', '4'], 'is not a physics type'),
+    # type 2 is the solid only when the mechanics runs
+    (['-num_phys_regions', '2', '-phys_region[0].ptype', '0', '-phys_region[1].ptype', '2'], '(eikonal) is not provided'),
     (['-num_phys_regions', '1', '-phys_region[0].ptype', '1'], 'no phys_region is intracellular'),
 ])
 def test_physics_gpusolve_does_not_provide_is_refused(argv, message):
