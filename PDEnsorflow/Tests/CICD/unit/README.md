@@ -69,11 +69,19 @@ a block in closed form, manufactured solutions with one and two fields.
 The material `HolzapfelOgden` has terms of C itself, not only of its part without change of
 volume; both volume laws are checked, on the Jacobian and on a block under pressure.
 
+`Guccione` and `NeoHooke` with values per element, and `RegionMaterial`: against the same
+material with the number of each element, and a block of two halves solved both ways.
+
 ### `test_active_stress.py` &mdash; `ActiveStress`, `LandTension`, `PrescribedTension`
 The tension model at rest, at full activation and against an ODE solver; the active stress
 and its tangent; contraction under a prescribed tension; with inertia and the
 generalized-alpha method, second order in time thanks to the tension between the two ends
 of the step (first order with the tension of the end).
+
+### `test_tanh_tension.py` &mdash; `TanhTension`
+The tension against its formula (with and without length dependence, values per element),
+its derivative against differences, a repeated twitch, the state, and a free cube that
+shortens to the balance mu (l - 1/l^2) + T(l,t) = 0 at each time.
 
 ### `test_cavity_volume.py` &mdash; `CavityVolume`, `add_cavity`
 Volume of the ventricle and of its wall to round-off, convergence to the ellipsoid; dV/du
