@@ -91,10 +91,12 @@ pressure has no resultant and no moment; closed surface and rigid motion; inflat
 ventricle with the force on the cap.
 
 ### `test_circadapt.py` &mdash; `CircAdapt`
-The closed circulation alone conserves the blood (1e-12) and the valves open in the order
-of a beat; the integration converges with the substep; a cavity given from outside with the
+The closed circulation alone conserves the blood (1e-12) and starts as the reference's
+tool does (mitral valve closed, aortic valve open at 240-260 ms, blood back into the
+pulmonary veins when the atrium contracts); the integration converges with the substep; a cavity given from outside with the
 pressure of the chamber alone follows its volume (5e-6 of the stroke) and loses dt Q in a
-step; the derivative of the flows against central differences; `state`/`set_state`; errors.
+step; the derivative of the flows against central differences; `state`/`set_state`; errors
+(a leak area larger than its valve included).
 
 ### `test_circulation.py` &mdash; `Windkessel`, `CavityBorder`, `BorderedNewton`, `set_circulation`
 The Windkessel against an ODE solver (second order), its flow derivative against

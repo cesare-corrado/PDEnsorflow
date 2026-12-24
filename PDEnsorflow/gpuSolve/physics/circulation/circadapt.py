@@ -51,6 +51,11 @@ DEFAULTS = {
     'tube_area':          [500.0e-6, 500.0e-6, 500.0e-6, 500.0e-6],
     'tube_exponent':      [8.0, 8.0, 10.0, 10.0],
     'valve_area':         [500.0e-6, 500.0e-6, 750.0e-6, 750.0e-6, 500.0e-6, 500.0e-6],
+    # the area left to a backward flow. The four valves of the heart close (0); the
+    # venous orifices SO and PO are not valves: the reference's tool gives them an area
+    # and no leak, and its output has backward flow through them (to -212 mL/s at PO,
+    # when the atrium contracts), so their whole area is open both ways
+    'valve_leak_area':    [0.0, 0.0, 0.0, 0.0, 500.0e-6, 500.0e-6],
     'reference_flow':     85.0e-6,
     'pressure_drop':      [90.007389 * MMHG, 11.250924 * MMHG],
     'resistance_factor':  [1.0, 1.0],
@@ -73,7 +78,8 @@ class CircAdapt(AbstractCirculation):
       * tubes: pressure from the volume (eq. 22), wave impedance (eq. 24);
       * peripheral beds: q = q_ref (r dp / dp_ref)^k (eq. 52);
       * valves: inertia and Bernoulli loss (eqs. 57-63), the area of a closing valve shrinks
-        with its flow (eq. 59), no leak;
+        with its flow (eq. 59) to its leak area, which a backward flow passes; the valves
+        of the heart do not leak, the venous orifices SO and PO are open both ways;
       * a chamber of zero dimension: a sphere whose wall is a sarcomere (eqs. 25-43), with a
         dead area made of its two valves; pressure from the fibre stress by Laplace's law.
       * a chamber that is a cavity of the solid has the pressure of the solid and no wave
@@ -117,6 +123,10 @@ class CircAdapt(AbstractCirculation):
                     raise ValueError('CircAdapt: {} is not one of the chambers {}'.format(name, CHAMBERS))
             if len(set(self._cavities)) != len(self._cavities):
                 raise ValueError('CircAdapt: a chamber is given twice in {}'.format(self._cavities))
+            leak = np.asarray(self._parameters.get('valve_leak_area', DEFAULTS['valve_leak_area']), dtype=np.float64)
+            area = np.asarray(self._parameters.get('valve_area', DEFAULTS['valve_area']), dtype=np.float64)
+            if np.any(leak < 0.0) or np.any(leak > area):
+                raise ValueError('CircAdapt: a leak area must be between 0 and the area of its valve')
         except Exception as err:
             print(f"Unexpected {err=}, {type(err)=}")
             raise
@@ -134,6 +144,8 @@ class CircAdapt(AbstractCirculation):
         area = self._values['valve_area']
         self._dead : np.ndarray      = np.array([area[0] + area[2], area[1] + area[3], area[2] + area[5], area[3] + area[4]])
         self._valve_length : np.ndarray = np.sqrt(area)
+        # the valves that pass a backward flow: only for the others is the flow kept >= 0
+        self._leaky : np.ndarray     = self._values['valve_leak_area'] > 0.0
         # the state at the beginning of the step, its time (s) and the pressures of the
         # cavities then (Pa)
         self._y : np.ndarray         = np.concatenate([self._values['chamber_volume'],
@@ -207,7 +219,7 @@ class CircAdapt(AbstractCirculation):
         """ the derivative of the states y (B,22) at the time t (s) with the pressures of the
             cavities (B,k) (Pa), and the pressures of the compartments (B,8) """
         v          = self._values
-        V, q       = y[:, :8], np.maximum(y[:, 8:14], 0.0)
+        V, q       = y[:, :8], self._forward(y[:, 8:14])
         Lsc, C     = y[:, 14:18], y[:, 18:22]
         pc, Ac, Zc, Ls = self._chambers(V[:, :4], Lsc, C)
         pc[:, self._index] = cavity
@@ -225,23 +237,40 @@ class CircAdapt(AbstractCirculation):
         net[:, 7] += periphery[:, 1]
         port       = p + Z * net
         dp         = port[:, UPSTREAM] - port[:, DOWNSTREAM]
-        opened     = np.minimum(v['valve_area'], np.minimum(A[:, UPSTREAM], A[:, DOWNSTREAM]))
-        # eq. 59: a valve with forward flow against the pressure closes as its flow stops
+        ends       = np.minimum(A[:, UPSTREAM], A[:, DOWNSTREAM])
+        opened     = np.minimum(v['valve_area'], ends)
+        leak       = np.minimum(v['valve_leak_area'], ends)
+        # eq. 59: a valve with forward flow against the pressure closes as its flow stops,
+        # from its open area to its leak area; with the pressure backward and no forward
+        # flow, only the leak area is left
         x          = 40.0 * v['blood_density'] * q * np.abs(q) / opened**2
         closing    = np.sqrt(np.maximum(x / np.maximum(np.sqrt(x * x + dp * dp), 1.0e-300), 0.0))
-        area       = np.where(dp >= 0.0, opened, np.where(q > 0.0, closing * opened, 0.0))
+        area       = np.where(dp >= 0.0, opened, np.where(q > 0.0, leak + closing * (opened - leak), leak))
         flowing    = area > 1.0e-16
         area       = np.where(flowing, area, opened)
-        # eqs. 58, 62, 63, with the flow forward
-        beta       = 0.5 * v['blood_density'] * np.maximum(1.0 / area**2 - 1.0 / A[:, UPSTREAM]**2, 0.0)
-        alpha      = v['blood_density'] * self._valve_length / area
-        dq         = np.where(flowing, (dp - beta * q * q) / alpha, 0.0)
-        # a closed valve stays closed until the pressure opens it
-        dq         = np.where((y[:, 8:14] <= 0.0) & (dq < 0.0), 0.0, dq)
+        # eqs. 58, 62, 63: the Bernoulli loss has the sign of the flow, and the area it
+        # comes from is that of the compartment upstream of the flow
+        source     = np.where(q >= 0.0, A[:, UPSTREAM], A[:, DOWNSTREAM])
+        beta       = 0.5 * v['blood_density'] * np.maximum(1.0 / area**2 - 1.0 / source**2, 0.0)
+        # the inertance of the released CircAdapt 2015 source: the valve and half a
+        # diameter of each compartment it joins, times 1.5, not the valve alone of eq. 62.
+        # It matters once blood flows back through the venous orifices: against the
+        # reference's tool (30 beats, last one), the largest volume error of a chamber is
+        # 1.7 mL with it, 8.7 mL (14 mL in the RA) without
+        alpha      = 1.5 * v['blood_density'] * (self._valve_length / area
+                                                  + 0.5 * (1.0 / np.sqrt(A[:, UPSTREAM]) + 1.0 / np.sqrt(A[:, DOWNSTREAM])))
+        dq         = np.where(flowing, (dp - beta * q * np.abs(q)) / alpha, 0.0)
+        # a closed valve that does not leak stays closed until the pressure opens it
+        dq         = np.where((y[:, 8:14] <= 0.0) & (dq < 0.0) & ~self._leaky, 0.0, dq)
         # eqs. 27, 28: the sarcomeres of the chambers of zero dimension
         dLsc       = v['shortening_velocity'] * ((Ls - Lsc) / LS_ISO - 1.0) * self._alone
         dC         = self._contraction(t, Lsc, C) * self._alone
         return(np.concatenate([net, dq, dLsc, dC], axis=1), p)
+
+    def _forward(self, q: np.ndarray) -> np.ndarray:
+        """ _forward(q) returns the flows q (B,6) with those through the valves that do not
+            leak kept >= 0 """
+        return(np.where(self._leaky, q, np.maximum(q, 0.0)))
 
     def _contraction(self, t: float, Lsc: np.ndarray, C: np.ndarray) -> np.ndarray:
         """ dC/dt of the chambers at the time t (s), eq. 28 """
@@ -270,8 +299,8 @@ class CircAdapt(AbstractCirculation):
             k3 = self._rhs(t + (n + 0.5) * h, Y + 0.5 * h * k2, ph)[0]
             k4 = self._rhs(t + (n + 1.0) * h, Y + h * k3, p1)[0]
             Y  = Y + h / 6.0 * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
-            # no valve leaks: a flow that would turn back stops
-            Y[:, 8:14] = np.maximum(Y[:, 8:14], 0.0)
+            # through a valve that does not leak, a flow that would turn back stops
+            Y[:, 8:14] = self._forward(Y[:, 8:14])
         if not np.all(np.isfinite(Y)):
             raise RuntimeError('CircAdapt: the integration failed; reduce the substep')
         return(Y)
@@ -344,4 +373,4 @@ class CircAdapt(AbstractCirculation):
         data = np.array(self._history).reshape(-1, 23)
         pu, vu, tu = self._units
         return({'time': data[:, 0] / tu, 'pressure': data[:, 1:9] / pu, 'volume': data[:, 9:17] / vu,
-                'flow': np.maximum(data[:, 17:23], 0.0) / (vu / tu), 'compartments': COMPARTMENTS, 'valves': VALVES})
+                'flow': self._forward(data[:, 17:23]) / (vu / tu), 'compartments': COMPARTMENTS, 'valves': VALVES})
