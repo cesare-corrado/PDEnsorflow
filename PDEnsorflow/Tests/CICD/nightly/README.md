@@ -52,7 +52,8 @@ conda run -n <gpu-env> python -m pytest PDEnsorflow/Tests/CICD/unit PDEnsorflow/
 - `test_circadapt_reference.py` &mdash; `CircAdapt` alone for 30 beats against the
   circulation tool of the reference simulator (same parameters, no septum, no
   pericardium, blood conserved): left ventricle and aorta within 2-3%, right ventricle
-  within 10%. Marked `nightly`; needs no GPU (about 100 s).
+  and left atrium within 3%, right atrium 5%, atrial strokes 4%, backward flow at the
+  pulmonary venous orifice 15%. Marked `nightly`; needs no GPU (about 100 s).
 - `test_closed_loop.py` &mdash; a beat of the ventricle of the 2025 benchmark as the left
   ventricle of `CircAdapt` (`Tests/FEM/Elasticity/closedloop.py`): the phases of a beat,
   the volume of the cavity equal to that of the chamber of the model, the blood conserved.

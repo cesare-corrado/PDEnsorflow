@@ -21,7 +21,7 @@ pytestmark = [pytest.mark.nightly, pytest.mark.gpu]
 def test_a_beat_in_the_closed_circulation():
     """The phases of a beat in their order (filling, isovolumic contraction, ejection,
     isovolumic relaxation, filling); the volume of the cavity is that of the chamber of the
-    model; no blood is lost. Measured: from 188.0 to 99.2 mL, up to 136.9 mmHg."""
+    model; no blood is lost. Measured: from 188.1 to 98.5 mL, up to 137.2 mmHg."""
     model, solver = closed_loop(1.0, 5.0, 'bossak')
     history = model.history()
     flow    = history['flow']
@@ -33,5 +33,5 @@ def test_a_beat_in_the_closed_circulation():
     assert order == [1, 0, 2, 0, 1]
     assert abs(solver.cavity_volumes()[0] - model.volumes()[0]) < 1.0e-8 * model.volumes()[0]
     assert np.ptp(history['volume'].sum(axis=1)) < 1.0e-9 * model.blood_volume()
-    assert abs(volume.min() / 99.2 - 1.0) < 0.02 and abs(volume.max() / 188.0 - 1.0) < 0.02
-    assert abs(peak / 136.9 - 1.0) < 0.02
+    assert abs(volume.min() / 98.5 - 1.0) < 0.02 and abs(volume.max() / 188.1 - 1.0) < 0.02
+    assert abs(peak / 137.2 - 1.0) < 0.02

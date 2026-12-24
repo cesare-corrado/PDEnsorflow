@@ -21,8 +21,9 @@ pytestmark = [pytest.mark.nightly, pytest.mark.gpu]
 def test_a_beat_of_four_chambers():
     """The left ventricle goes through the phases of a beat in their order, with its volume
     constant while both its valves are closed; the right ventricle ejects; the four volumes
-    of the solid are those of the chambers of the model; no blood is lost. Measured: LV from
-    117.2 to 92.5 mL, up to 94.2 mmHg; RV up to 17.05 mmHg."""
+    of the solid are those of the chambers of the model; no blood is lost. Measured, with the
+    venous orifices open both ways: LV from 110.6 to 90.3 mL, up to 93.1 mmHg; RV up to
+    15.5 mmHg."""
     model, solver = four_chambers(1.0, 5.0, 20.0)
     history = model.history()
     flow, volume, pressure = history['flow'], history['volume'], history['pressure']
@@ -37,5 +38,5 @@ def test_a_beat_of_four_chambers():
     assert flow[:, 1].max() > 10.0 and rv.max() - rv.min() > 5.0
     np.testing.assert_allclose(solver.cavity_volumes(), model.volumes()[:4], rtol=1.0e-8)
     assert np.ptp(volume.sum(axis=1)) < 1.0e-9 * model.blood_volume()
-    assert abs(lv.min() / 92.5 - 1.0) < 0.02 and abs(lv.max() / 117.2 - 1.0) < 0.02
-    assert abs(peak[0] / 94.2 - 1.0) < 0.02 and abs(peak[1] / 17.05 - 1.0) < 0.05
+    assert abs(lv.min() / 90.3 - 1.0) < 0.02 and abs(lv.max() / 110.6 - 1.0) < 0.02
+    assert abs(peak[0] / 93.1 - 1.0) < 0.02 and abs(peak[1] / 15.5 - 1.0) < 0.05
