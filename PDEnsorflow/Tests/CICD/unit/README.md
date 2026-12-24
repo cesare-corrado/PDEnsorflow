@@ -98,7 +98,8 @@ tool does (mitral valve closed, aortic valve open at 240-260 ms, blood back into
 pulmonary veins when the atrium contracts); the integration converges with the substep; a cavity given from outside with the
 pressure of the chamber alone follows its volume (5e-6 of the stroke) and loses dt Q in a
 step; the derivative of the flows against central differences; `state`/`set_state`; errors
-(a leak area larger than its valve included).
+(a leak area larger than its valve included); one valve length for all valves by default,
+and a length per valve, given as a parameter, changes the flows.
 
 ### `test_circulation.py` &mdash; `Windkessel`, `CavityBorder`, `BorderedNewton`, `set_circulation`
 The Windkessel against an ODE solver (second order), its flow derivative against

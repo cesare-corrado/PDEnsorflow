@@ -56,6 +56,14 @@ DEFAULTS = {
     # and no leak, and its output has backward flow through them (to -212 mL/s at PO,
     # when the atrium contracts), so their whole area is open both ways
     'valve_leak_area':    [0.0, 0.0, 0.0, 0.0, 500.0e-6, 500.0e-6],
+    # the length of each valve in its inertance. One length for all, the square root of
+    # 500 mm^2: against the reference's tool (30 beats, the last one compared) the largest
+    # error of the flow through the tricuspid valve is 7.5 mL/s with it, 38.9 mL/s with
+    # the square root of the area of each valve (27.4 mm for the tricuspid and the mitral
+    # valve), and the largest error of a chamber volume 1.04 mL against 1.70 mL. Which
+    # area of the tool sets it cannot be told from its defaults: those of the tubes and
+    # of four of the valves are all 500 mm^2
+    'valve_length':       [float(np.sqrt(500.0e-6))] * 6,
     'reference_flow':     85.0e-6,
     'pressure_drop':      [90.007389 * MMHG, 11.250924 * MMHG],
     'resistance_factor':  [1.0, 1.0],
@@ -143,7 +151,7 @@ class CircAdapt(AbstractCirculation):
         # the dead area of a chamber is the area of its valves (an inflow and an outflow)
         area = self._values['valve_area']
         self._dead : np.ndarray      = np.array([area[0] + area[2], area[1] + area[3], area[2] + area[5], area[3] + area[4]])
-        self._valve_length : np.ndarray = np.sqrt(area)
+        self._valve_length : np.ndarray = self._values['valve_length']
         # the valves that pass a backward flow: only for the others is the flow kept >= 0
         self._leaky : np.ndarray     = self._values['valve_leak_area'] > 0.0
         # the state at the beginning of the step, its time (s) and the pressures of the
