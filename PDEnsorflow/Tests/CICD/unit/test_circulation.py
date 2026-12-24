@@ -145,3 +145,25 @@ def test_circadapt_joined_to_a_ventricle():
     assert np.all(np.diff(volume) > 0.0) and np.all(history['flow'][:, 2] > 0.0)
     assert np.abs(history['volume'][:, 0] - volume[1:]).max() < 1.0e-8 * volume[0]
     assert abs(model.blood_volume() - blood) < 1.0e-9 * blood
+
+
+def test_adaptive_linear_tolerance():
+    """The isovolumic contraction with AMG and linear_toll 1e-10: with the tolerance of each
+    linear solve chosen by the Newton method (the correction and the columns of the
+    border alike), the same pressures, to the tolerance of the Newton method, in fewer
+    linear iterations (measured: 323 against 1324, the pressures equal to 8 digits)."""
+    pressures, iterations = [], []
+    for adaptive in (False, True):
+        model       = Windkessel({'cavities': [dict(WK, arterial_pressure=20.0)]})
+        solver, run = _ventricle(model, lambda t: 0.5 * t, preconditioner='amg', linear_toll=1.0e-10,
+                                 toll=1.0e-9, toll_rel=1.0e-8, adaptive_toll=adaptive)
+        count       = 0
+        # one step at a time, to add up the linear iterations of every step
+        for start in (0.0, 5.0, 10.0, 15.0):
+            run(np.array([start, start + 5.0]))
+            count += sum(solver.NonlinearSolver().linear_history())
+        pressures.append(model.history()['pressure'][:, 0])
+        iterations.append(count)
+        print(adaptive, pressures[-1], count)
+    np.testing.assert_allclose(pressures[1], pressures[0], rtol=1.0e-6)
+    assert iterations[1] < iterations[0]

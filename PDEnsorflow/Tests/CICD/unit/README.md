@@ -104,6 +104,8 @@ differences and its valves; the filling of a ventricle from the atrium towards t
 inflation, the volume gained equal to the integral of the inflow; an isovolumic
 contraction with both time schemes, the volume constant to 1e-9; the small ventricle as the
 left ventricle of `CircAdapt`, its volume that of the chamber of the model to 1e-8.
+With AMG and `adaptive_toll`, the isovolumic contraction gives the same pressures (1e-6)
+in fewer linear iterations (323 against 1324).
 
 ### `test_four_chamber_box.py` &mdash; `FourChamberBox`, several cavities in one solid
 The four cavities are closed (no opening) and have the exact volumes of their boxes; the
