@@ -9,6 +9,7 @@
 from abc import ABCMeta, abstractmethod
 import numpy as np
 import tensorflow as tf
+from gpuSolve.matrices.smallContraction import contract
 
 
 class AbstractMaterial(metaclass=ABCMeta):
@@ -69,20 +70,20 @@ class AbstractMaterial(metaclass=ABCMeta):
         Jm         = J**(-2.0 / 3.0)
         Jm2        = Jm[..., None, None]
         Sbar, D    = self.derivatives(Jm2 * C, data, second)
-        trace      = Jm * tf.einsum('eqAB,eqAB->eq', Sbar, C)
+        trace      = Jm * contract('eqAB,eqAB->eq', Sbar, C)
         S          = Jm2 * Sbar - (trace / 3.0)[..., None, None] * Cinv
         extra, Dx  = self.derivatives_of_volume(C, data, second)
         if not second:
             return(Cinv, S if extra is None else S + extra, None)
-        CiCi       = tf.einsum('eqAB,eqCD->eqABCD', Cinv, Cinv)
-        SCi        = tf.einsum('eqAB,eqCD->eqABCD', S, Cinv)
+        CiCi       = contract('eqAB,eqCD->eqABCD', Cinv, Cinv)
+        SCi        = contract('eqAB,eqCD->eqABCD', S, Cinv)
         tangent    = ((2.0 / 3.0 * trace)[..., None, None, None, None] * (sym_product(Cinv) - CiCi / 3.0)
                       - 2.0 / 3.0 * (SCi + tf.transpose(SCi, (0, 1, 4, 5, 2, 3))))
         if D is not None:
             # P : D : P^T with P = I - 1/3 Cinv x C; D is symmetric
-            DC      = tf.einsum('eqABCD,eqCD->eqAB', D, C)
-            CDC     = tf.einsum('eqAB,eqAB->eq', DC, C)
-            mixed   = tf.einsum('eqAB,eqCD->eqABCD', DC, Cinv)
+            DC      = contract('eqABCD,eqCD->eqAB', D, C)
+            CDC     = contract('eqAB,eqAB->eq', DC, C)
+            mixed   = contract('eqAB,eqCD->eqABCD', DC, Cinv)
             tangent = tangent + (Jm**2)[..., None, None, None, None] * (
                 D - (mixed + tf.transpose(mixed, (0, 1, 4, 5, 2, 3))) / 3.0
                 + (CDC / 9.0)[..., None, None, None, None] * CiCi)
@@ -131,4 +132,4 @@ def unit_vectors(v: np.ndarray, owner: str) -> np.ndarray:
 def sym_product(A: tf.Tensor) -> tf.Tensor:
     """ sym_product(A) returns 1/2 (A_AC A_BD + A_AD A_BC), minus the derivative
         of the inverse when A = C^-1 """
-    return(0.5 * (tf.einsum('eqAC,eqBD->eqABCD', A, A) + tf.einsum('eqAD,eqBC->eqABCD', A, A)))
+    return(0.5 * (contract('eqAC,eqBD->eqABCD', A, A) + contract('eqAD,eqBC->eqABCD', A, A)))

@@ -6,6 +6,7 @@
 """
 import numpy as np
 import tensorflow as tf
+from gpuSolve.matrices.smallContraction import contract, small_matmul
 from gpuSolve.matrices.abstractForm import AbstractForm
 from gpuSolve.physics.mechanics.abstract_material import AbstractMaterial, sym_product
 from gpuSolve.physics.mechanics.active_stress import ActiveStress
@@ -118,7 +119,7 @@ class HyperelasticForm(AbstractForm):
         # an element turned inside out has no energy: not a number, which the
         # line search of the nonlinear solver refuses
         J = tf.where(J > 0.0, J, tf.constant(np.nan, dtype=J.dtype))
-        return(F, tf.linalg.matmul(F, F, transpose_a=True), J)
+        return(F, small_matmul(F, F, transpose_a=True), J)
 
     def _volume(self, J: tf.Tensor) -> tuple:
         """ U'(J) / kappa and U''(J) / kappa; J - 1 and 1 for an incompressible material """
@@ -146,10 +147,10 @@ class HyperelasticForm(AbstractForm):
         if self._Active is not None:
             S      = S + self._Active.stress(C, data, False)[0]
         if len(old) > 0 and self._viscosity != 0.0:
-            FdF    = tf.linalg.matmul(F, self._gradient_rate(du, old, params), transpose_a=True)
+            FdF    = small_matmul(F, self._gradient_rate(du, old, params), transpose_a=True)
             S      = S + 0.5 * self._viscosity * (FdF + tf.linalg.matrix_transpose(FdF))
         p          = fields[1][0][..., 0] if self._mixed else self._kappa * self._volume(J)[0]
-        P          = tf.linalg.matmul(F, S + (p * J)[..., None, None] * Cinv)
+        P          = small_matmul(F, S + (p * J)[..., None, None] * Cinv)
         b          = self.body_force(x, params)
         f0         = None if b is None else -b
         if len(old) > 0 and self._rho != 0.0:
@@ -173,7 +174,7 @@ class HyperelasticForm(AbstractForm):
             Sa, Da    = self._Active.stress(C, data, True)
             S, D      = S + Sa, D + Da
         four          = (..., None, None, None, None)
-        CiCi          = tf.einsum('eqAB,eqCD->eqABCD', Cinv, Cinv)
+        CiCi          = contract('eqAB,eqCD->eqABCD', Cinv, Cinv)
         if self._mixed:
             p         = fields[1][0][..., 0]
             D         = D + (p * J)[four] * (CiCi - 2.0 * sym_product(Cinv))
@@ -185,18 +186,18 @@ class HyperelasticForm(AbstractForm):
         viscous       = len(old) > 0 and self._viscosity != 0.0
         if viscous:
             dF        = self._gradient_rate(du, old, params)
-            FdF       = tf.linalg.matmul(F, dF, transpose_a=True)
+            FdF       = small_matmul(F, dF, transpose_a=True)
             S         = S + 0.5 * self._viscosity * (FdF + tf.linalg.matrix_transpose(FdF))
             # the derivative of dE/dt along d is the symmetric part of d^T G
             G         = (dF + params['rate'] * F)[..., :dim, :]
         # dP_iJ/dF_kL = delta_ik S_JL + F_iM D_MJNL F_kN
         F             = F[..., :dim, :]
-        c11           = tf.einsum('eqiM,eqMJNL,eqkN->eqiJkL', F, D[..., :, :dim, :, :dim], F, optimize='optimal')
-        c11           = c11 + tf.einsum('ik,eqJL->eqiJkL', tf.eye(dim, dtype=du.dtype), S[..., :dim, :dim])
+        c11           = contract('eqiM,eqMJNL,eqkN->eqiJkL', F, D[..., :, :dim, :, :dim], F, optimize='optimal')
+        c11           = c11 + contract('ik,eqJL->eqiJkL', tf.eye(dim, dtype=du.dtype), S[..., :dim, :dim])
         if viscous:
-            FG        = tf.linalg.matmul(F, G, transpose_b=True)
-            c11       = c11 + 0.5 * self._viscosity * (tf.einsum('eqiL,eqkJ->eqiJkL', F[..., :dim], G[..., :dim])
-                                                       + tf.einsum('eqik,JL->eqiJkL', FG, tf.eye(dim, dtype=du.dtype)))
+            FG        = small_matmul(F, G, transpose_b=True)
+            c11       = c11 + 0.5 * self._viscosity * (contract('eqiL,eqkJ->eqiJkL', F[..., :dim], G[..., :dim])
+                                                       + contract('eqik,JL->eqiJkL', FG, tf.eye(dim, dtype=du.dtype)))
         c00           = None
         if len(old) > 0 and self._rho != 0.0:
             factor    = params['accel'] + self._mass_damping * params['rate']
@@ -204,7 +205,7 @@ class HyperelasticForm(AbstractForm):
         out           = {(0, 0): (c00, None, None, c11)}
         if self._mixed:
             # J F^-T, the derivative of J
-            cof       = J[..., None, None] * tf.linalg.matmul(F, Cinv)[..., :dim]
+            cof       = J[..., None, None] * small_matmul(F, Cinv)[..., :dim]
             out[(0, 1)] = (None, None, cof[..., None], None)
             out[(1, 0)] = (None, (self._volume(J)[1][..., None, None] * cof)[..., None, :, :], None, None)
             if self._kappa is not None:

@@ -117,6 +117,7 @@ derivatives at the quadrature points; everything else is shared.
 * `AbstractForm`: the interface of a physics: `residual(...)` returns `{field: (f0, f1)}`, `tangent(...)` returns `{(test field, unknown field): (c00, c01, c10, c11)}`. Optional: `element_data()` (e.g. fibres) and `parameters()` (scalars that change during a run).
 * `ScalarForm(mass, diffusion, convection)`: a linear example.
 * `localForms`: `local_vector` and `local_matrix`, batches of element vectors and matrices on the device.
+* `smallContraction`: `contract(spec, ...)` and `small_matmul(a, b, ...)`, the products of the small tensors of the element kernels. By default they are `tf.einsum` and `tf.linalg.matmul`; inside `broadcast_products(True)` they are a broadcast multiplication and a sum, which XLA fuses with the operations around them (batched GEMM of 3x3 blocks in float64 is slow and cannot be fused).
 * `referenceElement`: quadrature rules of any degree and shape functions of order 1 and 2 on edges, triangles and tetrahedra.
 * `NonlinearAssembler(spaces, form, config)`: the global residual and Jacobian.
     * `residual(U)`, `jacobian(U)`, `jacobian_values(U)`, `pattern()`, `matrix(values)`
@@ -125,7 +126,13 @@ derivatives at the quadrature points; everything else is shared.
     * `add_boundary_form(form, select)`: an integral on a part of the boundary
     * `add_global_term(term, jacobian)`: a function of U added to the residual, that joins the unknowns of many elements (the force of a cavity pressure on the cap of an opening); its derivative, a SciPy matrix, comes out of `extra_jacobian(U)`, outside the pattern
     * `integrate(function, U)`: the integral of a quantity on the mesh
-    * config: `quad_degree`, `dtype` (default float64), `batch_mb` (device memory of a batch of elements, default 256 MiB) or `batch` (its number of elements)
+    * config: `quad_degree`, `dtype` (default float64), `batch_mb` (device memory of a batch of elements, default 256 MiB) or `batch` (its number of elements), `fused_kernels` (default False: see below)
+    * `set_fused_kernels(fused)`, `fused_kernels()`
+
+`fused_kernels` compiles the kernel of each batch with XLA, with the broadcast products of `smallContraction`.
+On the four-chamber heart (213,151 tetrahedra, Guccione and neo-Hooke, RTX A2000) one Jacobian takes 0.32 s
+instead of 1.68 s and one residual 0.14 s instead of 0.55 s, the same to 5e-14. Each batch shape is compiled
+once, about a minute for that mesh, so it is opt-in: it pays on large meshes and long runs.
 
 The sparsity pattern is computed once, on the host; every assembly runs on the device and computes values only.
 

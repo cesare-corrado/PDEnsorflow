@@ -12,6 +12,7 @@
 """
 import numpy as np
 import tensorflow as tf
+from gpuSolve.matrices.smallContraction import contract
 from gpuSolve.physics.mechanics.abstract_material import unit_vectors
 from gpuSolve.physics.mechanics.abstract_tension import AbstractTension
 
@@ -99,7 +100,7 @@ class ActiveStress:
     @staticmethod
     def stretch(C: tf.Tensor, axis: tf.Tensor) -> tf.Tensor:
         """ stretch(C,axis) returns the stretch of a direction, shape (e,q) """
-        return(tf.sqrt(tf.einsum('...A,...AB,...B->...', axis, C, axis)))
+        return(tf.sqrt(contract('...A,...AB,...B->...', axis, C, axis)))
 
     def stress(self, C: tf.Tensor, data: dict, second: bool) -> tuple:
         """ stress(C,data,second) returns S and its tangent 2 dS/dC (None when
@@ -114,17 +115,17 @@ class ActiveStress:
         else:
             T, dT   = self._Tension.tension(lf, data, second)
         n       = self._POWER[self._scaling]
-        Mf      = tf.einsum('eqA,eqB->eqAB', data['active_f'], data['active_f'])
+        Mf      = contract('eqA,eqB->eqAB', data['active_f'], data['active_f'])
         S, D    = 0.0, 0.0 if second else None
         four    = (..., None, None, None, None)
         for name, fraction in zip('fsn', self._fractions):
             if fraction == 0.0:
                 continue
             l   = lf if name == 'f' else self.stretch(C, data['active_' + name])
-            M   = tf.einsum('eqA,eqB->eqAB', data['active_' + name], data['active_' + name])
+            M   = contract('eqA,eqB->eqAB', data['active_' + name], data['active_' + name])
             S   = S + (fraction * T * l**(-n))[..., None, None] * M
             if second:
                 # the derivative of a stretch l along d is 2 dl/dC = d x d / l
-                D = D + (fraction * dT * l**(-n) / lf)[four] * tf.einsum('eqAB,eqCD->eqABCD', M, Mf)
-                D = D - (n * fraction * T * l**(-n - 2))[four] * tf.einsum('eqAB,eqCD->eqABCD', M, M)
+                D = D + (fraction * dT * l**(-n) / lf)[four] * contract('eqAB,eqCD->eqABCD', M, Mf)
+                D = D - (n * fraction * T * l**(-n - 2))[four] * contract('eqAB,eqCD->eqABCD', M, M)
         return(S, D)

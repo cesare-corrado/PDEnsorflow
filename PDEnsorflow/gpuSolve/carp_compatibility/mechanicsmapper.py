@@ -243,7 +243,10 @@ class MechanicsMapper:
                    'maxiter': m.value('newton_maxit_mech'), 'linear_toll': m.value('krylov_tol_mech'),
                    # the reference chooses the tolerance of each linear solve unless this is 0
                    'adaptive_toll': m.value('newton_adaptive_tol_mech') != 0,
-                   'linear_maxiter': m.value('krylov_maxit_mech')}
+                   'linear_maxiter': m.value('krylov_maxit_mech'),
+                   # XLA kernels: a whole-organ run assembles thousands of times, so the
+                   # compilation (once per batch shape) is paid back many times over
+                   'fused_kernels': True}
         if inertia:
             config.update({'time_scheme': 'generalized_alpha', 'rho_inf': m.value('mech_rho_inf'),
                            'mass_damping': m.value('mech_mass_damping'),

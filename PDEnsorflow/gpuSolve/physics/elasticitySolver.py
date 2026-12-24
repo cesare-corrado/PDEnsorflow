@@ -78,6 +78,10 @@ class ElasticitySolver(NonlinearPhysics):
         # gives up
         self._load_step : float      = 1.0
         self._min_load_step : float  = 1.0e-3
+        # element kernels compiled by XLA, with broadcast products (NonlinearAssembler):
+        # 4 to 5 times faster assemblies on a large mesh, the same to rounding. False
+        # (default) keeps the previous kernels, which need no compilation
+        self._fused_kernels : bool   = False
         # NonlinearPhysics._configure sees the attributes of this class too
         super().__init__(config)
 
@@ -193,7 +197,8 @@ class ElasticitySolver(NonlinearPhysics):
                 one = np.ones((self._Active.nelem(), 1))
                 self._Active.Tension().start(0.0 * one, one)
             self._Form.set_active_stress(self._Active)
-        self._Assembler = NonlinearAssembler(self._spaces, self._Form, {'quad_degree': self._quad_degree, 'batch_mb': self._batch_mb})
+        self._Assembler = NonlinearAssembler(self._spaces, self._Form, {'quad_degree': self._quad_degree, 'batch_mb': self._batch_mb,
+                                                                       'fused_kernels': self._fused_kernels})
         for select, form in self._pressures + self._supports:
             self._Assembler.add_boundary_form(form, select)
         for cavity in self._cavities:

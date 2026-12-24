@@ -5,6 +5,7 @@
     Copyright 2022-2023 Cesare Corrado (c.corrado@imperial.ac.uk)
 """
 import tensorflow as tf
+from gpuSolve.matrices.smallContraction import contract
 from gpuSolve.matrices.abstractForm import AbstractForm
 
 
@@ -40,14 +41,14 @@ class PressureLoad(AbstractForm):
         if dim == 2:
             # cof(F)_iJ = e_ik e_JL F_kL
             e2    = tf.constant([[0.0, 1.0], [-1.0, 0.0]], dtype=du.dtype)
-            deriv = tf.einsum('ik,JL,eJ->eikL', e2, e2, normal)[:, None] * tf.ones_like(du)[..., None]
-            return(tf.einsum('eqikL,eqkL->eqi', deriv, F), deriv if second else None)
+            deriv = contract('ik,JL,eJ->eikL', e2, e2, normal)[:, None] * tf.ones_like(du)[..., None]
+            return(contract('eqikL,eqkL->eqi', deriv, F), deriv if second else None)
         # cof(F)_iJ = 1/2 e_ikm e_JLM F_kL F_mM
         e3    = tf.constant([[[0, 0, 0], [0, 0, 1], [0, -1, 0]], [[0, 0, -1], [0, 0, 0], [1, 0, 0]],
                              [[0, 1, 0], [-1, 0, 0], [0, 0, 0]]], dtype=du.dtype)
-        nLM   = tf.einsum('JLM,eJ->eLM', e3, normal)
-        deriv = tf.einsum('ikm,eLM,eqmM->eqikL', e3, nLM, F, optimize='optimal')
-        return(0.5 * tf.einsum('eqikL,eqkL->eqi', deriv, F), deriv if second else None)
+        nLM   = contract('JLM,eJ->eLM', e3, normal)
+        deriv = contract('ikm,eLM,eqmM->eqikL', e3, nLM, F, optimize='optimal')
+        return(0.5 * contract('eqikL,eqkL->eqi', deriv, F), deriv if second else None)
 
     def residual(self, fields: list, old: list, x: tf.Tensor, data: dict, params: dict) -> dict:
         force, _ = self._cofactor_normal(fields[0][1], data['normal'], False)

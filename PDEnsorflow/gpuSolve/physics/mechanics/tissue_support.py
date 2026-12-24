@@ -8,6 +8,7 @@
     Copyright 2022-2023 Cesare Corrado (c.corrado@imperial.ac.uk)
 """
 import tensorflow as tf
+from gpuSolve.matrices.smallContraction import contract
 from gpuSolve.matrices.abstractForm import AbstractForm
 
 
@@ -61,5 +62,5 @@ class TissueSupport(AbstractForm):
     def tangent(self, fields: list, old: list, x: tf.Tensor, data: dict, params: dict) -> dict:
         u   = fields[0][0]
         n   = data['normal'][:, None, :] * tf.ones_like(u)
-        c00 = params['spring'] * tf.eye(u.shape[-1], dtype=u.dtype) + params['nspring'] * tf.einsum('eqi,eqk->eqik', n, n)
+        c00 = params['spring'] * tf.eye(u.shape[-1], dtype=u.dtype) + params['nspring'] * contract('eqi,eqk->eqik', n, n)
         return({(0, 0): (c00, None, None, None)})
