@@ -35,9 +35,17 @@ class BorderedNewton(Newton):
     def __init__(self, problem, linear_solver, config: dict = None):
         super().__init__(problem, linear_solver, config)
         self._toll_border : float = 1.0e-9
+        # start the solves of the columns Y = J^-1 B from the columns of the last
+        # iteration (of this solve or of the last one). J and B change little from one
+        # iteration to the next, and less as Newton converges, so the guess is already
+        # close; the tolerance stays relative to ||B||, so the accuracy is the same and
+        # only the iterations change. Off by default: the iterations, and the rounding of
+        # Y, are those of a solve from zero.
+        self._warm_columns : bool = False
         self._configure(config)
         self._Border               = None
         self._border_history : list = []
+        self._columns : tf.Tensor   = None
 
     def set_border(self, border):
         """ set_border(border) assigns the border, None to remove it """
@@ -46,6 +54,15 @@ class BorderedNewton(Newton):
     def Border(self):
         """ Border() returns the border """
         return(self._Border)
+
+    def warm_columns(self) -> bool:
+        """ warm_columns() returns True when the columns start from the last ones """
+        return(self._warm_columns)
+
+    def set_warm_columns(self, warm: bool):
+        """ set_warm_columns(warm) starts the columns from the last ones (True) or from zero """
+        self._warm_columns = warm
+        self._columns      = None
 
     def border_history(self) -> list:
         """ border_history() returns max |g| at each iteration of the last solve """
@@ -105,7 +122,11 @@ class BorderedNewton(Newton):
         # the columns to the tolerance of the correction: Y enters the correction as X
         # does, and an inexact Newton step stays one with both inexact (with a fixed
         # tolerance, toll is linear_toll)
-        Y      = tf.concat([self._solve_linear(B[:, j:j + 1], toll) for j in range(B.shape[1])], axis=1)
+        warm   = self._warm_columns and self._columns is not None and self._columns.shape == B.shape
+        Y      = tf.concat([self._solve_linear(B[:, j:j + 1], toll, self._columns[:, j:j + 1] if warm else None)
+                            for j in range(B.shape[1])], axis=1)
+        if self._warm_columns:
+            self._columns = Y
         Xn, Yn = X.numpy(), Y.numpy()
         dlam   = np.linalg.solve(D - G @ Yn, -g - G @ Xn[:, 0])
         dU     = tf.constant(Xn - Yn @ dlam[:, None])

@@ -318,7 +318,7 @@ def test_the_units_of_the_solver_settings(tmp_path, monkeypatch):
     """loadStepping -N is 2^N steps of the load; the absolute tolerance of Newton is a
     force, N with mechanics_unit 0 (mm, MPa) and kPa um^2 with 1, mN here; the tolerance of
     the linear solves is adaptive unless newton_adaptive_tol_mech is 0; the element
-    kernels are fused."""
+    kernels are fused, and the columns of the cavities start from the last ones."""
     from gpuSolve.carp_compatibility.mechanicsmapper import MechanicsMapper
     monkeypatch.chdir(tmp_path)
     _write_block(str(tmp_path))
@@ -334,3 +334,4 @@ def test_the_units_of_the_solver_settings(tmp_path, monkeypatch):
         assert config['adaptive_toll'] is adaptive
         # the front end compiles the element kernels (XLA)
         assert config['fused_kernels'] is True
+        assert config['warm_columns'] is True

@@ -82,6 +82,9 @@ class ElasticitySolver(NonlinearPhysics):
         # 4 to 5 times faster assemblies on a large mesh, the same to rounding. False
         # (default) keeps the previous kernels, which need no compilation
         self._fused_kernels : bool   = False
+        # with a circulation, start the solves of the columns of the cavities from those
+        # of the last Newton iteration (see BorderedNewton); False (default) from zero
+        self._warm_columns : bool    = False
         # NonlinearPhysics._configure sees the attributes of this class too
         super().__init__(config)
 
@@ -248,7 +251,7 @@ class ElasticitySolver(NonlinearPhysics):
             self._Circulation.set_cavity_volumes(self._Border.rest())
             solver = BorderedNewton(self._Assembler, self._LinearSolver,
                                     {'toll': self._toll, 'toll_rel': self._toll_rel, 'linear_toll': self._linear_toll,
-                                     'adaptive_toll': self._adaptive_toll,
+                                     'adaptive_toll': self._adaptive_toll, 'warm_columns': self._warm_columns,
                                      'maxiter': self._maxiter, 'line_search_on': 'residual', 'verbose': self._verbose})
             self._NonlinearSolver = solver
 

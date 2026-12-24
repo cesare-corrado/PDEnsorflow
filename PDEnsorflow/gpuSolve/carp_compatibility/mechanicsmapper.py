@@ -246,7 +246,10 @@ class MechanicsMapper:
                    'linear_maxiter': m.value('krylov_maxit_mech'),
                    # XLA kernels: a whole-organ run assembles thousands of times, so the
                    # compilation (once per batch shape) is paid back many times over
-                   'fused_kernels': True}
+                   'fused_kernels': True,
+                   # the columns of the cavities change little between Newton iterations:
+                   # starting from the last ones saves most of their iterations
+                   'warm_columns': True}
         if inertia:
             config.update({'time_scheme': 'generalized_alpha', 'rho_inf': m.value('mech_rho_inf'),
                            'mass_damping': m.value('mech_mass_damping'),

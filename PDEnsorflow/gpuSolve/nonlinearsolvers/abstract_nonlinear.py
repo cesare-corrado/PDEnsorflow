@@ -158,8 +158,9 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
         self._precond_ready     = True
         self._precond_reference = None
 
-    def _solve_linear(self, rhs: tf.Tensor, toll: float) -> tf.Tensor:
-        """ solves J x = rhs to the relative tolerance toll """
+    def _solve_linear(self, rhs: tf.Tensor, toll: float, x0: tf.Tensor = None) -> tf.Tensor:
+        """ solves J x = rhs to the relative tolerance toll (of ||rhs||), from x0, zero by
+            default """
         for _ in range(2):
             fresh = not self._precond_ready
             if fresh:
@@ -167,7 +168,7 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
             self._LinearSolver.set_toll(0.0)
             self._LinearSolver.set_toll_rel(toll)
             self._LinearSolver.set_RHS(rhs)
-            self._LinearSolver.set_X0(tf.zeros_like(rhs))
+            self._LinearSolver.set_X0(tf.zeros_like(rhs) if x0 is None else x0)
             self._LinearSolver.solve()
             count = self._LinearSolver.niters()
             self._linear_history.append(count)
@@ -176,6 +177,13 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
                 break
             # an outdated preconditioner is the first suspect
             self._precond_ready = False
+        if x0 is not None:
+            # a solve from a guess needs fewer iterations for a reason that is not the
+            # preconditioner (a column started from the last one may need 1): as the
+            # reference it would make every solve from zero look like a growth and
+            # rebuild the preconditioner at every iteration. Only solves from zero
+            # set and test the reference.
+            return(tf.identity(self._LinearSolver.X()))
         decades = max(1.0, -np.log10(max(toll, 1.0e-300)))
         if self._precond_reference is None:
             self._precond_reference = count

@@ -225,3 +225,33 @@ def test_energy_line_search_on_a_bending_beam():
     assert count['energy'] <= 10 and count['energy'] < 0.6 * count['residual'], count
     with pytest.raises(ValueError, match='line_search_on'):
         Newton(problem, _linear(), {'line_search_on': 'other'})
+
+
+def test_a_warm_solve_is_not_the_reference_of_the_rebuilds():
+    """A solve from a guess may need no iteration whatever the preconditioner: when it is
+    the first solve after a build, the solves from zero that follow must not look like a
+    growth of the iterations and rebuild the preconditioner every time."""
+    import scipy.sparse as sp
+    n = 200
+    A = (sp.diags([-np.ones(n - 1), 2.0 + np.linspace(0.0, 1.0, n), -np.ones(n - 1)], [-1, 0, 1])).tocoo()
+
+    class Problem:
+        def pattern(self):
+            return(A.row, A.col)
+
+        def size(self):
+            return(n)
+    values = tf.constant(A.data, dtype=tf.float64)
+    linear = GMRES({'precond': JacobiPrecond({'dtype': tf.float64}), 'maxiter': 500, 'restart': 50})
+    linear.set_matrix(tf.sparse.SparseTensor(np.stack([A.row, A.col], axis=1).astype(np.int64), values, A.shape))
+    newton = Newton(Problem(), linear, {})
+    newton._values = values
+    newton._state  = tf.zeros((n, 1), dtype=tf.float64)
+    b = tf.constant(np.random.default_rng(0).standard_normal((n, 1)))
+    x = tf.constant(np.linalg.solve(A.toarray(), b.numpy()))
+    newton._solve_linear(b, 1.0e-8, x)                  # builds; no iteration from the solution
+    assert newton.linear_history()[-1] == 0
+    for _ in range(3):
+        newton._solve_linear(b, 1.0e-8)
+    assert min(newton.linear_history()[1:]) > 10
+    assert newton.nprecond() == 1
