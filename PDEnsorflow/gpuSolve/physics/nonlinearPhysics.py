@@ -39,6 +39,11 @@ class NonlinearPhysics(metaclass=ABCMeta):
         self._toll : float            = 1.0e-10
         self._toll_rel : float        = 1.0e-8
         self._linear_toll : float     = 1.0e-4
+        # True: the Newton method chooses the tolerance of each linear solve (second
+        # choice of Eisenstat and Walker, from 0.1 down to linear_toll), as the reference
+        # simulator does by default (newton_adaptive_tol_mech = 1); False keeps every
+        # solve at linear_toll
+        self._adaptive_toll : bool    = False
         self._maxiter : int           = 25
         self._linear_maxiter : int    = 600
         self._restart : int           = 100
@@ -120,6 +125,7 @@ class NonlinearPhysics(metaclass=ABCMeta):
             self._NonlinearSolver = {'newton': Newton, 'broyden': Broyden}[self._nonlinear_solver](
                 self._Assembler, self._LinearSolver,
                 {'toll': self._toll, 'toll_rel': self._toll_rel, 'linear_toll': self._linear_toll,
+                 'adaptive_toll': self._adaptive_toll,
                  'maxiter': self._maxiter, 'line_search_on': self._LINE_SEARCH, 'verbose': self._verbose})
             if self._U is None or self._U.shape[0] != self._Assembler.size():
                 self._U = tf.zeros((self._Assembler.size(), 1), dtype=self._Assembler.dtype())

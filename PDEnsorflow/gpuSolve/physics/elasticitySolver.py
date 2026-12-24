@@ -243,6 +243,7 @@ class ElasticitySolver(NonlinearPhysics):
             self._Circulation.set_cavity_volumes(self._Border.rest())
             solver = BorderedNewton(self._Assembler, self._LinearSolver,
                                     {'toll': self._toll, 'toll_rel': self._toll_rel, 'linear_toll': self._linear_toll,
+                                     'adaptive_toll': self._adaptive_toll,
                                      'maxiter': self._maxiter, 'line_search_on': 'residual', 'verbose': self._verbose})
             self._NonlinearSolver = solver
 

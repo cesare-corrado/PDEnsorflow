@@ -316,16 +316,18 @@ def test_a_cavity_and_its_circulation(tmp_path, monkeypatch):
 
 def test_the_units_of_the_solver_settings(tmp_path, monkeypatch):
     """loadStepping -N is 2^N steps of the load; the absolute tolerance of Newton is a
-    force, N with mechanics_unit 0 (mm, MPa) and kPa um^2 with 1, mN here."""
+    force, N with mechanics_unit 0 (mm, MPa) and kPa um^2 with 1, mN here; the tolerance of
+    the linear solves is adaptive unless newton_adaptive_tol_mech is 0."""
     from gpuSolve.carp_compatibility.mechanicsmapper import MechanicsMapper
     monkeypatch.chdir(tmp_path)
     _write_block(str(tmp_path))
     tags = np.ones(96, dtype=int)
-    for extra, step, toll in (('loadStepping = -5\n', 1.0 / 32.0, 1.0e-12 * 1.0e3),
-                              ('mechanics_unit = 1\n', None, 1.0e-12 * 1.0e-6)):
+    for extra, step, toll, adaptive in (('loadStepping = -5\n', 1.0 / 32.0, 1.0e-12 * 1.0e3, True),
+                                        ('mechanics_unit = 1\nnewton_adaptive_tol_mech = 0\n', None, 1.0e-12 * 1.0e-6, False)):
         runner = _runner(str(tmp_path), STATIC + extra)
         mm = MechanicsMapper(runner.mapper())
         mm.material(tags, np.tile([1.0, 0.0, 0.0, 0.0, 1.0, 0.0], (96, 1)))
         config = mm.solver_config(tags)
         assert config.get('load_step') == step
         assert abs(config['toll'] - toll) < 1.0e-6 * toll
+        assert config['adaptive_toll'] is adaptive

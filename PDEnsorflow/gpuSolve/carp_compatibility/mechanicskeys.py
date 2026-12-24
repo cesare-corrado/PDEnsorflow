@@ -43,7 +43,7 @@ MECHANICS_REGISTRY = {
     'newton_atol_mech':             ('float', 1.0e-10, True),
     'newton_maxit_mech':            ('int',   20,      True),
     'newton_tol_mech_type':         ('int',   0,       True),
-    'newton_adaptive_tol_mech':     ('int',   1,       False),
+    'newton_adaptive_tol_mech':     ('int',   1,       True),
     'newton_tol_cvsys':             ('float', 1.0e-3,  False),
     'krylov_tol_mech':              ('float', 1.0e-6,  True),
     'krylov_atol_mech':             ('float', 1.0e-10, False),

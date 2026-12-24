@@ -64,6 +64,10 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
         self._nprecond : int           = 0
         self._precond_ready : bool     = False
         self._precond_reference : int  = None
+        # decades of reduction asked of the solve that set the reference: a solve with a
+        # tighter tolerance needs more iterations with the same preconditioner, so the
+        # counts are compared per decade (with a fixed tolerance, as before)
+        self._precond_decades : float  = None
 
     def _configure(self, config: dict):
         if config is not None:
@@ -172,9 +176,11 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
                 break
             # an outdated preconditioner is the first suspect
             self._precond_ready = False
+        decades = max(1.0, -np.log10(max(toll, 1.0e-300)))
         if self._precond_reference is None:
             self._precond_reference = count
-        elif count > self._precond_growth * self._precond_reference + 2:
+            self._precond_decades   = decades
+        elif count > self._precond_growth * self._precond_reference * decades / self._precond_decades + 2:
             self._precond_ready = False
         # a copy: the solver overwrites its variable at the next solve
         return(tf.identity(self._LinearSolver.X()))

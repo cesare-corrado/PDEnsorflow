@@ -102,7 +102,10 @@ class BorderedNewton(Newton):
         G      = np.asarray(border.rows(U), dtype=np.float64)
         D      = np.asarray(border.diagonal(U), dtype=np.float64)
         X      = self._solve_linear(-R, toll)
-        Y      = tf.concat([self._solve_linear(B[:, j:j + 1], self._linear_toll) for j in range(B.shape[1])], axis=1)
+        # the columns to the tolerance of the correction: Y enters the correction as X
+        # does, and an inexact Newton step stays one with both inexact (with a fixed
+        # tolerance, toll is linear_toll)
+        Y      = tf.concat([self._solve_linear(B[:, j:j + 1], toll) for j in range(B.shape[1])], axis=1)
         Xn, Yn = X.numpy(), Y.numpy()
         dlam   = np.linalg.solve(D - G @ Yn, -g - G @ Xn[:, 0])
         dU     = tf.constant(Xn - Yn @ dlam[:, None])
