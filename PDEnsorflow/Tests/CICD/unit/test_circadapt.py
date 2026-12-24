@@ -113,3 +113,19 @@ def test_errors(config):
 def test_advance_needs_no_cavity():
     with pytest.raises(ValueError):
         CircAdapt({'cavities': ['LV']}).advance(1.0)
+
+
+def test_one_valve_length_for_all_valves():
+    """By default every valve has the length 22.36 mm (the square root of 500 mm^2) in its
+    inertance, the one that matches the reference's tool; a length per valve, given as a
+    parameter, changes the flows."""
+    def run(config):
+        model = CircAdapt({'cavities': [], 'substep': 2.0e-4, **config})
+        model.advance(300.0, 10.0)
+        return(model.history()['flow'])
+    default  = run({})
+    explicit = run({'parameters': {'valve_length': [np.sqrt(500.0e-6)] * 6}})
+    own      = run({'parameters': {'valve_length': list(np.sqrt([500.0e-6, 500.0e-6, 750.0e-6, 750.0e-6, 500.0e-6, 500.0e-6]))}})
+    print(np.abs(explicit - default).max(), np.abs(own - default).max())
+    np.testing.assert_allclose(explicit, default, rtol=0.0, atol=1.0e-9 * np.abs(default).max())
+    assert np.abs(own - default).max() > 1.0e-3 * np.abs(default).max()
