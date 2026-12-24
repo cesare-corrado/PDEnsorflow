@@ -10,6 +10,7 @@
 """
 import numpy as np
 import tensorflow as tf
+from gpuSolve.matrices.smallContraction import contract, small_matmul
 from gpuSolve.physics.mechanics.abstract_material import AbstractMaterial, unit_vectors, per_element
 
 
@@ -58,7 +59,7 @@ class Guccione(AbstractMaterial):
 
     def _operator(self, E: tf.Tensor, M: tf.Tensor, data: dict) -> tf.Tensor:
         bf, bt, bfs = (self._value(data, name, 2) for name in ('bf', 'bt', 'bfs'))
-        ME = tf.linalg.matmul(M, E)
+        ME = small_matmul(M, E)
         EM = tf.reduce_sum(E * M, axis=(-2, -1), keepdims=True)
         return(bt * E + (bfs - bt) * (ME + tf.linalg.matrix_transpose(ME))
                + (bf - 2.0 * bfs + bt) * EM * M)
@@ -66,7 +67,7 @@ class Guccione(AbstractMaterial):
     def _strain(self, Cbar: tf.Tensor, data: dict) -> tuple:
         eye = tf.eye(3, dtype=Cbar.dtype)
         E   = 0.5 * (Cbar - eye)
-        M   = tf.einsum('eqA,eqB->eqAB', data['fibre'], data['fibre']) * tf.ones_like(E)
+        M   = contract('eqA,eqB->eqAB', data['fibre'], data['fibre']) * tf.ones_like(E)
         AE  = self._operator(E, M, data)
         return(M, AE, tf.reduce_sum(E * AE, axis=(-2, -1)))
 
@@ -82,14 +83,14 @@ class Guccione(AbstractMaterial):
             return(scale * AE, None)
         bf, bt, bfs = (self._value(data, name, 4) for name in ('bf', 'bt', 'bfs'))
         eye  = tf.eye(3, dtype=Cbar.dtype)
-        unit = 0.5 * (tf.einsum('AC,BD->ABCD', eye, eye) + tf.einsum('AD,BC->ABCD', eye, eye))
-        MI   = tf.einsum('eqAC,BD->eqABCD', M, eye)
+        unit = 0.5 * (contract('AC,BD->ABCD', eye, eye) + contract('AD,BC->ABCD', eye, eye))
+        MI   = contract('eqAC,BD->eqABCD', M, eye)
         # symmetric part of M E + E M in both pairs of indices
         MI   = 0.5 * (MI + tf.transpose(MI, (0, 1, 2, 3, 5, 4)))
         MI   = MI + tf.transpose(MI, (0, 1, 3, 2, 4, 5))
         A    = (bt * unit + (bfs - bt) * MI
-                + (bf - 2.0 * bfs + bt) * tf.einsum('eqAB,eqCD->eqABCD', M, M))
-        return(scale * AE, scale[..., None, None] * (A + 2.0 * tf.einsum('eqAB,eqCD->eqABCD', AE, AE)))
+                + (bf - 2.0 * bfs + bt) * contract('eqAB,eqCD->eqABCD', M, M))
+        return(scale * AE, scale[..., None, None] * (A + 2.0 * contract('eqAB,eqCD->eqABCD', AE, AE)))
 
     def shear_modulus(self) -> float:
         # W is c/2 A for small strains, mu E:E for an isotropic material; with values per

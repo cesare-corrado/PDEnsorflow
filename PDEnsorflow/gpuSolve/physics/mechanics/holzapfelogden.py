@@ -10,6 +10,7 @@
 """
 import numpy as np
 import tensorflow as tf
+from gpuSolve.matrices.smallContraction import contract
 from gpuSolve.physics.mechanics.abstract_material import AbstractMaterial, unit_vectors
 
 
@@ -59,7 +60,7 @@ class HolzapfelOgden(AbstractMaterial):
         slope = (self._a * tf.exp(self._b * (tf.linalg.trace(Cbar) - 3.0)))[..., None, None]
         if not second:
             return(slope * eye, None)
-        return(slope * eye, 2.0 * self._b * slope[..., None, None] * tf.einsum('AB,CD->ABCD', eye, eye))
+        return(slope * eye, 2.0 * self._b * slope[..., None, None] * contract('AB,CD->ABCD', eye, eye))
 
     # ---- the terms of the directions, of C -----------------------------------
     def _along(self, I: tf.Tensor, a: float, b: float) -> tuple:
@@ -86,8 +87,8 @@ class HolzapfelOgden(AbstractMaterial):
     def _terms(self, C: tf.Tensor, data: dict) -> list:
         """ (energy, first derivative, second derivative, 2 dI/dC) of the three terms """
         f, s = data['fibre'], data['sheet']
-        I    = lambda x, y: tf.einsum('...A,...AB,...B->...', x, C, y)
-        M    = lambda x, y: tf.einsum('eqA,eqB->eqAB', x, y)
+        I    = lambda x, y: contract('...A,...AB,...B->...', x, C, y)
+        M    = lambda x, y: contract('eqA,eqB->eqAB', x, y)
         return([(*self._along(I(f, f), self._af, self._bf), 2.0 * M(f, f)),
                 (*self._along(I(s, s), self._as, self._bs), 2.0 * M(s, s)),
                 (*self._across(I(f, s)), M(f, s) + M(s, f))])
@@ -100,7 +101,7 @@ class HolzapfelOgden(AbstractMaterial):
         for _, first, curve, M in self._terms(C, data):
             S     = S + first[..., None, None] * M
             if second:
-                D = D + curve[..., None, None, None, None] * tf.einsum('eqAB,eqCD->eqABCD', M, M)
+                D = D + curve[..., None, None, None, None] * contract('eqAB,eqCD->eqABCD', M, M)
         return(S, D)
 
     def shear_modulus(self) -> float:

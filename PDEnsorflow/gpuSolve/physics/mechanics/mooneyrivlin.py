@@ -5,6 +5,7 @@
     Copyright 2022-2023 Cesare Corrado (c.corrado@imperial.ac.uk)
 """
 import tensorflow as tf
+from gpuSolve.matrices.smallContraction import contract
 from gpuSolve.physics.mechanics.abstract_material import AbstractMaterial
 
 
@@ -30,8 +31,8 @@ class MooneyRivlin(AbstractMaterial):
         Sbar = 2.0 * (self._c1 + self._c2 * I1) * eye - 2.0 * self._c2 * Cbar
         if not second:
             return(Sbar, None)
-        D    = 4.0 * self._c2 * (tf.einsum('AB,CD->ABCD', eye, eye)
-                                 - 0.5 * (tf.einsum('AC,BD->ABCD', eye, eye) + tf.einsum('AD,BC->ABCD', eye, eye)))
+        D    = 4.0 * self._c2 * (contract('AB,CD->ABCD', eye, eye)
+                                 - 0.5 * (contract('AC,BD->ABCD', eye, eye) + contract('AD,BC->ABCD', eye, eye)))
         return(Sbar, D * tf.ones_like(Cbar)[..., None, None])
 
     def shear_modulus(self) -> float:

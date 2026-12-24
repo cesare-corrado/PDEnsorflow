@@ -12,6 +12,7 @@ from tensorflow.python.ops.linalg.sparse.sparse_csr_matrix_ops import CSRSparseM
 from gpuSolve.matrices.abstractForm import AbstractForm
 from gpuSolve.matrices.globalMatrices import _batch_contrabasis_dispatch
 from gpuSolve.matrices.localForms import local_matrix, local_vector
+from gpuSolve.matrices.smallContraction import broadcast_products, contract
 from gpuSolve.matrices.referenceElement import ELEMENT_DIM, quadrature, shape_functions
 
 
@@ -34,6 +35,12 @@ class NonlinearAssembler:
 
     add_boundary_form adds the integral of another AbstractForm on a part of the
     boundary, such as a pressure on the deformed surface.
+
+    fused_kernels (default False) compiles the kernel of a batch with XLA, with the
+    small products of the forms written as broadcast sums (see smallContraction),
+    so that each kernel becomes a few fused loops. It is 4 to 5 times faster on a
+    large mesh, the same to rounding; each batch shape is compiled once, which
+    takes seconds to a minute.
     """
 
     def __init__(self, spaces: list, form: AbstractForm, config: dict = None):
@@ -49,6 +56,9 @@ class NonlinearAssembler:
         self._batch : int            = None
         # device memory, in MiB, that the local matrices of a batch may take
         self._batch_mb : float       = 256.0
+        # XLA kernels with broadcast products: opt-in, as the compilation of every
+        # batch shape costs more than it saves on a small mesh or a short run
+        self._fused_kernels : bool   = False
         if config is not None:
             for attribute in self.__dict__.keys():
                 if attribute[1:] in config.keys():
@@ -321,6 +331,16 @@ class NonlinearAssembler:
         """ dtype() returns the precision of the assembly """
         return(self._dtype)
 
+    def fused_kernels(self) -> bool:
+        """ fused_kernels() returns True when the kernels are compiled by XLA """
+        return(self._fused_kernels)
+
+    def set_fused_kernels(self, fused: bool):
+        """ set_fused_kernels(fused) chooses XLA kernels with broadcast products (True)
+            or traced graphs with the library products (False); each is traced with
+            its own form, so the choice can change between two assemblies """
+        self._fused_kernels = bool(fused)
+
     def pattern(self) -> tuple:
         """ pattern() returns the row and the column of every entry, in CSR order """
         return(self._rows, self._cols)
@@ -332,18 +352,18 @@ class NonlinearAssembler:
         for f, space in enumerate(self._spaces):
             local = tf.reshape(U[self._offsets[f]:self._offsets[f + 1]], (-1, space.ncomp()))
             local = tf.gather(local, nodes[f])
-            fields.append((tf.einsum('qa,eai->eqi', group['shapes'][f][0], local),
-                           tf.einsum('eqaJ,eai->eqiJ', grads[f], local)))
+            fields.append((contract('qa,eai->eqi', group['shapes'][f][0], local),
+                           contract('eqaJ,eai->eqiJ', grads[f], local)))
         return(fields)
 
     def _batch_terms(self, what: str, group: dict, part: dict, U: tf.Tensor, old: list, params: dict) -> dict:
         """ local vectors or local matrices of a batch of elements """
         shapes = group['shapes']
         wdx    = part['wdx']
-        grads  = [tf.einsum('qad,edJ->eqaJ', dN, part['contra']) for _, dN in shapes]
+        grads  = [contract('qad,edJ->eqaJ', dN, part['contra']) for _, dN in shapes]
         fields = self._evaluate(U, group, part['nodes'], grads)
         before = [self._evaluate(V, group, part['nodes'], grads) for V in old]
-        x      = tf.einsum('qa,eaJ->eqJ', group['Nvert'], part['xvert'])
+        x      = contract('qa,eaJ->eqJ', group['Nvert'], part['xvert'])
         if what == 'residual':
             terms = group['form'].residual(fields, before, x, part['data'], params)
             return({f: local_vector(f0, f1, shapes[f][0], grads[f], wdx) for f, (f0, f1) in terms.items()})
@@ -351,21 +371,52 @@ class NonlinearAssembler:
         return({(r, c): local_matrix(*coef, shapes[r][0], grads[r], shapes[c][0], grads[c], wdx)
                 for (r, c), coef in terms.items()})
 
-    @tf.function(reduce_retracing=True)
-    def _residual_batch(self, g: int, part: dict, U: tf.Tensor, old: list, params: dict, sums: list) -> list:
+    def _residual_terms(self, g: int, part: dict, U: tf.Tensor, old: list, params: dict, sums: list) -> list:
+        """ sums plus the local vectors of a batch, added at their nodes """
         out = list(sums)
-        for f, local in self._batch_terms('residual', self._groups[g], part, U, old, params).items():
+        # run when the function is traced: the kernel holds the form chosen here
+        with broadcast_products(self._fused_kernels):
+            terms = self._batch_terms('residual', self._groups[g], part, U, old, params)
+        for f, local in terms.items():
             out[f] = out[f] + tf.math.unsorted_segment_sum(
                 tf.reshape(local, (-1, self._spaces[f].ncomp())), tf.reshape(part['nodes'][f], (-1,)),
                 self._spaces[f].nnodes())
         return(out)
 
-    @tf.function(reduce_retracing=True)
-    def _jacobian_batch(self, g: int, part: dict, U: tf.Tensor, old: list, params: dict) -> dict:
+    def _jacobian_terms(self, g: int, part: dict, U: tf.Tensor, old: list, params: dict) -> dict:
         """ local matrices of a batch: (e,a,i,b,k) -> one row of values per pair of nodes """
-        terms = self._batch_terms('tangent', self._groups[g], part, U, old, params)
+        with broadcast_products(self._fused_kernels):
+            terms = self._batch_terms('tangent', self._groups[g], part, U, old, params)
         return({block: tf.reshape(tf.transpose(local, (0, 1, 3, 2, 4)), (-1, local.shape[2] * local.shape[4]))
                 for block, local in terms.items()})
+
+    @tf.function(reduce_retracing=True)
+    def _residual_graph(self, g: int, part: dict, U: tf.Tensor, old: list, params: dict, sums: list) -> list:
+        return(self._residual_terms(g, part, U, old, params, sums))
+
+    @tf.function(reduce_retracing=True, jit_compile=True)
+    def _residual_fused(self, g: int, part: dict, U: tf.Tensor, old: list, params: dict, sums: list) -> list:
+        return(self._residual_terms(g, part, U, old, params, sums))
+
+    @tf.function(reduce_retracing=True)
+    def _jacobian_graph(self, g: int, part: dict, U: tf.Tensor, old: list, params: dict) -> dict:
+        return(self._jacobian_terms(g, part, U, old, params))
+
+    @tf.function(reduce_retracing=True, jit_compile=True)
+    def _jacobian_fused(self, g: int, part: dict, U: tf.Tensor, old: list, params: dict) -> dict:
+        return(self._jacobian_terms(g, part, U, old, params))
+
+    def _residual_batch(self, g: int, part: dict, U: tf.Tensor, old: list, params: dict, sums: list) -> list:
+        """ the traced residual of a batch, compiled by XLA when the kernels are fused """
+        if self._fused_kernels:
+            return(self._residual_fused(g, part, U, old, params, sums))
+        return(self._residual_graph(g, part, U, old, params, sums))
+
+    def _jacobian_batch(self, g: int, part: dict, U: tf.Tensor, old: list, params: dict) -> dict:
+        """ the traced local matrices of a batch, compiled by XLA when the kernels are fused """
+        if self._fused_kernels:
+            return(self._jacobian_fused(g, part, U, old, params))
+        return(self._jacobian_graph(g, part, U, old, params))
 
     def _parameters(self) -> list:
         # tensors, so that a new value (a time, a load) does not trace again

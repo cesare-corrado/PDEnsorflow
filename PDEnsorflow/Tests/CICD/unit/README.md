@@ -119,6 +119,13 @@ four pressures and the tension, solved without circulation, keeps the volumes at
 Mesh, surfaces and volume of the ventricle, its directions against the derivatives of the
 parametrisation; fibres per element and per quadrature point give the same residual.
 
+### `test_fused_kernels.py` &mdash; `smallContraction`, the fused kernels of `NonlinearAssembler`
+Every product of the mechanics kernels in the broadcast form against `tf.einsum` (and the
+default form identical to it), `small_matmul` with each transposition, the context that
+chooses the form; the residual and the Jacobian of two materials by region, a tension,
+inertia, viscosity, a pressure and a support, with and without XLA (P1 and P2-P1, to
+1e-12); `ElasticitySolver` passes the choice on.
+
 ### `test_elastodynamics.py` &mdash; `TimeScheme`, `TissueSupport`, inertia and viscosity
 Order and damping of both schemes (Bossak and generalized-alpha) on an oscillator; the
 generalized-alpha method damps the slow vibrations less, and with rho_inf = 1 (mid-point

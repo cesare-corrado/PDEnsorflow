@@ -26,6 +26,7 @@
     Copyright 2022-2023 Cesare Corrado (c.corrado@imperial.ac.uk)
 """
 import tensorflow as tf
+from gpuSolve.matrices.smallContraction import contract
 
 
 def local_vector(f0: tf.Tensor, f1: tf.Tensor, N: tf.Tensor, G: tf.Tensor, wdx: tf.Tensor) -> tf.Tensor:
@@ -39,9 +40,9 @@ def local_vector(f0: tf.Tensor, f1: tf.Tensor, N: tf.Tensor, G: tf.Tensor, wdx: 
     """
     out = None
     if f0 is not None:
-        out = tf.einsum('eq,eqi,qa->eai', wdx, f0, N)
+        out = contract('eq,eqi,qa->eai', wdx, f0, N)
     if f1 is not None:
-        term = tf.einsum('eqiJ,eqaJ->eai', f1 * wdx[:, :, tf.newaxis, tf.newaxis], G)
+        term = contract('eqiJ,eqaJ->eai', f1 * wdx[:, :, tf.newaxis, tf.newaxis], G)
         out  = term if out is None else out + term
     return(out)
 
@@ -62,19 +63,19 @@ def local_matrix(c00: tf.Tensor, c01: tf.Tensor, c10: tf.Tensor, c11: tf.Tensor,
     val = None
     grd = None
     if c00 is not None:
-        val = tf.einsum('eqik,qb->eqibk', c00, Nu)
+        val = contract('eqik,qb->eqibk', c00, Nu)
     if c01 is not None:
-        term = tf.einsum('eqikL,eqbL->eqibk', c01, Gu)
+        term = contract('eqikL,eqbL->eqibk', c01, Gu)
         val  = term if val is None else val + term
     if c10 is not None:
-        grd = tf.einsum('eqiJk,qb->eqiJbk', c10, Nu)
+        grd = contract('eqiJk,qb->eqiJbk', c10, Nu)
     if c11 is not None:
-        term = tf.einsum('eqiJkL,eqbL->eqiJbk', c11, Gu)
+        term = contract('eqiJkL,eqbL->eqiJbk', c11, Gu)
         grd  = term if grd is None else grd + term
     out = None
     if val is not None:
-        out = tf.einsum('eqibk,qa->eaibk', val * wdx[:, :, tf.newaxis, tf.newaxis, tf.newaxis], N)
+        out = contract('eqibk,qa->eaibk', val * wdx[:, :, tf.newaxis, tf.newaxis, tf.newaxis], N)
     if grd is not None:
-        term = tf.einsum('eqiJbk,eqaJ->eaibk', grd * wdx[:, :, tf.newaxis, tf.newaxis, tf.newaxis, tf.newaxis], G)
+        term = contract('eqiJbk,eqaJ->eaibk', grd * wdx[:, :, tf.newaxis, tf.newaxis, tf.newaxis, tf.newaxis], G)
         out  = term if out is None else out + term
     return(out)
