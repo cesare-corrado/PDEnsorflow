@@ -167,3 +167,27 @@ def test_adaptive_linear_tolerance():
         print(adaptive, pressures[-1], count)
     np.testing.assert_allclose(pressures[1], pressures[0], rtol=1.0e-6)
     assert iterations[1] < iterations[0]
+
+
+def test_warm_columns():
+    """The isovolumic contraction with the columns of the cavity started from those of the
+    last Newton iteration: the same pressures, to the tolerance of the Newton method, in
+    fewer linear iterations, and no more rebuilds of the preconditioner."""
+    pressures, iterations, rebuilds = [], [], []
+    for warm in (False, True):
+        model       = Windkessel({'cavities': [dict(WK, arterial_pressure=20.0)]})
+        solver, run = _ventricle(model, lambda t: 0.5 * t, preconditioner='amg', linear_toll=1.0e-10,
+                                 toll=1.0e-9, toll_rel=1.0e-8, adaptive_toll=True, warm_columns=warm)
+        assert solver.NonlinearSolver().warm_columns() is warm
+        count, built = 0, 0
+        for start in (0.0, 5.0, 10.0, 15.0):
+            run(np.array([start, start + 5.0]))
+            count += sum(solver.NonlinearSolver().linear_history())
+            built += solver.NonlinearSolver().nprecond()
+        pressures.append(model.history()['pressure'][:, 0])
+        iterations.append(count)
+        rebuilds.append(built)
+        print(warm, pressures[-1], count, built)
+    np.testing.assert_allclose(pressures[1], pressures[0], rtol=1.0e-6)
+    assert iterations[1] < iterations[0]
+    assert rebuilds[1] <= rebuilds[0]

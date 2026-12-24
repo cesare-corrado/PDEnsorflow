@@ -61,6 +61,8 @@ imposed values), and orders of convergence to a manufactured solution in 1D, 2D 
 ### `test_nonlinear_solvers.py` &mdash; `Newton` and `Broyden`
 Order of convergence, `Broyden` against its textbook formula with a dense matrix,
 line searches, reported failures, inexact solves and reuse of the preconditioner.
+A solve from a guess that needs no iteration, first after a build of the preconditioner,
+does not make the solves from zero that follow rebuild it.
 
 ### `test_hyperelasticity.py` &mdash; materials, `HyperelasticForm`, `PressureLoad`
 Stress and tangent against automatic differentiation of the energy, rigid rotation,
@@ -105,7 +107,8 @@ inflation, the volume gained equal to the integral of the inflow; an isovolumic
 contraction with both time schemes, the volume constant to 1e-9; the small ventricle as the
 left ventricle of `CircAdapt`, its volume that of the chamber of the model to 1e-8.
 With AMG and `adaptive_toll`, the isovolumic contraction gives the same pressures (1e-6)
-in fewer linear iterations (323 against 1324).
+in fewer linear iterations (323 against 1324); with `warm_columns` too, the same pressures
+in fewer iterations again (226), and no more rebuilds of the preconditioner.
 
 ### `test_four_chamber_box.py` &mdash; `FourChamberBox`, several cavities in one solid
 The four cavities are closed (no opening) and have the exact volumes of their boxes; the
