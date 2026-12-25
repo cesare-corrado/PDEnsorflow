@@ -134,6 +134,10 @@ derivatives at the quadrature points; everything else is shared.
 On the four-chamber heart (213,151 tetrahedra, Guccione and neo-Hooke, RTX A2000) one Jacobian takes 0.32 s
 instead of 1.68 s and one residual 0.14 s instead of 0.55 s, the same to 5e-14. Each batch shape is compiled
 once, about a minute for that mesh, so it is opt-in: it pays on large meshes and long runs.
+Each group of elements (the volume, each boundary form) has its own traced function, traced
+once per batch shape: one function for all would be traced again at each group, and
+TensorFlow would warn of the retracing. The function of a group is a `functools.partial`, not a closure:
+TensorFlow counts the traces of all the functions with the same Python code together.
 
 `device_arrays` keeps the arrays with a row per element on the device, cut into batches once, instead
 of sending each batch at every assembly. They are small next to the local matrices (76 MiB for the

@@ -201,3 +201,33 @@ def test_traced_evaluate(fused):
     count = problem._traced_functions[(stretch, fused)].experimental_get_tracing_count()
     np.testing.assert_allclose(problem.evaluate(stretch, 1.1 * U, traced=True), problem.evaluate(stretch, 1.1 * U), rtol=1.0e-13)
     assert problem._traced_functions[(stretch, fused)].experimental_get_tracing_count() == count <= 2
+
+
+@pytest.mark.parametrize('fused', [False, True])
+def test_each_group_is_traced_once_per_batch_shape(fused):
+    """Each group has its own traced function: at most two traces (the full batches and
+    the last one), none at the next assemblies, and TensorFlow does not warn of
+    retracing (it counts the traces of all the functions with the same Python code
+    together, so the groups must not share theirs)."""
+    import logging
+    warnings = []
+    handler  = logging.Handler()
+    handler.emit = lambda record: warnings.append(record.getMessage())
+    tf.get_logger().addHandler(handler)
+    problem, U = _assembler(fused, False)
+    problem.set_device_arrays(True)
+    for group in problem._groups:
+        group['batch'] = 7
+    try:
+        problem.residual(U)
+        problem.jacobian_values(U)
+    finally:
+        tf.get_logger().removeHandler(handler)
+    assert not [w for w in warnings if 'retracing' in w]
+    counts = {key: f.experimental_get_tracing_count() for key, f in problem._batch_functions.items()}
+    assert len(counts) == 2 * len(problem._groups) and len(problem._groups) >= 3
+    assert all(1 <= count <= 2 for count in counts.values())
+    for _ in range(2):
+        problem.residual(1.1 * U)
+        problem.jacobian_values(1.1 * U)
+    assert {key: f.experimental_get_tracing_count() for key, f in problem._batch_functions.items()} == counts

@@ -5,6 +5,7 @@
 
     Copyright 2022-2023 Cesare Corrado (c.corrado@imperial.ac.uk)
 """
+import functools
 import numpy as np
 import scipy.sparse as sp
 import tensorflow as tf
@@ -88,6 +89,9 @@ class NonlinearAssembler:
         self._device_slots : dict    = {}
         # evaluate(traced=True): for each (function, fused_kernels), its traced graph
         self._traced_functions : dict = {}
+        # for each ('residual' or 'jacobian', fused_kernels, group number), the traced
+        # function of a batch of the group
+        self._batch_functions : dict = {}
         self._rows : np.ndarray      = None
         self._cols : np.ndarray      = None
         self._pattern : dict         = None
@@ -428,33 +432,29 @@ class NonlinearAssembler:
         return({block: tf.reshape(tf.transpose(local, (0, 1, 3, 2, 4)), (-1, local.shape[2] * local.shape[4]))
                 for block, local in terms.items()})
 
-    @tf.function(reduce_retracing=True)
-    def _residual_graph(self, g: int, part: dict, U: tf.Tensor, old: list, params: dict, sums: list) -> list:
-        return(self._residual_terms(g, part, U, old, params, sums))
-
-    @tf.function(reduce_retracing=True, jit_compile=True)
-    def _residual_fused(self, g: int, part: dict, U: tf.Tensor, old: list, params: dict, sums: list) -> list:
-        return(self._residual_terms(g, part, U, old, params, sums))
-
-    @tf.function(reduce_retracing=True)
-    def _jacobian_graph(self, g: int, part: dict, U: tf.Tensor, old: list, params: dict) -> dict:
-        return(self._jacobian_terms(g, part, U, old, params))
-
-    @tf.function(reduce_retracing=True, jit_compile=True)
-    def _jacobian_fused(self, g: int, part: dict, U: tf.Tensor, old: list, params: dict) -> dict:
-        return(self._jacobian_terms(g, part, U, old, params))
+    def _batch_function(self, what: str, g: int):
+        """ the traced function of a batch of group g: the residual or the local matrices,
+            compiled by XLA when the kernels are fused. One function per group: the
+            groups differ in their form and their arrays, so one function for all would
+            be traced again for each group (and TensorFlow warns of the retracing); a
+            group is traced once per batch shape, at its first assembly """
+        key = (what, self._fused_kernels, g)
+        if key not in self._batch_functions:
+            # a partial, not a closure: TensorFlow counts the traces of all the functions
+            # with the same code together (the closures of every group would share
+            # theirs), and a partial is counted on its own
+            terms = self._residual_terms if what == 'residual' else self._jacobian_terms
+            self._batch_functions[key] = tf.function(functools.partial(terms, g), reduce_retracing=True,
+                                                     jit_compile=self._fused_kernels)
+        return(self._batch_functions[key])
 
     def _residual_batch(self, g: int, part: dict, U: tf.Tensor, old: list, params: dict, sums: list) -> list:
         """ the traced residual of a batch, compiled by XLA when the kernels are fused """
-        if self._fused_kernels:
-            return(self._residual_fused(g, part, U, old, params, sums))
-        return(self._residual_graph(g, part, U, old, params, sums))
+        return(self._batch_function('residual', g)(part, U, old, params, sums))
 
     def _jacobian_batch(self, g: int, part: dict, U: tf.Tensor, old: list, params: dict) -> dict:
         """ the traced local matrices of a batch, compiled by XLA when the kernels are fused """
-        if self._fused_kernels:
-            return(self._jacobian_fused(g, part, U, old, params))
-        return(self._jacobian_graph(g, part, U, old, params))
+        return(self._batch_function('jacobian', g)(part, U, old, params))
 
     def _batch_slots(self, g: int, block: tuple, piece: slice) -> tf.Tensor:
         """ the places of the local matrices of a batch in the entries of block """

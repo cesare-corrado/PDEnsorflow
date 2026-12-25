@@ -140,7 +140,8 @@ inertia, viscosity, a pressure and a support, with and without XLA (P1 and P2-P1
 With the element arrays kept on the device (several batches per group), the residual and the
 Jacobian are those of the batches sent at each assembly, also after the tension changes, and
 `update_element_data` sends again only the element data that changed. `evaluate` in a
-traced graph gives the eager values, with one trace per batch shape.
+traced graph gives the eager values, with one trace per batch shape. Each group has its
+own traced function, traced at most twice, and never again at the next assemblies.
 
 ### `test_elastodynamics.py` &mdash; `TimeScheme`, `TissueSupport`, inertia and viscosity
 Order and damping of both schemes (Bossak and generalized-alpha) on an oscillator; the
