@@ -72,10 +72,40 @@ def test_a_cycle_repeats_the_twitch_and_the_state_goes_back():
 
 
 def test_wrong_inputs_are_refused():
-    with pytest.raises(ValueError, match='values for'):
+    with pytest.raises(ValueError, match='for 3 elements'):
         TanhTension(3, {'activation': [0.0, 1.0]})
     with pytest.raises(ValueError, match='cycle'):
         TanhTension(1, {'cycle': -1.0})
+
+
+
+def test_several_times_per_element_average_their_tensions():
+    """With k activation times per element (its nodes) the tension is the mean of the k
+    tensions, each with its own time and parameters; k equal times give the tension of one
+    time; during the upstroke the mean is above the tension at the mean time. Length
+    dependence and wrong shapes are refused."""
+    times = np.array([[10.0, 20.0, 30.0, 40.0], [5.0, 5.0, 5.0, 5.0]])
+    peaks = np.array([[100.0, 100.0, 25.0, 100.0], [60.0, 60.0, 60.0, 60.0]])
+    model = TanhTension(2, {'activation': times, 'Tpeak': peaks, 't_emd': 15.0})
+    single = TanhTension(2, {'activation': [25.0, 5.0], 'Tpeak': [100.0, 60.0], 't_emd': 15.0})
+    assert model.points() == 4 and single.points() == 1
+    for time in (40.0, 60.0, 200.0, 700.0):
+        model.set_time(time)
+        single.set_time(time)
+        T, dT  = _tension(model, np.ones((2, 1)))
+        expect = [np.mean([_formula(time - t - 15.0, 1.0, Tpeak=p) for t, p in zip(times[e], peaks[e])]) for e in range(2)]
+        np.testing.assert_allclose(T[:, 0], expect, rtol=1.0e-12, atol=1.0e-14)
+        assert np.all(dT == 0.0)
+        # the second element has four equal times: the tension of one time
+        np.testing.assert_allclose(T[1, 0], _tension(single, np.ones((2, 1)))[0][1, 0], rtol=1.0e-14)
+    model.set_time(60.0)
+    spread = TanhTension(1, {'activation': [[10.0, 20.0, 30.0, 40.0]], 't_emd': 15.0, 'time': 60.0})
+    middle = TanhTension(1, {'activation': 25.0, 't_emd': 15.0, 'time': 60.0})
+    assert _tension(spread, np.ones((1, 1)))[0][0, 0] > 1.05 * _tension(middle, np.ones((1, 1)))[0][0, 0]
+    with pytest.raises(ValueError, match='ldOn 0'):
+        TanhTension(2, {'activation': times, 'ldOn': 1})
+    with pytest.raises(ValueError, match='point'):
+        TanhTension(2, {'activation': times, 'Tpeak': np.ones((2, 3))})
 
 
 def test_a_free_cube_shortens_to_the_balance_of_the_tension():

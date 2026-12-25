@@ -10,7 +10,10 @@
     act on the potential, so the activation is found first, by a monodomain run of the
     same parameters on the elements of the intracellular phys_region (the myocardium),
     and the mechanics follows. The run of the potential is written in the folder
-    `activation` of the output; an element has the mean time of its nodes.
+    `activation` of the output. As in the reference, the tension of an element is the
+    mean of the tensions of its nodes, each with its own activation time and the
+    TanhStress of its region (MechanicsMapper.tension); with length dependence (ldOn 1)
+    an element has the mean time of its nodes, as each node would need its own stretch.
 
     Output, in simID:
       * u.igb: the displacement of the nodes (um, vec3f), every spacedt;
@@ -79,7 +82,9 @@ class MechanicsRunner:
         return(self._outdir)
 
     def activation(self) -> np.ndarray:
-        """ activation() returns the activation time of each element (ms), or None """
+        """ activation() returns the activation times of TanhTension (ms): of the nodes
+            of each element, shape (nelem,4), or of each element (ldOn 1); None without
+            TanhStress """
         return(self._activation)
 
     def elapsed(self) -> float:
@@ -141,7 +146,15 @@ class MechanicsRunner:
         if any(fraction != 0.0 for fraction in config['fractions'][1:]):
             config['sheets'] = np.asarray(fibres, dtype=np.float64)[:, 3:6]
         constant  = self._mapper.value('constant_active_stress')
+        elements  = np.asarray(self._mesh.Elems()['Tetras'][:, :4], dtype=np.int64)
         tanh      = mm.tension(self._tags)
+        nodal     = tanh is not None and not tanh['ldOn']
+        if nodal:
+            tanh  = mm.tension(self._tags, elements)
+        elif tanh is not None:
+            self._mapper.add_note('TanhStress ldOn = 1: the tension of an element is the one at the mean '
+                                  'activation time of its nodes; the reference takes the mean of the tensions '
+                                  'of its nodes')
         if tanh is None and constant == 0.0:
             return
         if config['fibres'] is None:
@@ -152,7 +165,7 @@ class MechanicsRunner:
             solver.set_active_stress(ActiveStress(PrescribedTension(constant, nelem), config))
             return
         threshold, cycle = tanh.pop('VmThresh'), self.__cycle()
-        self._activation = self.__activation_times(threshold, micrometres, fibres, cycle)
+        self._activation = self.__activation_times(threshold, micrometres, fibres, cycle, nodal)
         tanh.update({'activation': self._activation, 'cycle': cycle})
         solver.set_active_stress(ActiveStress(TanhTension(nelem, tanh), config))
 
@@ -169,9 +182,11 @@ class MechanicsRunner:
         return(cycles.pop() if len(cycles) == 1 else 0.0)
 
     # ---- the activation run ---------------------------------------------------
-    def __activation_times(self, threshold: float, micrometres: np.ndarray, fibres: np.ndarray, cycle: float) -> np.ndarray:
-        """ the activation time of each element: a monodomain run on the myocardium, with
-            a detector of the upward crossing of threshold, for one cycle """
+    def __activation_times(self, threshold: float, micrometres: np.ndarray, fibres: np.ndarray, cycle: float,
+                           nodal: bool) -> np.ndarray:
+        """ the activation times of the nodes of each element (nodal) or of each element:
+            a monodomain run on the myocardium, with a detector of the upward crossing of
+            threshold, for one cycle """
         from gpuSolve.carp_compatibility.parametermapper import ParameterMapper
         from gpuSolve.carp_compatibility.simulationrunner import SimulationRunner
         m        = self._mapper
@@ -223,6 +238,14 @@ class MechanicsRunner:
         times  = np.full(micrometres.shape[0], -1.0)
         times[nodes] = lat
         mine   = times[elements]
+        if nodal:
+            # a node that never activated has no tension, nor has an element out of the
+            # myocardium (also one whose nodes all lie on it)
+            out = np.where((mine < 0.0) | ~tissue[:, None], np.inf, mine)
+            late = int(np.count_nonzero(np.all(mine < 0.0, axis=1) & tissue))
+            if late > 0:
+                m.add_note('{} element(s) of the myocardium have no node that activated: no tension there'.format(late))
+            return(out)
         # out of the myocardium, also an element whose nodes all lie on it
         never  = np.any(mine < 0.0, axis=1) | ~tissue
         out    = np.where(never, np.inf, np.mean(mine, axis=1))

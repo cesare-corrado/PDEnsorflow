@@ -158,9 +158,10 @@ def test_a_static_run_is_the_problem_of_the_solver(tmp_path, monkeypatch):
 
 
 def test_an_active_run_takes_its_activation_from_the_monodomain(tmp_path, monkeypatch):
-    """TanhStress: the activation of each element is the mean of the first crossings of
-    -60 mV of its nodes in the monodomain run, which travel from the stimulus; the solid
-    is the one of TanhTension at those times, and shortens along its fibres."""
+    """TanhStress: the activation times are the first crossings of -60 mV of the nodes
+    in the monodomain run, which travel from the stimulus; the tension of an element is
+    the mean of those of its nodes, the solid is the one of TanhTension at those times,
+    and shortens along its fibres."""
     monkeypatch.chdir(tmp_path)
     mesh, left, _ = _write_block(str(tmp_path))
     runner = _runner(str(tmp_path), ACTIVE)
@@ -170,7 +171,7 @@ def test_an_active_run_takes_its_activation_from_the_monodomain(tmp_path, monkey
     x   = mesh.Pts()[:, 0]
     assert lat[x < 1.0].max() < lat[x > SIZE[0] - 1.0].min()
     elements = mesh.Elems()['Tetras'][:, :4]
-    np.testing.assert_allclose(runner.activation(), lat[elements].mean(axis=1), rtol=1.0e-12)
+    np.testing.assert_allclose(runner.activation(), lat[elements], rtol=1.0e-12)
 
     mesh.set_Pts(mesh.Pts() * 1.0e-3)
     nelem  = elements.shape[0]
@@ -180,7 +181,7 @@ def test_an_active_run_takes_its_activation_from_the_monodomain(tmp_path, monkey
     solver.set_mesh(mesh)
     solver.set_material(Guccione({'c': 2.0, 'bf': 8.0, 'bt': 3.0, 'bfs': 4.0, 'fibres': fibres}))
     solver.impose(left, [0.0, 0.0, 0.0], [0, 1, 2])
-    tension = TanhTension(nelem, {'Tpeak': 20.0, 't_emd': 0.0, 'activation': lat[elements].mean(axis=1)})
+    tension = TanhTension(nelem, {'Tpeak': 20.0, 't_emd': 0.0, 'activation': lat[elements]})
     solver.set_active_stress(ActiveStress(tension, {'fibres': fibres}))
     solver.finalize_for_run()
     assert solver.solve(1.0)
@@ -190,6 +191,54 @@ def test_an_active_run_takes_its_activation_from_the_monodomain(tmp_path, monkey
     frames = _frames(os.path.join('out_active', 'u.igb'), x.shape[0])
     assert frames.shape[0] == 3
     assert frames[-1][x > SIZE[0] - 1.0, 0].mean() < -10.0
+
+
+
+TWO_TENSIONS = ACTIVE.replace("""phys_region[0].num_IDs = 1
+phys_region[0].ID[0] = 1
+""", """phys_region[0].num_IDs = 2
+phys_region[0].ID[0] = 1
+phys_region[0].ID[1] = 2
+""").replace("""num_imp_regions = 1
+imp_region[0].im = tenTusscherPanfilov
+imp_region[0].plugins = TanhStress
+imp_region[0].plug_param = "Tpeak=20,t_emd=0"
+""", """num_imp_regions = 2
+imp_region[0].im = tenTusscherPanfilov
+imp_region[0].plugins = TanhStress
+imp_region[0].plug_param = "Tpeak=20,t_emd=0"
+imp_region[1].im = tenTusscherPanfilov
+imp_region[1].num_IDs = 1
+imp_region[1].ID[0] = 2
+imp_region[1].plugins = TanhStress
+imp_region[1].plug_param = "Tpeak=5,t_emd=0"
+""")
+
+
+@pytest.mark.parametrize('ldOn', [0, 1])
+def test_a_node_between_two_regions_takes_the_tension_of_the_last(tmp_path, monkeypatch, ldOn):
+    """Two halves with TanhStress of Tpeak 20 and 5: each node has the parameters of the
+    highest-numbered imp_region among its elements, so the nodes of the middle plane have
+    Tpeak 5 in the elements of both halves. With ldOn 1 an element keeps its own Tpeak and
+    the mean time of its nodes, with a note."""
+    monkeypatch.chdir(tmp_path)
+    mesh, _, _ = _write_block(str(tmp_path), halves=True)
+    text   = TWO_TENSIONS if not ldOn else TWO_TENSIONS.replace('Tpeak=20,t_emd=0', 'Tpeak=20,t_emd=0,ldOn=1').replace(
+        'Tpeak=5,t_emd=0', 'Tpeak=5,t_emd=0,ldOn=1')
+    runner = _runner(str(tmp_path), text)
+    runner.build()
+    tension  = runner.solver().Assembler().Form().Active().Tension()
+    elements = mesh.Elems()['Tetras'][:, :4]
+    centre   = mesh.Pts()[elements].mean(axis=1)[:, 0] > 0.5 * SIZE[0]
+    peaks    = tension._values['Tpeak']
+    if ldOn:
+        assert tension.points() == 1 and runner.activation().shape == (elements.shape[0],)
+        np.testing.assert_array_equal(peaks[:, 0], np.where(centre, 5.0, 20.0))
+        return
+    middle   = np.abs(mesh.Pts()[elements][:, :, 0] - 0.5 * SIZE[0]) < 1.0
+    assert tension.points() == 4 and runner.activation().shape == elements.shape
+    assert np.any(middle[~centre]) and np.any(middle[centre])
+    np.testing.assert_array_equal(peaks, np.where(middle | centre[:, None], 5.0, 20.0))
 
 
 @pytest.mark.parametrize('extra,message', [
