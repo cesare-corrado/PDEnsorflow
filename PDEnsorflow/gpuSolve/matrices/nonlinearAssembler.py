@@ -37,7 +37,8 @@ class NonlinearAssembler:
     batches once: they are small next to the local matrices (76 MiB for the 213,151
     tetrahedra of a four-chamber heart), and sending them again at every assembly
     costs more than the kernels of a small batch. The element data changed by
-    update_element_data are sent again, and only those.
+    update_element_data are sent again, and only those. The places of the local
+    matrices in the entries of the matrix stay on the device as well.
 
     add_boundary_form adds the integral of another AbstractForm on a part of the
     boundary, such as a pressure on the deformed surface.
@@ -82,6 +83,11 @@ class NonlinearAssembler:
         # with device_arrays: for each group number, the (arrays of the batch, slice)
         # on the device, made at the first assembly
         self._device_batches : dict  = {}
+        # with device_arrays: for each (group, block, first element of the batch), the
+        # places of the local matrices in the entries of the block, on the device
+        self._device_slots : dict    = {}
+        # evaluate(traced=True): for each (function, fused_kernels), its traced graph
+        self._traced_functions : dict = {}
         self._rows : np.ndarray      = None
         self._cols : np.ndarray      = None
         self._pattern : dict         = None
@@ -263,6 +269,7 @@ class NonlinearAssembler:
             slot                  = slot.reshape(ar.shape[0], -1)
             for group in self._groups:
                 group['slots'][(r, c)] = slot[group['elements']].astype(np.int32)
+        self._device_slots = {}
         rows, cols = np.concatenate(rows), np.concatenate(cols)
         order      = np.argsort(rows * self.size() + cols, kind='stable')
         self._rows, self._cols = rows[order], cols[order]
@@ -370,6 +377,7 @@ class NonlinearAssembler:
             integrated (False, which frees them) """
         self._device_arrays  = bool(keep)
         self._device_batches = {}
+        self._device_slots   = {}
 
     def pattern(self) -> tuple:
         """ pattern() returns the row and the column of every entry, in CSR order """
@@ -448,6 +456,15 @@ class NonlinearAssembler:
             return(self._jacobian_fused(g, part, U, old, params))
         return(self._jacobian_graph(g, part, U, old, params))
 
+    def _batch_slots(self, g: int, block: tuple, piece: slice) -> tf.Tensor:
+        """ the places of the local matrices of a batch in the entries of block """
+        if not self._device_arrays:
+            return(tf.constant(self._groups[g]['slots'][block][piece].ravel()))
+        key = (g, block, piece.start)
+        if key not in self._device_slots:
+            self._device_slots[key] = tf.constant(self._groups[g]['slots'][block][piece].ravel())
+        return(self._device_slots[key])
+
     def _parameters(self) -> list:
         # tensors, so that a new value (a time, a load) does not trace again
         return([{name: tf.constant(value, dtype=self._dtype) for name, value in group['form'].parameters().items()}
@@ -506,19 +523,39 @@ class NonlinearAssembler:
             total += float(tf.reduce_sum(part['wdx'] * function(self._evaluate(U, group, part['nodes'], grads))))
         return(total)
 
-    def evaluate(self, function, U: tf.Tensor) -> np.ndarray:
-        """ evaluate(function,U) returns function(fields,data) at the quadrature points of
-            the elements, shape (nelements,npoints,...), with fields and data as in
-            AbstractForm """
+    def evaluate(self, function, U: tf.Tensor, traced: bool = False) -> np.ndarray:
+        """ evaluate(function,U,traced) returns function(fields,data) at the quadrature
+            points of the elements, shape (nelements,npoints,...), with fields and data
+            as in AbstractForm. traced (default False) runs function in a traced graph,
+            compiled by XLA when the kernels are fused: function must then be made of
+            TensorFlow operations, and be the same object at every call, as each new
+            object is traced again """
         U   = tf.cast(tf.convert_to_tensor(U), self._dtype)
         out = []
         for g, part, _ in self._batches():
             if g > 0:
                 break
+            if traced:
+                out.append(self.__traced(function)(part, U).numpy())
+                continue
             group = self._groups[g]
             grads = [tf.einsum('qad,edJ->eqaJ', dN, part['contra']) for _, dN in group['shapes']]
             out.append(function(self._evaluate(U, group, part['nodes'], grads), part['data']).numpy())
         return(np.concatenate(out))
+
+    def __traced(self, function):
+        """ the traced graph of function on a batch of the elements, see evaluate """
+        fused = self._fused_kernels
+        if (function, fused) not in self._traced_functions:
+            def run(part: dict, U: tf.Tensor) -> tf.Tensor:
+                # the eager small products of float64 are slow: 15 times slower than
+                # the fused kernel for the fibre stretch of a ventricle
+                with broadcast_products(fused):
+                    group = self._groups[0]
+                    grads = [contract('qad,edJ->eqaJ', dN, part['contra']) for _, dN in group['shapes']]
+                    return(function(self._evaluate(U, group, part['nodes'], grads), part['data']))
+            self._traced_functions[(function, fused)] = tf.function(run, reduce_retracing=True, jit_compile=fused)
+        return(self._traced_functions[(function, fused)])
 
     def interpolate(self, values: np.ndarray) -> np.ndarray:
         """ interpolate(values) returns a quantity given at the points of the mesh at the
@@ -547,8 +584,7 @@ class NonlinearAssembler:
         prm  = self._parameters()
         for g, part, piece in self._batches():
             for block, local in self._jacobian_batch(g, part, U, self._old, prm[g]).items():
-                slots = tf.constant(self._groups[g]['slots'][block][piece].ravel())
-                sums[block].scatter_add(tf.IndexedSlices(local, slots))
+                sums[block].scatter_add(tf.IndexedSlices(local, self._batch_slots(g, block, piece)))
                 del local
         values = tf.concat([tf.zeros((self._nzeros,), dtype=self._dtype)] + [tf.reshape(s, (-1,)) for s in sums.values()], axis=0)
         del sums
@@ -576,7 +612,7 @@ class NonlinearAssembler:
             if g > 0:
                 break
             local = self._jacobian_batch(g, part, U, [], prm[g])[block]
-            sums[block].scatter_add(tf.IndexedSlices(local, tf.constant(self._groups[g]['slots'][block][piece].ravel())))
+            sums[block].scatter_add(tf.IndexedSlices(local, self._batch_slots(g, block, piece)))
             del local
         values = tf.concat([tf.zeros((self._nzeros,), dtype=self._dtype)] + [tf.reshape(s, (-1,)) for s in sums.values()], axis=0)
         del sums

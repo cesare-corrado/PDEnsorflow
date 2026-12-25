@@ -608,7 +608,14 @@ class ElasticitySolver(NonlinearPhysics):
     def stretch(self) -> np.ndarray:
         """ stretch() returns the stretch of the contracting fibres at the quadrature
             points, shape (nelements,npoints) """
-        return(self._Assembler.evaluate(lambda fields, data: self._Form.stretch(fields[0][1], data), self._U))
+        # traced with the fused kernels only: on a small mesh the tracing costs more
+        # than it saves
+        return(self._Assembler.evaluate(self._stretch_at, self._U, traced=self._Assembler.fused_kernels()))
+
+    def _stretch_at(self, fields: list, data: dict) -> tf.Tensor:
+        """ the stretch of the contracting fibres from the fields, the same object at
+            every call, as evaluate(traced=True) requires """
+        return(self._Form.stretch(fields[0][1], data))
 
     def load_history(self) -> list:
         """ load_history() returns (load, nonlinear iterations, linear iterations)

@@ -92,7 +92,8 @@ Volume of the ventricle and of its wall to round-off, convergence to the ellipso
 and the derivative of the force on the caps against differences (2D, 3D, orders 1 and 2);
 a cube with three openings keeps its exact volume under affine maps, and the force of a
 pressure has no resultant and no moment; closed surface and rigid motion; inflation of a
-ventricle with the force on the cap.
+ventricle with the force on the cap. The loads kept for the last displacement give the
+values of a new cavity, also when the caller changes its array in place.
 
 ### `test_circadapt.py` &mdash; `CircAdapt`
 The closed circulation alone conserves the blood (1e-12) and starts as the reference's
@@ -136,7 +137,8 @@ inertia, viscosity, a pressure and a support, with and without XLA (P1 and P2-P1
 1e-12); `ElasticitySolver` passes the choice on.
 With the element arrays kept on the device (several batches per group), the residual and the
 Jacobian are those of the batches sent at each assembly, also after the tension changes, and
-`update_element_data` sends again only the element data that changed.
+`update_element_data` sends again only the element data that changed. `evaluate` in a
+traced graph gives the eager values, with one trace per batch shape.
 
 ### `test_elastodynamics.py` &mdash; `TimeScheme`, `TissueSupport`, inertia and viscosity
 Order and damping of both schemes (Bossak and generalized-alpha) on an oscillator; the

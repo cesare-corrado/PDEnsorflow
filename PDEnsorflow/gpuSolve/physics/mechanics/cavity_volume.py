@@ -74,11 +74,16 @@ class CavityVolume:
         self._coords : np.ndarray     = None
         self._load : float            = 1.0
         self._Lining : PressureLoad   = PressureLoad(0.0)
+        # (displacement, positions, loads of the lining, loads of the caps) of the last
+        # displacement: an iteration of the Newton method asks for the volume and twice
+        # for its gradient at the same one (a third of the time of a heart step)
+        self._last : tuple            = None
 
     def setup(self, space: FunctionSpace):
         """ setup(space) finds the facets, their orientation and the openings in the space
             of the displacement """
         try:
+            self._last   = None
             self._dim    = space.ncomp()
             self._coords = space.coordinates()[:, :self._dim]
             self._nreal  = self._coords.shape[0]
@@ -209,10 +214,18 @@ class CavityVolume:
         x = self._coords + np.asarray(displacement, dtype=np.float64).reshape(self._nreal, self._dim)
         return(np.vstack([x, self._means @ x]))
 
+    def _surface_loads(self, displacement: np.ndarray) -> tuple:
+        """ the positions and the loads of the lining and of the caps, for the
+            displacement; the same arrays as the last time for the same displacement """
+        u = np.asarray(displacement, dtype=np.float64)
+        if self._last is None or not np.array_equal(self._last[0], u):
+            x          = self._positions(u)
+            self._last = (u.copy(), x, self._loads(x, self._lining), self._loads(x, self._cap))
+        return(self._last[1:])
+
     def _signed_volume(self, displacement: np.ndarray) -> float:
-        x = self._positions(displacement)
-        L = self._loads(x, self._lining) + self._loads(x, self._cap)
-        return(float(np.sum(x * L)) / self._dim)
+        x, lining, cap = self._surface_loads(displacement)
+        return(float(np.sum(x * (lining + cap))) / self._dim)
 
     # ---- the cavity pressure ------------------------------------------------
     def select(self):
@@ -300,12 +313,12 @@ class CavityVolume:
     def lining_gradient(self, displacement: np.ndarray) -> np.ndarray:
         """ lining_gradient(displacement) returns the part of dV/du from the lining: the force
             of a unit cavity pressure on it """
-        return(self._orientation * self._loads(self._positions(displacement), self._lining)[:self._nreal])
+        return(self._orientation * self._surface_loads(displacement)[1][:self._nreal])
 
     def cap_gradient(self, displacement: np.ndarray) -> np.ndarray:
         """ cap_gradient(displacement) returns the part of dV/du from the caps, at the nodes
             of the openings: zero for a closed lining """
-        L = self._loads(self._positions(displacement), self._cap)
+        L = self._surface_loads(displacement)[2]
         return(self._orientation * (L[:self._nreal] + self._means.T @ L[self._nreal:]))
 
     def lining_sign(self) -> float:
