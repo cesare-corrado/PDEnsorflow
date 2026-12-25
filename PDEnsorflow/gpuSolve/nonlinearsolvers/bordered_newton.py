@@ -87,7 +87,7 @@ class BorderedNewton(Newton):
             g                       = np.asarray(border.residual(U), dtype=np.float64)
             self._residual_history  = [float(tf.norm(R))]
             self._border_history    = [float(np.abs(g).max())]
-            self._target            = max(self._toll, self._toll_rel * self._residual_history[0])
+            self._target            = max(self._toll, self._toll_rel * self._relative_base())
             self._start()
             while np.isfinite(self._residual_history[-1]) and np.isfinite(self._border_history[-1]):
                 if self._verbose:

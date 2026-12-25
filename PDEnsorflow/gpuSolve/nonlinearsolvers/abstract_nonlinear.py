@@ -68,6 +68,9 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
         # tighter tolerance needs more iterations with the same preconditioner, so the
         # counts are compared per decade (with a fixed tolerance, as before)
         self._precond_decades : float  = None
+        # the norm that toll_rel multiplies in the next solve, instead of its first
+        # residual (see set_reference_residual); used once
+        self._reference_residual : float = None
 
     def _configure(self, config: dict):
         if config is not None:
@@ -115,6 +118,19 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
     def set_toll_rel(self, tollrel: float):
         """ set_toll_rel(tollrel) sets the tolerance on ||F|| relative to its first value """
         self._toll_rel = tollrel
+
+    def set_reference_residual(self, norm: float):
+        """ set_reference_residual(norm) makes the next solve stop at toll_rel times norm
+            instead of toll_rel times its first residual: a solve started from a better
+            guess (a prediction) then keeps the target it would have had from the usual
+            one, instead of a tighter one """
+        self._reference_residual = norm
+
+    def _relative_base(self) -> float:
+        """ the norm that toll_rel multiplies in this solve; it forgets the reference """
+        base                     = self._residual_history[0] if self._reference_residual is None else self._reference_residual
+        self._reference_residual = None
+        return(base)
 
     def set_precond_growth(self, growth: float):
         """ set_precond_growth(growth) sets when an old preconditioner is replaced: 0
@@ -242,7 +258,7 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
             U                       = tf.convert_to_tensor(U0)
             R                       = self._Problem.residual(U)
             self._residual_history  = [float(tf.norm(R))]
-            target                  = max(self._toll, self._toll_rel * self._residual_history[0])
+            target                  = max(self._toll, self._toll_rel * self._relative_base())
             self._target            = target
             self._start()
             while np.isfinite(self._residual_history[-1]):

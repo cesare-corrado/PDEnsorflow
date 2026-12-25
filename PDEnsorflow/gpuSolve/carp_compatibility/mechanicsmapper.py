@@ -252,7 +252,11 @@ class MechanicsMapper:
                    'warm_columns': True,
                    # the element arrays of a whole organ take tens of MiB on the device:
                    # sending them once saves a copy at every assembly
-                   'device_arrays': True}
+                   'device_arrays': True,
+                   # each time step starts from 2 u_n - u_n-1 (and the same for the cavity
+                   # pressures), with the Newton target of the usual start: one Newton
+                   # iteration less in most steps, the same accuracy
+                   'predictor': 'linear'}
         if inertia:
             config.update({'time_scheme': 'generalized_alpha', 'rho_inf': m.value('mech_rho_inf'),
                            'mass_damping': m.value('mech_mass_damping'),
