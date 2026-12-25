@@ -149,3 +149,36 @@ def test_the_solver_passes_the_choice_on():
         assert solver._Assembler.fused_kernels() == fused
         out.append(solver.displacement())
     assert np.abs(out[1] - out[0]).max() < 1.0e-10 * np.abs(out[0]).max()
+
+
+@pytest.mark.parametrize('fused', [False, True])
+def test_element_arrays_on_the_device(fused):
+    """With the element arrays kept on the device (several batches per group): the same
+    residual and Jacobian, also after the tension changes; update_element_data sends
+    again only the element data whose values changed."""
+    plain, U = _assembler(fused, False)
+    kept, _  = _assembler(fused, False)
+    for problem in (plain, kept):
+        for group in problem._groups:
+            group['batch'] = 7
+    kept.set_device_arrays(True)
+    assert kept.device_arrays() and not plain.device_arrays()
+    for step in range(2):
+        R0, R1 = plain.residual(U).numpy(), kept.residual(U).numpy()
+        J0, J1 = plain.jacobian_values(U).numpy(), kept.jacobian_values(U).numpy()
+        assert np.abs(R1 - R0).max() <= 1.0e-14 * np.abs(R0).max()
+        assert np.abs(J1 - J0).max() <= 1.0e-14 * np.abs(J0).max()
+        assert len(kept._device_batches[0]) > 1
+        before = {name: (id(value), kept._groups[0]['arrays']['data'][name].copy())
+                  for name, value in kept._device_batches[0][0][0]['data'].items()}
+        for problem in (plain, kept):
+            problem.Form().Active().Tension().set_tension(4.0 + 3.0 * (step + 1))
+            problem.update_element_data()
+        after   = kept._device_batches[0][0][0]['data']
+        sent    = {name for name in before if id(after[name]) != before[name][0]}
+        changed = {name for name in before if not np.array_equal(kept._groups[0]['arrays']['data'][name], before[name][1])}
+        print(step, 'sent again', sorted(sent))
+        assert len(changed) > 0 and sent == changed
+    kept.set_device_arrays(False)
+    assert kept._device_batches == {}
+    assert np.abs(kept.residual(U).numpy() - plain.residual(U).numpy()).max() <= 1.0e-14 * np.abs(R0).max()

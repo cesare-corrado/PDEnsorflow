@@ -33,6 +33,12 @@ class NonlinearAssembler:
     global entries. The peak of an assembly is twice the entries of the matrix
     plus one batch (batch_mb).
 
+    device_arrays (default False) keeps those arrays on the device, cut into the
+    batches once: they are small next to the local matrices (76 MiB for the 213,151
+    tetrahedra of a four-chamber heart), and sending them again at every assembly
+    costs more than the kernels of a small batch. The element data changed by
+    update_element_data are sent again, and only those.
+
     add_boundary_form adds the integral of another AbstractForm on a part of the
     boundary, such as a pressure on the deformed surface.
 
@@ -59,6 +65,9 @@ class NonlinearAssembler:
         # XLA kernels with broadcast products: opt-in, as the compilation of every
         # batch shape costs more than it saves on a small mesh or a short run
         self._fused_kernels : bool   = False
+        # the arrays with a row per element on the device, cut into batches once:
+        # opt-in, as it takes device memory for the whole run (see the class note)
+        self._device_arrays : bool   = False
         if config is not None:
             for attribute in self.__dict__.keys():
                 if attribute[1:] in config.keys():
@@ -70,6 +79,9 @@ class NonlinearAssembler:
         self._old : list             = []
         self._fixed : np.ndarray     = None
         self._free_mask : tf.Tensor  = None
+        # with device_arrays: for each group number, the (arrays of the batch, slice)
+        # on the device, made at the first assembly
+        self._device_batches : dict  = {}
         self._rows : np.ndarray      = None
         self._cols : np.ndarray      = None
         self._pattern : dict         = None
@@ -141,8 +153,15 @@ class NonlinearAssembler:
     def update_element_data(self):
         """ update_element_data() reads the element data of the forms again: to call when
             they have changed, e.g. an active tension at a new time """
-        for group in self._groups:
-            group['arrays']['data'].update(self.__element_data(group['form'], group['elements']))
+        for g, group in enumerate(self._groups):
+            data    = group['arrays']['data']
+            new     = self.__element_data(group['form'], group['elements'])
+            changed = [name for name, value in new.items()
+                       if name not in data or not np.array_equal(data[name], value)]
+            data.update(new)
+            for part, piece in self._device_batches.get(g, []):
+                for name in changed:
+                    part['data'][name] = tf.constant(data[name][piece])
 
     def __batch_size(self, nq: int) -> int:
         """ elements per batch, from the memory of the local matrices and of the
@@ -341,6 +360,17 @@ class NonlinearAssembler:
             its own form, so the choice can change between two assemblies """
         self._fused_kernels = bool(fused)
 
+    def device_arrays(self) -> bool:
+        """ device_arrays() returns True when the element arrays stay on the device """
+        return(self._device_arrays)
+
+    def set_device_arrays(self, keep: bool):
+        """ set_device_arrays(keep) keeps the element arrays on the device, cut into
+            batches at the next assembly (True), or sends each batch when it is
+            integrated (False, which frees them) """
+        self._device_arrays  = bool(keep)
+        self._device_batches = {}
+
     def pattern(self) -> tuple:
         """ pattern() returns the row and the column of every entry, in CSR order """
         return(self._rows, self._cols)
@@ -426,10 +456,21 @@ class NonlinearAssembler:
     def _batches(self):
         """ (group number, arrays of the batch, slice of the group) """
         for g, group in enumerate(self._groups):
-            count = group['elements'].shape[0]
-            for first in range(0, count, group['batch']):
-                piece = slice(first, min(first + group['batch'], count))
-                yield(g, tf.nest.map_structure(lambda value: tf.constant(value[piece]), group['arrays']), piece)
+            if self._device_arrays:
+                if g not in self._device_batches:
+                    self._device_batches[g] = list(self.__cut(group))
+                for part, piece in self._device_batches[g]:
+                    yield(g, part, piece)
+            else:
+                for part, piece in self.__cut(group):
+                    yield(g, part, piece)
+
+    def __cut(self, group: dict):
+        """ (arrays of the batch on the device, slice of the group), for every batch of group """
+        count = group['elements'].shape[0]
+        for first in range(0, count, group['batch']):
+            piece = slice(first, min(first + group['batch'], count))
+            yield(tf.nest.map_structure(lambda value: tf.constant(value[piece]), group['arrays']), piece)
 
     def residual(self, U: tf.Tensor) -> tf.Tensor:
         """ residual(U) returns the residual, shape (size,1), 0 on the fixed unknowns """

@@ -82,6 +82,10 @@ class ElasticitySolver(NonlinearPhysics):
         # 4 to 5 times faster assemblies on a large mesh, the same to rounding. False
         # (default) keeps the previous kernels, which need no compilation
         self._fused_kernels : bool   = False
+        # the element arrays on the device for the whole run (NonlinearAssembler): no
+        # copy to the device at every assembly, the same results; False (default)
+        # sends each batch when it is integrated, the least device memory
+        self._device_arrays : bool   = False
         # with a circulation, start the solves of the columns of the cavities from those
         # of the last Newton iteration (see BorderedNewton); False (default) from zero
         self._warm_columns : bool    = False
@@ -201,7 +205,8 @@ class ElasticitySolver(NonlinearPhysics):
                 self._Active.Tension().start(0.0 * one, one)
             self._Form.set_active_stress(self._Active)
         self._Assembler = NonlinearAssembler(self._spaces, self._Form, {'quad_degree': self._quad_degree, 'batch_mb': self._batch_mb,
-                                                                       'fused_kernels': self._fused_kernels})
+                                                                       'fused_kernels': self._fused_kernels,
+                                                                       'device_arrays': self._device_arrays})
         for select, form in self._pressures + self._supports:
             self._Assembler.add_boundary_form(form, select)
         for cavity in self._cavities:
