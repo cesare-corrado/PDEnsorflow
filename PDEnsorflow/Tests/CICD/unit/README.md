@@ -64,6 +64,8 @@ line searches, reported failures, inexact solves and reuse of the preconditioner
 A solve from a guess that needs no iteration, first after a build of the preconditioner,
 does not make the solves from zero that follow rebuild it.
 
+`set_reference_residual` makes the next solve stop at `toll_rel` times the given norm, once.
+
 ### `test_hyperelasticity.py` &mdash; materials, `HyperelasticForm`, `PressureLoad`
 Stress and tangent against automatic differentiation of the energy, rigid rotation,
 a block in closed form, manufactured solutions with one and two fields.
@@ -110,6 +112,9 @@ left ventricle of `CircAdapt`, its volume that of the chamber of the model to 1e
 With AMG and `adaptive_toll`, the isovolumic contraction gives the same pressures (1e-6)
 in fewer linear iterations (323 against 1324); with `warm_columns` too, the same pressures
 in fewer iterations again (226), and no more rebuilds of the preconditioner.
+
+With the linear predictor (start of each step extrapolated from the last two, displacement and
+pressure) the small ventricle gives the same pressures in fewer Newton iterations (25 against 36).
 
 ### `test_four_chamber_box.py` &mdash; `FourChamberBox`, several cavities in one solid
 The four cavities are closed (no opening) and have the exact volumes of their boxes; the

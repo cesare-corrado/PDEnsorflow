@@ -191,3 +191,27 @@ def test_warm_columns():
     np.testing.assert_allclose(pressures[1], pressures[0], rtol=1.0e-6)
     assert iterations[1] < iterations[0]
     assert rebuilds[1] <= rebuilds[0]
+
+
+def test_linear_predictor():
+    """The isovolumic contraction and the ejection in steps of 1 ms, each Newton method
+    started from the extrapolation of the last two steps (displacement and pressure):
+    the same pressures, to the tolerance of the Newton method, in fewer Newton
+    iterations."""
+    pressures, iterations = [], []
+    for predictor in ('constant', 'linear'):
+        model       = Windkessel({'cavities': [dict(WK, arterial_pressure=4.0)]})
+        solver, run = _ventricle(model, lambda t: 0.5 * t, preconditioner='lu', toll=1.0e-10, toll_rel=1.0e-9,
+                                 predictor=predictor)
+        assert solver.predictor() == predictor
+        count = 0
+        for start in np.arange(0.0, 12.0):
+            run(np.array([start, start + 1.0]))
+            count += solver.NonlinearSolver().niters()
+        pressures.append(model.history()['pressure'][:, 0])
+        iterations.append(count)
+        print(predictor, pressures[-1][-3:], count)
+    np.testing.assert_allclose(pressures[1], pressures[0], rtol=1.0e-6)
+    assert iterations[1] < iterations[0]
+    with pytest.raises(ValueError):
+        solver.set_predictor('quadratic')

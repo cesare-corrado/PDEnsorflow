@@ -89,6 +89,12 @@ class ElasticitySolver(NonlinearPhysics):
         # with a circulation, start the solves of the columns of the cavities from those
         # of the last Newton iteration (see BorderedNewton); False (default) from zero
         self._warm_columns : bool    = False
+        # the start of the Newton method in a time step: 'constant' (default) the last
+        # solution and cavity pressures; 'linear' their extrapolation from the last two
+        # steps, closer to the solution when the motion is smooth. The Newton method
+        # stops at toll_rel of its first residual, so a better start also gives a more
+        # accurate solution. Only for steps without the generalized-alpha method
+        self._predictor : str        = 'constant'
         # NonlinearPhysics._configure sees the attributes of this class too
         super().__init__(config)
 
@@ -114,6 +120,11 @@ class ElasticitySolver(NonlinearPhysics):
         self._tension_start : tuple       = None
         # during a step with stiffness damping: K at its beginning (CSR), rate and v0
         self._damping : tuple             = None
+        # the solution, the cavity pressures (or None) and dt of the beginning of the
+        # last step, for the linear predictor; None after solve or a failed step
+        self._last_step : tuple           = None
+        # the start of the next Newton method, when it is not the last solution
+        self._prediction : tf.Tensor      = None
 
     def Material(self) -> AbstractMaterial:
         """ Material() returns the material """
@@ -129,6 +140,19 @@ class ElasticitySolver(NonlinearPhysics):
         self._Active        = active
         self._settled       = None
         self._ready_for_run = False
+
+    def predictor(self) -> str:
+        """ predictor() returns the start of the Newton method in a time step """
+        return(self._predictor)
+
+    def set_predictor(self, predictor: str):
+        """ set_predictor(predictor) starts the Newton method of a time step from the last
+            solution ('constant') or from its extrapolation from the last two steps
+            ('linear') """
+        if predictor not in ('constant', 'linear'):
+            raise ValueError("ElasticitySolver: predictor is 'constant' or 'linear', not {}".format(predictor))
+        self._predictor = predictor
+        self._last_step = None
 
     def add_pressure(self, select, pressure: float) -> PressureLoad:
         """ add_pressure(select,pressure) adds a pressure on the facets chosen by
@@ -301,17 +325,21 @@ class ElasticitySolver(NonlinearPhysics):
         """ initial guess with the new imposed displacements. Written in the nodes of
             the boundary alone they would crush the elements behind it: the first
             correction, linear in the displacement, carries them inside. """
+        # the prediction serves the first try only: after a failure the next one starts
+        # from the last solution
+        base = self._U if self._prediction is None else self._prediction
+        self._prediction = None
         jump = np.zeros((self._Assembler.size(), 1))
-        jump[dofs, 0] = values - self._U.numpy()[dofs, 0]
+        jump[dofs, 0] = values - base.numpy()[dofs, 0]
         top  = np.max(np.abs(jump)) if jump.shape[0] > 0 else 0.0
         if top == 0.0:
-            return(self._U)
+            return(base)
         # J jump, by a difference: the columns of the imposed unknowns are not in
         # the matrix
         h      = 1.0e-7 * float(np.max(np.ptp(self._spaces[0].coordinates(), axis=0))) / top
-        R      = self._Assembler.residual(self._U)
-        Jjump  = (self._Assembler.residual(self._U + h * jump) - R) / h
-        return(self._U + jump + self._NonlinearSolver.linear_correction(self._U, R + Jjump))
+        R      = self._Assembler.residual(base)
+        Jjump  = (self._Assembler.residual(base + h * jump) - R) / h
+        return(base + jump + self._NonlinearSolver.linear_correction(base, R + Jjump))
 
     def solve(self, load: float = 1.0) -> bool:
         """ solve(load) brings the solid to the equilibrium under load times the
@@ -320,6 +348,7 @@ class ElasticitySolver(NonlinearPhysics):
         self._require_ready()
         self._set_rates(0.0, 0.0, [])
         self._Scheme.reset()
+        self._last_step = None
         return(self._find(load))
 
     def _set_rates(self, rate: float, accel: float, known: list):
@@ -373,7 +402,9 @@ class ElasticitySolver(NonlinearPhysics):
                     and not any(form.viscous() for _, form in self._supports)):
                 raise ValueError('ElasticitySolver: no active stress, density or viscosity: nothing depends on the time; use solve')
             before = (self._U, self._load)
+            begin  = self._step_beginning(dt)
             if self._advance_solid(dt, load):
+                self._last_step = begin
                 return(True)
             self._U, self._load = before
             self._set_load(self._load)
@@ -394,6 +425,7 @@ class ElasticitySolver(NonlinearPhysics):
             self._tension_start = self._tension_now()
         start   = self._tension_start
         before  = (tension.state(), self._U, self._load)
+        begin   = self._step_beginning(dt)
         tension.advance(dt, points)
         if between:
             self._Active.set_interpolation(self._Scheme.alpha_f(), *start)
@@ -410,10 +442,32 @@ class ElasticitySolver(NonlinearPhysics):
             return(False)
         tension.settle(self.stretch())
         self._Assembler.update_element_data()
-        self._settled = self._U
+        self._settled   = self._U
+        self._last_step = begin
         if between:
             self._tension_start = self._tension_now()
         return(True)
+
+    def _step_beginning(self, dt: float) -> tuple:
+        """ the solution, the cavity pressures (None without a circulation) and dt of the
+            beginning of a step """
+        return((self._U, None if self._Border is None else self._Border.values(), dt))
+
+    def _predicted(self, dt: float) -> tuple:
+        """ (solution, cavity pressures) at the end of a step of dt from the present
+            ones, extrapolated linearly from the last step; None for either one that has
+            no prediction """
+        if self._predictor != 'linear' or self._last_step is None:
+            return((None, None))
+        U, pressures, last = self._last_step
+        if U is self._U or U.shape != self._U.shape:
+            return((None, None))
+        ratio = dt / last
+        new   = self._U + ratio * (self._U - U)
+        if pressures is None or self._Border is None:
+            return((new, None))
+        now   = self._Border.values()
+        return((new, now + ratio * (now - pressures)))
 
     def _tension_now(self) -> tuple:
         """ the tension and the stretch of the present solution, at the quadrature points """
@@ -473,7 +527,23 @@ class ElasticitySolver(NonlinearPhysics):
     def _advance_rated(self, dt: float, load: float, af: float) -> bool:
         """ the step in time, once the rates are set """
         if af == 0.0:
-            if not self._find(load, self._time + dt):
+            guess, pressures = self._predicted(dt)
+            if guess is not None:
+                # the Newton method stops at toll_rel of its first residual: from a
+                # prediction that target would be tighter, and the better start would
+                # buy accuracy instead of iterations. The target stays the one from the
+                # last solution, as without the prediction (and in the reference
+                # simulator). The rates of the step are set: this is that residual.
+                self._NonlinearSolver.set_reference_residual(float(tf.norm(self._Assembler.residual(self._U))))
+                if pressures is not None:
+                    # the pressures of the beginning are kept by begin_step already
+                    self._Border.set_values(pressures)
+            self._prediction = guess
+            try:
+                found = self._find(load, self._time + dt)
+            finally:
+                self._prediction = None
+            if not found:
                 return(False)
             self._Scheme.finish(self._U)
         else:

@@ -255,3 +255,26 @@ def test_a_warm_solve_is_not_the_reference_of_the_rebuilds():
         newton._solve_linear(b, 1.0e-8)
     assert min(newton.linear_history()[1:]) > 10
     assert newton.nprecond() == 1
+
+
+@pytest.mark.parametrize('solver', [Newton, Broyden])
+def test_reference_residual(solver):
+    """toll_rel multiplies the reference given with set_reference_residual instead of the
+    first residual, in the next solve only: from a start close to the solution, the
+    reference of a far start stops the solve where that start would, the first residual
+    makes it go on."""
+    n     = 6
+    exact = 1.0 + 0.1 * np.arange(n)[:, None]
+    b     = exact**3 + exact + 0.2 * np.vstack([exact[1:], [[0.0]]])
+    prob  = _Algebraic(lambda u: u**3 + u - b, lambda u: 3 * u**2 + 1.0, n, coupling=0.2)
+    s     = solver(prob, _linear(), {'toll': 0.0, 'toll_rel': 1.0e-6, 'linear_toll': 1.0e-12})
+    far   = float(tf.norm(prob.residual(tf.zeros((n, 1), tf.float64))))
+    near  = tf.constant(exact * (1.0 + 1.0e-5))
+    s.solve(near)
+    plain = s.niters()
+    s.set_reference_residual(far)
+    s.solve(near)
+    assert s.converged() and s.residual_history()[-1] <= 1.0e-6 * far
+    assert s.niters() < plain
+    s.solve(near)
+    assert s.niters() == plain

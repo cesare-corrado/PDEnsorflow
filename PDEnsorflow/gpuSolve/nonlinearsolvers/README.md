@@ -18,6 +18,8 @@ solver.converged(), solver.niters(), solver.residual_history()
 Parameters (config dict):
 
 * `maxiter`, `toll` (absolute), `toll_rel` (relative to the first residual), `linear_toll`, `verbose`
+* `set_reference_residual(norm)`: the next solve stops at `toll_rel` times norm instead of its first
+  residual (once); a solve started from a prediction keeps the target of the usual start
 * `line_search_on`: what a step must decrease. `'residual'` (default) for a flow, `'energy'` for a solid, `'none'`. The choice matters: a bending beam takes 4 iterations per load step with `'energy'` and 18 with `'residual'`; the lid-driven cavity at Reynolds 1000 converges with `'residual'` only.
 * `precond_growth`: a preconditioner is kept until a linear solve needs this factor times the iterations of the first one (default 1.5); 0 builds one for every Jacobian, better for a steady flow. Only solves from zero set and test this reference: a solve from a guess may need 1 iteration whatever the preconditioner.
 * `Newton` only: `adaptive_toll` relaxes the linear solves far from the solution (Eisenstat and Walker).
