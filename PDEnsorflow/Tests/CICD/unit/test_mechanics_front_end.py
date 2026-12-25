@@ -335,3 +335,4 @@ def test_the_units_of_the_solver_settings(tmp_path, monkeypatch):
         # the front end compiles the element kernels (XLA)
         assert config['fused_kernels'] is True
         assert config['warm_columns'] is True
+        assert config['device_arrays'] is True

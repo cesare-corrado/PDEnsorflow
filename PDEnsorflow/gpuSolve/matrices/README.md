@@ -126,13 +126,18 @@ derivatives at the quadrature points; everything else is shared.
     * `add_boundary_form(form, select)`: an integral on a part of the boundary
     * `add_global_term(term, jacobian)`: a function of U added to the residual, that joins the unknowns of many elements (the force of a cavity pressure on the cap of an opening); its derivative, a SciPy matrix, comes out of `extra_jacobian(U)`, outside the pattern
     * `integrate(function, U)`: the integral of a quantity on the mesh
-    * config: `quad_degree`, `dtype` (default float64), `batch_mb` (device memory of a batch of elements, default 256 MiB) or `batch` (its number of elements), `fused_kernels` (default False: see below)
-    * `set_fused_kernels(fused)`, `fused_kernels()`
+    * config: `quad_degree`, `dtype` (default float64), `batch_mb` (device memory of a batch of elements, default 256 MiB) or `batch` (its number of elements), `fused_kernels` (default False: see below), `device_arrays` (default False: see below)
+    * `set_fused_kernels(fused)`, `fused_kernels()`, `set_device_arrays(keep)`, `device_arrays()`
 
 `fused_kernels` compiles the kernel of each batch with XLA, with the broadcast products of `smallContraction`.
 On the four-chamber heart (213,151 tetrahedra, Guccione and neo-Hooke, RTX A2000) one Jacobian takes 0.32 s
 instead of 1.68 s and one residual 0.14 s instead of 0.55 s, the same to 5e-14. Each batch shape is compiled
 once, about a minute for that mesh, so it is opt-in: it pays on large meshes and long runs.
+
+`device_arrays` keeps the arrays with a row per element on the device, cut into batches once, instead
+of sending each batch at every assembly. They are small next to the local matrices (76 MiB for the
+four-chamber heart); `update_element_data` sends again only the element data that changed (the
+tension). Four-chamber heart, loading + 100 ms: 611 s instead of 714 s, the same cavities.
 
 The sparsity pattern is computed once, on the host; every assembly runs on the device and computes values only.
 

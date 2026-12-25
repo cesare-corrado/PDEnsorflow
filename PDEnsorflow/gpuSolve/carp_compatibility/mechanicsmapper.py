@@ -249,7 +249,10 @@ class MechanicsMapper:
                    'fused_kernels': True,
                    # the columns of the cavities change little between Newton iterations:
                    # starting from the last ones saves most of their iterations
-                   'warm_columns': True}
+                   'warm_columns': True,
+                   # the element arrays of a whole organ take tens of MiB on the device:
+                   # sending them once saves a copy at every assembly
+                   'device_arrays': True}
         if inertia:
             config.update({'time_scheme': 'generalized_alpha', 'rho_inf': m.value('mech_rho_inf'),
                            'mass_damping': m.value('mech_mass_damping'),
