@@ -193,3 +193,21 @@ def test_cap_jacobian(dim):
     diff   = (cavity.cap_residual(u + h * d) - cavity.cap_residual(u - h * d)) / (2.0 * h)
     exact  = cavity.cap_jacobian(u) @ d
     assert np.abs(diff - exact).max() < 1.0e-7 * np.abs(diff).max()
+
+
+def test_the_loads_of_the_last_displacement_are_kept():
+    """The volume and the gradients for the displacement of the last call are the same as
+    from a new cavity, also when the caller changes its array in place afterwards."""
+    space  = FunctionSpace(box_mesh((4, 4, 4)), {'order': 1, 'ncomp': 3})
+    holes  = [((0.0, 0.0, 0.0), (0.0, 0.5, 0.5))]
+    cavity = _cavity(space, _box_without(holes))
+    u      = 0.05 * np.random.default_rng(3).standard_normal(space.coordinates().shape)
+    first  = (cavity.volume(u), cavity.gradient(u), cavity.lining_gradient(u), cavity.cap_gradient(u))
+    u     *= 2.0
+    for k in range(2):
+        fresh = _cavity(space, _box_without(holes))
+        again = (cavity.volume(u), cavity.gradient(u), cavity.lining_gradient(u), cavity.cap_gradient(u))
+        new   = (fresh.volume(u), fresh.gradient(u), fresh.lining_gradient(u), fresh.cap_gradient(u))
+        assert again[0] == new[0] != first[0]
+        for a, b in zip(again[1:], new[1:]):
+            assert np.array_equal(a, b)

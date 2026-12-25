@@ -126,6 +126,7 @@ derivatives at the quadrature points; everything else is shared.
     * `add_boundary_form(form, select)`: an integral on a part of the boundary
     * `add_global_term(term, jacobian)`: a function of U added to the residual, that joins the unknowns of many elements (the force of a cavity pressure on the cap of an opening); its derivative, a SciPy matrix, comes out of `extra_jacobian(U)`, outside the pattern
     * `integrate(function, U)`: the integral of a quantity on the mesh
+    * `evaluate(function, U, traced)`: a quantity at the quadrature points; `traced=True` runs it in a traced graph (XLA with the fused kernels), for a function made of TensorFlow operations and passed as the same object at every call
     * config: `quad_degree`, `dtype` (default float64), `batch_mb` (device memory of a batch of elements, default 256 MiB) or `batch` (its number of elements), `fused_kernels` (default False: see below), `device_arrays` (default False: see below)
     * `set_fused_kernels(fused)`, `fused_kernels()`, `set_device_arrays(keep)`, `device_arrays()`
 
@@ -138,6 +139,8 @@ once, about a minute for that mesh, so it is opt-in: it pays on large meshes and
 of sending each batch at every assembly. They are small next to the local matrices (76 MiB for the
 four-chamber heart); `update_element_data` sends again only the element data that changed (the
 tension). Four-chamber heart, loading + 100 ms: 611 s instead of 714 s, the same cavities.
+The places of the local matrices in the entries of the matrix stay on the device as well
+(20 ms of a 223 ms Jacobian of the heart when sent at each assembly).
 
 The sparsity pattern is computed once, on the host; every assembly runs on the device and computes values only.
 

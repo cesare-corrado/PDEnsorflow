@@ -169,6 +169,8 @@ def test_element_arrays_on_the_device(fused):
         assert np.abs(R1 - R0).max() <= 1.0e-14 * np.abs(R0).max()
         assert np.abs(J1 - J0).max() <= 1.0e-14 * np.abs(J0).max()
         assert len(kept._device_batches[0]) > 1
+        # the places of the local matrices are sent once as well
+        assert len(kept._device_slots) >= len(kept._device_batches[0]) and plain._device_slots == {}
         before = {name: (id(value), kept._groups[0]['arrays']['data'][name].copy())
                   for name, value in kept._device_batches[0][0][0]['data'].items()}
         for problem in (plain, kept):
@@ -182,3 +184,20 @@ def test_element_arrays_on_the_device(fused):
     kept.set_device_arrays(False)
     assert kept._device_batches == {}
     assert np.abs(kept.residual(U).numpy() - plain.residual(U).numpy()).max() <= 1.0e-14 * np.abs(R0).max()
+
+
+@pytest.mark.parametrize('fused', [False, True])
+def test_traced_evaluate(fused):
+    """evaluate(traced=True) gives the eager values to rounding, in several batches; the
+    same function is traced once per batch shape, not at every call."""
+    problem, U = _assembler(fused, False)
+    problem.set_device_arrays(True)
+    problem._groups[0]['batch'] = 7
+    stretch = lambda fields, data: problem.Form().stretch(fields[0][1], data)
+    eager   = problem.evaluate(stretch, U)
+    traced  = problem.evaluate(stretch, U, traced=True)
+    assert traced.shape == eager.shape
+    np.testing.assert_allclose(traced, eager, rtol=1.0e-13)
+    count = problem._traced_functions[(stretch, fused)].experimental_get_tracing_count()
+    np.testing.assert_allclose(problem.evaluate(stretch, 1.1 * U, traced=True), problem.evaluate(stretch, 1.1 * U), rtol=1.0e-13)
+    assert problem._traced_functions[(stretch, fused)].experimental_get_tracing_count() == count <= 2
