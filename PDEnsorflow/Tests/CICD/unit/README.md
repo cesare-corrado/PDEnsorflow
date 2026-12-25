@@ -85,7 +85,9 @@ of the step (first order with the tension of the end).
 ### `test_tanh_tension.py` &mdash; `TanhTension`
 The tension against its formula (with and without length dependence, values per element),
 its derivative against differences, a repeated twitch, the state, and a free cube that
-shortens to the balance mu (l - 1/l^2) + T(l,t) = 0 at each time.
+shortens to the balance mu (l - 1/l^2) + T(l,t) = 0 at each time. Several times per
+element: the mean of their tensions (above the tension at the mean time in the upstroke),
+equal times give one time; length dependence and wrong shapes are refused.
 
 ### `test_cavity_volume.py` &mdash; `CavityVolume`, `add_cavity`
 Volume of the ventricle and of its wall to round-off, convergence to the ellipsoid; dV/du
@@ -614,7 +616,9 @@ turning into NaN on the first step.
 On a block written in the three-file format (um): a static run equal to the solver built
 by hand in mm (to the float32 rounding of `u.igb`); an active run whose activation is the
 monodomain crossing of -60 mV (it travels from the stimulus, and each element has the
-mean of its nodes) and whose solid is the one of `TanhTension` at those times; two laws in
+times of its nodes) and whose solid is the one of `TanhTension` at those times; a node
+between two regions of TanhStress takes the parameters of the highest-numbered one (with
+`ldOn` 1, the element its own, at the mean time of its nodes); two laws in
 two regions (`RegionMaterial`, one bulk modulus); a ventricle open at its base, capped,
 inflated by its `p0_cav`, with the `cvs_*` keys in CircAdapt; what is not provided is
 refused.

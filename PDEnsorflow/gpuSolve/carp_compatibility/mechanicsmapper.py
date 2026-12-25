@@ -404,22 +404,32 @@ class MechanicsMapper:
             out[index] = values
         return(out)
 
-    def tension(self, tags: np.ndarray) -> dict:
-        """ tension(tags) returns the parameters of TanhTension, one value per element
-            (Tpeak 0 where no imp_region has TanhStress), with VmThresh; None without
-            TanhStress """
+    def tension(self, tags: np.ndarray, elements: np.ndarray = None) -> dict:
+        """ tension(tags,elements) returns the parameters of TanhTension, one value per
+            element (Tpeak 0 where no imp_region has TanhStress), with VmThresh; None
+            without TanhStress. With elements (their nodes, shape (nelem,k)), one value per
+            node of each element: the reference computes the tension at the nodes, and a
+            node takes the TanhStress of the highest-numbered imp_region among its
+            elements. That rule is read from the output of the reference (the nodes of
+            the ventricles that touch an atrium have the Tpeak of the atria), not from
+            its source. """
         regions = self.tension_plugin_regions()
         if len(regions) == 0:
             return(None)
         assignment = self._mapper.tag_to_entry('imp_region', set(int(t) for t in np.unique(tags)))
         index      = np.array([assignment.get(int(t), -1) for t in tags])
+        if elements is not None:
+            elements = np.asarray(elements, dtype=np.int64)
+            node     = np.full(int(elements.max()) + 1, -1, dtype=np.int64)
+            np.maximum.at(node, elements.ravel(), np.repeat(index, elements.shape[1]))
+            index    = node[elements]
         names      = [name for name in TENSION_PLUGINS['TanhStress'] if name not in ('ldOn', 'VmThresh')]
         first      = next(iter(regions.values()))
         for key in ('ldOn', 'VmThresh'):
             if len(set(values[key] for values in regions.values())) > 1:
                 raise ValueError('imp_region[].plug_param: TanhStress {} differs between regions; gpuSolve has '
                                  'one value'.format(key))
-        config = {name: np.full(tags.shape[0], first[name]) for name in names}
+        config = {name: np.full(index.shape, first[name]) for name in names}
         config['Tpeak'][:] = 0.0
         for region, values in regions.items():
             for name in names:

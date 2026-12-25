@@ -30,7 +30,14 @@ class TanhTension(AbstractTension):
     tension and in its derivative, with and without length dependence.
     config: the parameters above, each a number or one value per element, and
       * 'activation': t_act (ms), one value per element (or one for all): the time of
-        the upstroke, e.g. a map of the activation times;
+        the upstroke, e.g. a map of the activation times. It may also be k values per
+        element, shape (nelem,k), such as the times of its nodes: the tension of the
+        element is then the mean of the k tensions, each with its own time, and each
+        parameter may have k values per element as well. This is what the reference
+        simulator does: it computes the tension at the nodes and interpolates it to the
+        element centre. During the upstroke the mean of the tensions is larger than the
+        tension at the mean time (tanh^2 is convex there). Without length dependence
+        only (ldOn 0): with it, each point would need its own stretch;
       * 'cycle': the length of the cycle (ms); 0 (default) for one beat. With a cycle,
         each element activates again every cycle after its t_act.
     The time is that of the model: advance(dt) adds dt to it.
@@ -57,15 +64,24 @@ class TanhTension(AbstractTension):
                     setattr(self, attribute, config[attribute[1:]])
         if self._cycle < 0.0:
             raise ValueError('TanhTension: the cycle must not be negative')
+        activation          = np.asarray(self._activation, dtype=np.float64)
+        # the points of an element whose tensions are averaged (1: the element itself)
+        self._points : int  = activation.shape[1] if activation.ndim == 2 else 1
+        if self._points > 1 and self._ldOn:
+            raise ValueError('TanhTension: {} activation times per element need ldOn 0'.format(self._points))
         self._values : dict = {name: self.__column(getattr(self, '_' + name), name) for name in self.PARAMETERS}
-        self._activation    = self.__column(self._activation, 'activation')
+        self._activation    = self.__column(activation, 'activation')
 
     def __column(self, value, name: str) -> np.ndarray:
-        """ value as one value per element, shape (nelem,1) """
-        value = np.asarray(value, dtype=np.float64).ravel()
-        if value.shape[0] not in (1, self._nelem):
-            raise ValueError('TanhTension: {} has {} values for {} elements'.format(name, value.shape[0], self._nelem))
-        return(np.broadcast_to(value, (self._nelem,)).reshape(-1, 1).copy())
+        """ value as one value per element and point, shape (nelem,points) """
+        value = np.asarray(value, dtype=np.float64)
+        if value.ndim == 2 and value.shape == (self._nelem, self._points):
+            return(value.copy())
+        value = value.ravel()
+        if value.ndim == 2 or value.shape[0] not in (1, self._nelem):
+            raise ValueError('TanhTension: {} has shape {} for {} elements and {} point(s) each'.format(
+                name, np.shape(value), self._nelem, self._points))
+        return(np.broadcast_to(value.reshape(-1, 1), (self._nelem, self._points)).copy())
 
     def time(self) -> float:
         """ time() returns the time of the model (ms) """
@@ -75,24 +91,33 @@ class TanhTension(AbstractTension):
         """ set_time(time) assigns the time of the model (ms) """
         self._time = float(time)
 
+    def points(self) -> int:
+        """ points() returns the number of activation times of an element, whose
+            tensions are averaged (1: one time per element) """
+        return(self._points)
+
     def activation(self) -> np.ndarray:
-        """ activation() returns the activation time of each element (ms), shape (nelem,1) """
+        """ activation() returns the activation times (ms), shape (nelem,points) """
         return(self._activation)
 
     def set_activation(self, activation):
-        """ set_activation(activation) assigns the activation times (ms): one value or one
-            per element """
+        """ set_activation(activation) assigns the activation times (ms): one value, one
+            per element, or points() per element """
         self._activation = self.__column(activation, 'activation')
 
     def since(self) -> np.ndarray:
         """ since() returns ts, the time since the activation less the delay, shape
-            (nelem,1); negative before the first activation """
+            (nelem,points); negative before the first activation """
         ts = self._time - self._activation - self._values['t_emd']
         if self._cycle > 0.0:
             ts = np.where(ts >= 0.0, np.mod(ts, self._cycle), ts)
         return(ts)
 
     def point_data(self) -> dict:
+        if self._points > 1:
+            # the mean of the tensions of the points: ts of one point means nothing for
+            # the element, and without length dependence tension() reads tanh_T only
+            return({'tanh_T': np.mean(self.__tension_at(self.since()), axis=1, keepdims=True)})
         data = {'tanh_ts': self.since()}
         if self._ldOn:
             data.update({'tanh_' + name: self._values[name] for name in self.PARAMETERS})
