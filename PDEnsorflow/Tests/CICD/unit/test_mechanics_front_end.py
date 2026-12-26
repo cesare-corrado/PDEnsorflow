@@ -284,7 +284,7 @@ mregion[1].ID = 2
 
 def _write_ventricle(folder: str):
     """An ellipsoidal ventricle (mm, written in um), open at its base: its lining in
-    lv_endo.surf, the nodes of its base in lv_base.vtx"""
+    lv_endo.surf, its epicardium in lv_epi.surf, the nodes of its base in lv_base.vtx"""
     from gpuSolve.entities.ellipsoidventricle import EllipsoidVentricle
     shape = EllipsoidVentricle()
     mesh  = shape.mesh((2, 3, 1))
@@ -305,6 +305,10 @@ def _write_ventricle(folder: str):
         endo = faces[shape.endocardium(centre)]
         f.write('{}\n'.format(endo.shape[0]))
         np.savetxt(f, endo, fmt='Tr %d %d %d')
+    with open(os.path.join(folder, 'lv_epi.surf'), 'w') as f:
+        epi = faces[shape.epicardium(centre)]
+        f.write('{}\n'.format(epi.shape[0]))
+        np.savetxt(f, epi, fmt='Tr %d %d %d')
     base = np.unique(faces[shape.base(centre)])
     with open(os.path.join(folder, 'lv_base.vtx'), 'w') as f:
         f.write('{}\nintra\n'.format(base.size))
@@ -361,6 +365,48 @@ def test_a_cavity_and_its_circulation(tmp_path, monkeypatch):
     assert circulation.parameter('cycle_length') == 0.8
     np.testing.assert_allclose(circulation.parameter('pressure_drop'), [80.0 * 133.322368, 11.250924 * 133.322368])
     assert volumes[1] > 1.02 * volumes[0] > 0.0
+
+
+SPRING = """num_mechanic_bs = 1
+mechanic_bs[0].value = 0.002
+"""
+
+
+@pytest.mark.parametrize('extra,reset', [('', True), ('nspring_update = 0\n', False),
+                                         ('mechanic_nbc[0].nspring_config = 0\n', False)])
+def test_the_springs_that_rest_at_the_loaded_shape(tmp_path, monkeypatch, extra, reset):
+    """The normal springs of a mechanic_nbc rest at the loaded shape after the loading
+    when nspring_config and nspring_update are 1 (the defaults), in a run with a
+    circulation only; nspring_config 2 is refused."""
+    from gpuSolve.carp_compatibility.mechanicsmapper import MechanicsMapper
+    monkeypatch.chdir(tmp_path)
+    _write_block(str(tmp_path))
+    text   = STATIC + SPRING + 'mechanic_nbc[0].nspring_idx = 0\n' + extra
+    runner = _runner(str(tmp_path), text)
+    loads  = MechanicsMapper(runner.mapper()).boundary_loads()
+    assert loads[0]['reset'] is reset
+    np.testing.assert_allclose(loads[0]['normal_stiffness'], 2.0)
+    # no circulation: the springs keep their rest
+    runner.build()
+    assert runner.solver().support_pressures() == []
+    with pytest.raises(ValueError, match='nspring_config = 2'):
+        MechanicsMapper(_runner(str(tmp_path), text + 'mechanic_nbc[0].nspring_config = 2\n').mapper()).boundary_loads()
+
+
+def test_a_ventricle_in_its_pericardium(tmp_path, monkeypatch):
+    """With a circulation, the springs of the epicardium rest at the loaded shape after
+    the loading: their force there becomes a pressure per element behind them."""
+    monkeypatch.chdir(tmp_path)
+    _write_ventricle(str(tmp_path))
+    text   = VENTRICLE.format(8.0).replace('num_mechanic_nbc = 1\n', 'num_mechanic_nbc = 2\n') + SPRING + \
+        'mechanic_nbc[1].surf_file = lv_epi\nmechanic_nbc[1].nspring_idx = 0\n'
+    runner = _runner(str(tmp_path), text)
+    runner.build()
+    pressures = runner.solver().support_pressures()
+    assert len(pressures) == 1 and np.all(pressures[0].values() == 0.0)
+    runner.run()
+    values = pressures[0].values()
+    assert np.count_nonzero(values) > 0 and np.abs(values).max() > 0.0
 
 
 def test_the_units_of_the_solver_settings(tmp_path, monkeypatch):

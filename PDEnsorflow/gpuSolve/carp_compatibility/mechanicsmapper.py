@@ -305,15 +305,22 @@ class MechanicsMapper:
     def boundary_loads(self) -> list:
         """ boundary_loads() returns, for each mechanic_nbc that is not the wall of a
             cavity, a dict: name, faces, pressure (kPa), normal_stiffness and stiffness
-            (kPa/mm) """
+            (kPa/mm), and reset: True when the rest of its normal springs moves to the
+            loaded shape in a run with a circulation (nspring_config 1, nspring_update 1,
+            see ElasticitySolver.reset_supports) """
         m, out = self._mapper, []
         walls  = self.__cavity_loads()
         for i in range(m.count('mechanic_nbc')):
             if i in walls:
                 continue
-            key  = 'mechanic_nbc[{}].'.format(i)
+            key    = 'mechanic_nbc[{}].'.format(i)
+            config = m.value(key + 'nspring_config')
+            # 2 switches the springs off during the loading
+            if config not in (0, 1) and m.value(key + 'nspring_idx') >= 0:
+                raise ValueError('{}nspring_config = {}: only 0 and 1 are provided'.format(key, config))
             load = {'name': m.value(key + 'name'), 'faces': self.__faces(key + 'surf_file'),
-                    'pressure': m.value(key + 'pressure'), 'normal_stiffness': 0.0, 'stiffness': 0.0}
+                    'pressure': m.value(key + 'pressure'), 'normal_stiffness': 0.0, 'stiffness': 0.0,
+                    'reset': config == 1 and m.value('nspring_update') == 1}
             for which, target in (('nspring_idx', 'normal_stiffness'), ('spring_idx', 'stiffness')):
                 spring = m.value(key + which)
                 if spring >= 0:
