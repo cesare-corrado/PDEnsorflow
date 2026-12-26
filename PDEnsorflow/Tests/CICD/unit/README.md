@@ -111,7 +111,9 @@ The Windkessel against an ODE solver (second order), its flow derivative against
 differences and its valves; the filling of a ventricle from the atrium towards the static
 inflation, the volume gained equal to the integral of the inflow; an isovolumic
 contraction with both time schemes, the volume constant to 1e-9; the small ventricle as the
-left ventricle of `CircAdapt`, its volume that of the chamber of the model to 1e-8.
+left ventricle of `CircAdapt`, its volume that of the chamber of the model to 1e-8. Loaded by
+`solve` first, the chamber takes the volume of the cavity at the first step and the blood
+of the model gains the inflation.
 With AMG and `adaptive_toll`, the isovolumic contraction gives the same pressures (1e-6)
 in fewer linear iterations (323 against 1324); with `warm_columns` too, the same pressures
 in fewer iterations again (226), and no more rebuilds of the preconditioner.

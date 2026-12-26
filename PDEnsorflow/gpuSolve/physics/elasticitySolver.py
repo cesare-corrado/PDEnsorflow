@@ -113,6 +113,9 @@ class ElasticitySolver(NonlinearPhysics):
         self._cavities : list             = []
         self._Circulation : AbstractCirculation = None
         self._Border : CavityBorder       = None
+        # the displacement at which the chambers of the circulation last had the volumes
+        # of the cavities; None before the first step
+        self._circulation_U : tf.Tensor   = None
         self._Scheme : TimeScheme         = None
         self._time : float                = 0.0
         self._load : float                = 0.0
@@ -362,6 +365,7 @@ class ElasticitySolver(NonlinearPhysics):
             self._Border = CavityBorder(self._cavities, self._Circulation, self._Assembler.free_mask())
             self._Border.setup(self._spaces[0].size(), np.zeros(self._spaces[0].size()))
             self._Circulation.set_cavity_volumes(self._Border.rest())
+            self._circulation_U = None
             solver = BorderedNewton(self._Assembler, self._LinearSolver,
                                     {'toll': self._toll, 'toll_rel': self._toll_rel, 'linear_toll': self._linear_toll,
                                      'adaptive_toll': self._adaptive_toll, 'warm_columns': self._warm_columns,
@@ -567,6 +571,12 @@ class ElasticitySolver(NonlinearPhysics):
         if (self._load if load is None else load) == 0.0:
             raise ValueError('ElasticitySolver: the load factor is 0 and multiplies the cavity pressures; give load=1 to advance')
         circulation = self._Circulation
+        if self._circulation_U is not self._U:
+            # the solid moved without the circulation (solve, such as the loading of the
+            # cavities, or set_U): its chambers take the volumes of the cavities, on which
+            # their areas depend, and so the flows through their valves. Between steps the
+            # two volumes follow the same flows.
+            circulation.set_cavity_volumes(self.cavity_volumes())
         start       = (self._U, self._load, circulation.state(), self._Border.values(), self._Scheme.state())
         self._NonlinearSolver.set_border(self._Border)
         try:
@@ -581,6 +591,7 @@ class ElasticitySolver(NonlinearPhysics):
                 if circulation.check(pressures):
                     circulation.finish_step(pressures)
                     self._Border.set_values(pressures)
+                    self._circulation_U = self._U
                     return(True)
                 # solve again from the beginning, with the valves that check has set
                 self._U, self._load, self._time = start[0], start[1], time
