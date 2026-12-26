@@ -147,6 +147,27 @@ def test_circadapt_joined_to_a_ventricle():
     assert abs(model.blood_volume() - blood) < 1.0e-9 * blood
 
 
+def test_the_chamber_takes_the_loaded_volume():
+    """Loaded by solve before the first step (as the front end does), the cavity is larger
+    than at rest; at the first step the chamber of the model takes its volume, on which
+    the area of the chamber and so the flows depend, and they then follow the same flows."""
+    model       = CircAdapt({'cavities': ['LV'], 'substep': 2.0e-4, 'pressures': [1.0]})
+    solver, run = _ventricle(model, lambda t: 0.0)
+    rest        = model.volumes()[0]
+    cavity      = solver.cavities()[0]
+    cavity.set_pressure(1.0)
+    assert solver.solve()
+    loaded      = solver.cavity_volumes()[0]
+    assert loaded > 1.1 * rest and model.volumes()[0] == rest
+    blood       = model.blood_volume()
+    run(np.arange(0.0, 2.0 + 1.0e-9, 1.0))
+    history     = model.history()
+    print(rest, loaded, history['volume'][:, 0], solver.cavity_volumes())
+    np.testing.assert_allclose(history['volume'][-1, 0], solver.cavity_volumes()[0], rtol=1.0e-8)
+    # the blood of the model gained the inflation, and keeps it
+    assert abs(model.blood_volume() - (blood + loaded - rest)) < 1.0e-9 * blood
+
+
 def test_adaptive_linear_tolerance():
     """The isovolumic contraction with AMG and linear_toll 1e-10: with the tolerance of each
     linear solve chosen by the Newton method (the correction and the columns of the
