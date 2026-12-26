@@ -155,6 +155,13 @@ differences, a free flight slowed as the scalar ODE with the same scheme (a tran
 not damped by the stiffness term), and the relaxation with the time constant
 stiffness_damping without inertia.
 
+### `test_support_reset.py` &mdash; `ElementPressure`, `reset_supports`
+One value in every element is `PressureLoad` (force and tangent); the tangent with a value
+per element against differences; a block moved along the normal of its tissue is held as
+before by the element pressure k d after the reset, there and further on; a uniform
+dilation gives p_e = k s (1 + s)^2 (the pressure follows the deformed area); a second
+reset in the same place changes nothing, one after a further dilation adds the new stretch; without resettable supports nothing changes.
+
 ### `test_navierstokes.py` &mdash; `NavierStokesForm`, `SlipWall`
 Jacobian, conservation of the kinetic energy (skew form) and of the momentum
 (conservative form) by the convection, Poiseuille flow,
@@ -621,8 +628,10 @@ times of its nodes) and whose solid is the one of `TanhTension` at those times; 
 between two regions of TanhStress takes the parameters of the highest-numbered one (with
 `ldOn` 1, the element its own, at the mean time of its nodes); two laws in
 two regions (`RegionMaterial`, one bulk modulus); a ventricle open at its base, capped,
-inflated by its `p0_cav`, with the `cvs_*` keys in CircAdapt; what is not provided is
-refused.
+inflated by its `p0_cav`, with the `cvs_*` keys in CircAdapt; the normal springs of a
+`mechanic_nbc` rest at the loaded shape after the loading with `nspring_config` and
+`nspring_update` 1 and a circulation (a ventricle in its pericardium), not otherwise, and
+`nspring_config` 2 is refused; what is not provided is refused.
 
 ### `test_ttp_per_node.py` &mdash; per-node ten Tusscher-Panfilov parameters
 * **per-node conductances** &mdash; `GNa`, `GKr`, `GKs` set as `(n, 1)` columns

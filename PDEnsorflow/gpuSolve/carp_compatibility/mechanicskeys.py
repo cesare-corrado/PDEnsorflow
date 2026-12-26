@@ -82,7 +82,10 @@ MECHANICS_REGISTRY = {
     'mechanic_nbc[].trace':         ('str',   '',      True),
     'mechanic_nbc[].spring_idx':    ('int',   -1,      True),
     'mechanic_nbc[].nspring_idx':   ('int',   -1,      True),
-    'mechanic_nbc[].nspring_config': ('int',  1,       False),
+    # 1: the normal springs use a rest displacement, which nspring_update 1 moves to the
+    # loaded shape in a run with a circulation; 0: they rest at the mesh
+    'mechanic_nbc[].nspring_config': ('int',  1,       True),
+    'nspring_update':               ('int',   1,       True),
     'mechanic_nbc[].spring_mode':   ('int',   1,       True),
     'mechanic_nbc[].rbc_pressure':  ('float', 0.0,     True),
     'num_mechanic_bs':              ('int',   0,       True),

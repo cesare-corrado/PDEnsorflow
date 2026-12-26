@@ -40,6 +40,14 @@ class TissueSupport(AbstractForm):
         """ viscous() returns True if there is a dashpot """
         return(self._damping != 0.0 or self._normal_damping != 0.0)
 
+    def normal_stiffness(self) -> float:
+        """ normal_stiffness() returns the stiffness of the springs along the normal """
+        return(self._normal_stiffness)
+
+    def set_normal_stiffness(self, normal_stiffness: float):
+        """ set_normal_stiffness(normal_stiffness) sets the stiffness of the springs along the normal """
+        self._normal_stiffness = normal_stiffness
+
     def set_rate(self, rate: float):
         """ set_rate(rate) sets the factor of the displacement in the velocity """
         self._rate = rate

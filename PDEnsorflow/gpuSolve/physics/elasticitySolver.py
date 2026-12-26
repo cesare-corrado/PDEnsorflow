@@ -9,8 +9,8 @@ import tensorflow as tf
 from gpuSolve.entities.functionspace import FunctionSpace
 from gpuSolve.linearsolvers import AbstractPrecond, AMGPrecond, BlockPrecond, LUPrecond, MassSchur
 from gpuSolve.matrices.nonlinearAssembler import NonlinearAssembler
-from gpuSolve.physics.mechanics import (AbstractMaterial, ActiveStress, CavityVolume, HyperelasticForm, PressureLoad,
-                                        TimeScheme, TissueSupport)
+from gpuSolve.physics.mechanics import (AbstractMaterial, ActiveStress, CavityVolume, ElementPressure, HyperelasticForm,
+                                        PressureLoad, TimeScheme, TissueSupport)
 from gpuSolve.physics.circulation import AbstractCirculation, CavityBorder
 from gpuSolve.physics.nonlinearPhysics import NonlinearPhysics
 from gpuSolve.nonlinearsolvers import BorderedNewton
@@ -103,6 +103,13 @@ class ElasticitySolver(NonlinearPhysics):
         self._Form : HyperelasticForm     = None
         self._pressures : list            = []
         self._supports : list             = []
+        # the supports whose springs reset_supports moves to rest: (select, TissueSupport,
+        # ElementPressure)
+        self._resettable : list           = []
+        # the force of the normal springs of those supports at their rest, and that rest
+        # (nodes of field 0), after reset_supports
+        self._rest_force : tf.Tensor      = None
+        self._rest_u : np.ndarray         = None
         self._cavities : list             = []
         self._Circulation : AbstractCirculation = None
         self._Border : CavityBorder       = None
@@ -197,14 +204,84 @@ class ElasticitySolver(NonlinearPhysics):
         self._require_ready()
         return(np.array([cavity.volume(self.displacement()) for cavity in self._cavities]))
 
-    def add_support(self, select, config: dict) -> TissueSupport:
-        """ add_support(select,config) puts a viscoelastic tissue on the facets chosen by
-            select; config holds stiffness, damping, normal_stiffness, normal_damping.
-            Returns the TissueSupport """
+    def add_support(self, select, config: dict, resettable: bool = False) -> TissueSupport:
+        """ add_support(select,config,resettable) puts a viscoelastic tissue on the facets
+            chosen by select; config holds stiffness, damping, normal_stiffness,
+            normal_damping. With resettable True (default False), reset_supports can move
+            the rest of its normal springs. Returns the TissueSupport """
         support = TissueSupport(config)
         self._supports.append((select, support))
+        if resettable:
+            self._resettable.append((select, support, None))
         self._ready_for_run = False
         return(support)
+
+    def reset_supports(self):
+        """ reset_supports() moves the rest of the normal springs of the supports added
+            with resettable True to the present displacement u, and keeps their force as
+            a pressure that follows the surface, one value per element behind the support:
+                p_e = k (1/A) int_facet u . cof(F) N dA
+            with k the normal stiffness, A the area at rest and cof(F) = J F^-T (the mean
+            on its facets for an element with several). The reference simulator does so
+            after the loading of a run with a circulation (nspring_update 1). The solid is
+            then held about as before but not exactly: p_e is one value per element, the
+            spring varies along the facet. Called again, it adds the pressure of the
+            stretch of the springs since their last rest (u - rest in p_e). Order 1,
+            3D. """
+        self._require_ready()
+        if len(self._resettable) == 0:
+            return
+        space = self._spaces[0]
+        if self._order != 1 or space.space_dim() != 3:
+            raise ValueError('ElasticitySolver: reset_supports needs order 1 in 3D')
+        u, X  = self.displacement(), space.coordinates()
+        x     = X + u
+        rest_u = np.zeros_like(u) if self._rest_u is None else self._rest_u
+        nelem = space.element_nodes().shape[0]
+        # the force of the normal springs at u from no rest (the term of the last rest is
+        # in both), which their new rest takes away
+        with_springs = self._Assembler.reactions(self._U)
+        stiffness    = [support.normal_stiffness() for _, support, _ in self._resettable]
+        for _, support, _ in self._resettable:
+            support.set_normal_stiffness(0.0)
+        without      = self._Assembler.reactions(self._U)
+        for (_, support, _), k in zip(self._resettable, stiffness):
+            support.set_normal_stiffness(k)
+        self._rest_force = with_springs - without
+        self._rest_u     = u
+        for (select, support, pressure), k in zip(self._resettable, stiffness):
+            facets = space.boundary_facets()
+            owner  = space.facet_owner()
+            keep   = np.asarray(select(np.mean(X[facets], axis=1)), dtype=bool)
+            facets, owner = facets[keep], owner[keep]
+            # the outer area vectors, at rest and deformed: the vertex opposite to the
+            # facet tells the orientation of its vertices
+            opposite = space.element_nodes()[owner[:, 0], owner[:, 1]]
+            rest     = 0.5 * np.cross(X[facets[:, 1]] - X[facets[:, 0]], X[facets[:, 2]] - X[facets[:, 0]])
+            sign     = np.sign(np.sum(rest * (np.mean(X[facets], axis=1) - X[opposite]), axis=1))
+            area     = sign[:, None] * 0.5 * np.cross(x[facets[:, 1]] - x[facets[:, 0]], x[facets[:, 2]] - x[facets[:, 0]])
+            # u is linear and cof(F) N dA constant on a facet of order 1
+            p        = k * np.sum(np.mean((u - rest_u)[facets], axis=1) * area, axis=1) / np.linalg.norm(rest, axis=1)
+            total    = np.zeros(nelem)
+            count    = np.zeros(nelem)
+            np.add.at(total, owner[:, 0], p)
+            np.add.at(count, owner[:, 0], 1.0)
+            values   = pressure.values().copy()
+            values[count > 0] += total[count > 0] / count[count > 0]
+            pressure.set_values(values)
+        self._Assembler.update_element_data()
+
+    def support_pressures(self) -> list:
+        """ support_pressures() returns the ElementPressure of every support added with
+            resettable True (None before finalize_for_run) """
+        return([pressure for _, _, pressure in self._resettable])
+
+    def _support_rest(self, U: tf.Tensor) -> tf.Tensor:
+        """ minus the force of the resettable normal springs at their rest (reset_supports);
+            zero before """
+        if self._rest_force is None:
+            return(tf.zeros((1, 1), dtype=U.dtype))
+        return(-self._rest_force)
 
     def _setup_problem(self):
         if self._Material is None:
@@ -233,6 +310,13 @@ class ElasticitySolver(NonlinearPhysics):
                                                                        'device_arrays': self._device_arrays})
         for select, form in self._pressures + self._supports:
             self._Assembler.add_boundary_form(form, select)
+        if len(self._resettable) > 0:
+            nelem = field.element_nodes().shape[0]
+            self._resettable = [(select, support, ElementPressure(nelem) if pressure is None else pressure)
+                                for select, support, pressure in self._resettable]
+            for select, _, pressure in self._resettable:
+                self._Assembler.add_boundary_form(pressure, select)
+            self._Assembler.add_global_term(self._support_rest)
         for cavity in self._cavities:
             cavity.setup(self._spaces[0])
             self._Assembler.add_boundary_form(cavity.lining_load(), cavity.select())

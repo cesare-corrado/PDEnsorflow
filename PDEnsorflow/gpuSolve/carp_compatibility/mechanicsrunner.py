@@ -116,14 +116,21 @@ class MechanicsRunner:
             points       = mesh.Pts()
             for nodes, comps, values in mm.dirichlet():
                 solver.impose(nodes, values, comps)
+            circulation = mm.circulation()
             for load in mm.boundary_loads():
                 select = face_selector(points, load['faces'])
                 if load['pressure'] != 0.0:
                     solver.add_pressure(select, load['pressure'])
                 if load['normal_stiffness'] != 0.0 or load['stiffness'] != 0.0:
-                    solver.add_support(select, {'normal_stiffness': load['normal_stiffness'], 'stiffness': load['stiffness']})
+                    # the reference moves the rest of the normal springs after the loading
+                    # only in a run with a circulation
+                    reset = load['reset'] and load['normal_stiffness'] != 0.0 and circulation is not None
+                    solver.add_support(select, {'normal_stiffness': load['normal_stiffness'], 'stiffness': load['stiffness']},
+                                       resettable=reset)
+                    if reset:
+                        m.add_note('the normal springs of {} rest at the loaded shape after the loading, their force '
+                                   'kept as a pressure per element (nspring_update 1)'.format(load['name'] or 'a mechanic_nbc'))
             self.__set_active_stress(solver, fibres, micrometres)
-            circulation = mm.circulation()
             for cavity in mm.cavities():
                 # a lining with openings is closed by caps for its volume; one without (the
                 # valve planes and the caps of the veins are tissue) needs none
@@ -313,6 +320,7 @@ class MechanicsRunner:
             then      = time.time()
             if not solver.solve(1.0):
                 raise ValueError('mechanics: no equilibrium under the loads of the beginning')
+            solver.reset_supports()
             self.__frame()
             table     = [self.__cavity_row(0.0)]
             steps     = int(round(tend / dt))
