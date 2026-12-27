@@ -3,6 +3,24 @@
 **PDEnsorflow**  is a library developed under `TensorFlow 2.X` to solve Partial dfferential equations.
 Since version 1.2, it implements finite differences and finite element solvers.
 
+Besides the linear problems (heat, monodomain), the finite elements solve nonlinear
+problems on the GPU, in float64:
+
+* linear solvers and preconditioners (`gpuSolve/linearsolvers`): CG, GMRES, Jacobi,
+  algebraic multigrid, sparse LU, block preconditioners for mixed problems;
+* nonlinear solvers (`gpuSolve/nonlinearsolvers`): Newton, Broyden, and a bordered Newton
+  for a few extra unknowns (the pressures of cavities);
+* one assembler for any scalar or vector problem, P1, P2 or P2-P1 (`gpuSolve/matrices`);
+* elasticity in large deformations (`gpuSolve/physics`): neo-Hooke, Mooney-Rivlin,
+  Guccione, Holzapfel-Ogden, incompressible P2-P1, dynamics, supports, active tension
+  (Land 2017, TanhStress), cavities joined to a circulation (Windkessel, CircAdapt);
+  a four-chamber heart beat runs from a `.par` file of the reference simulator (see
+  *Mechanics* below);
+* incompressible Navier-Stokes and Euler on fixed meshes: Taylor-Hood P2-P1, monolithic
+  or pressure correction, open boundaries with static or total pressure.
+
+Each folder has a README with the details and the checks against published results.
+
 
 ## Pre-requisites
 The only pre-requisite is `anaconda`/`conda`. First create an environment and activate it; e.g.:
