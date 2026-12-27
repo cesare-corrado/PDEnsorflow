@@ -86,7 +86,9 @@ class TimeScheme:
         return(self._v)
 
     def acceleration(self) -> tf.Tensor:
-        """ acceleration() returns the acceleration at the end of the last step, or None """
+        """ acceleration() returns the acceleration at the end of the last step, or None.
+            With the mid-point rule (generalized_alpha, rho_inf = 1) it is the one at the
+            middle of the step, (v_new - v_old) / dt: of second order there """
         return(self._a)
 
     def _parameters(self) -> tuple:
@@ -128,6 +130,16 @@ class TimeScheme:
         """ finish(w) ends the step with the w found; returns the displacement u_new """
         dt, beta, keep, drift, a, rate, v0, af = self._step
         u       = w if af == 0.0 else (w - af * self._u) / (1.0 - af)
+        old     = tf.zeros_like(u) if self._v is None else self._v
         self._v = rate * u + v0
-        self._a = (u - drift) / (beta * dt * dt) - keep * a if self._inertia else None
+        if not self._inertia:
+            self._a = None
+        elif self._method == 'generalized_alpha' and self._rho_inf == 1.0:
+            # the mid-point rule: its steps need no old acceleration (its terms cancel), and
+            # the formula below would give a_new + a_old after a first step that does not
+            # know a_old, an error that never decays (-8.0 for -4.0 on u'' = -4 u). The
+            # change of the velocity is the acceleration of the equations, at the middle
+            self._a = (self._v - old) / dt
+        else:
+            self._a = (u - drift) / (beta * dt * dt) - keep * a
         return(u)

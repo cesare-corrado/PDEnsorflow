@@ -690,7 +690,9 @@ class ElasticitySolver(NonlinearPhysics):
 
     def acceleration(self) -> np.ndarray:
         """ acceleration() returns the acceleration of the nodes of space(), zero without
-            inertia. It is of first order in time, the displacement and the velocity of second """
+            inertia. It is of first order in time, the displacement and the velocity of second;
+            with the mid-point rule (generalized_alpha, rho_inf = 1) it is the one at the
+            middle of the last step, of second order there """
         return(self._nodal(self._Scheme.acceleration()))
 
     def _nodal(self, V: tf.Tensor) -> np.ndarray:
