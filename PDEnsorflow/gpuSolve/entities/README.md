@@ -104,6 +104,7 @@ Other attributes:
 * `remove_all_element_properties()`: deletes all the material properties associated to elements and releases memory
 * `remove_all_nodal_properties()`: : deletes all the material properties associated to nodes and releases memory
 * `ElementProperty(pname,elemtype,elemID,regionID)`: returns the nodal property `pname` at element `elemID` of type `elemtype` or at region `regionID`
+* `element_array(pname,elemtype,regions)`: returns the property `pname` on every element at once, one float64 value per entry of `regions` (the region ID of each element), with the values of `ElementProperty`. It is the shared path of the solvers: the vectorised assembly of the conductivities (`gpuSolve.matrices.globalMatrices`, with `conductivity_tensors` of `gpuSolve.physics.diffusion_tensor`) and the values per element of the mechanics front end (material parameters per `mregion`, TanhStress parameters per `imp_region`). The laws stay with the physics: the conductivity tensor in `physics/diffusion_tensor.py`, the materials in `physics/mechanics/`. The fibres have one source, `Triangulation.Fibres()`.
 * `NodalProperty(pname,pointID,regionID)`: returns the nodal property `pname` at node `pointID` or at region `regionID`
 * `add_ud_function(fname,fdef)`: assigns to `_ud_functions` dict the user-defined function `fdef` with the key `fname`
 * `execute_ud_func(fname,*kwargs)`: executes the user defined function with key `fname`, passing the arguments `*kwargs`

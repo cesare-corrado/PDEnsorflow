@@ -265,6 +265,9 @@ node IDs with the sentinel already resolved, and a `num_IDs` smaller than the
 assigned `ID[j]` list must not drop a tag. The default `mostfrequent` rule is
 asserted untouched in the same module.
 
+### `test_material_properties.py` &mdash; one value per element from `MaterialProperties`
+`element_array` gives, for a uniform property, a property per region and one per element, the values of `ElementProperty` element by element; it reads regions of any shape flat; it refuses a missing property, a region missing from the map and a per-element property of the wrong length. `conductivity_tensors` (the batch tensor of the assembly) equals `conductivity_tensor` on every element to round-off.
+
 ### `test_beta_in_mass.py` &mdash; where beta enters the system
 `beta`, the membrane surface area per unit tissue volume, belongs on the
 membrane side of `beta (Cm dV/dt + I_ion) = div(sigma grad V)`. Dividing the
