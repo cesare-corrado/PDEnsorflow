@@ -89,3 +89,40 @@ def test_conductivity_tensors_equal_the_element_tensor(columns):
     single   = np.stack([conductivity_tensor('Tetras', i, domain, props) for i in range(_REGIONS.shape[0])])
     # the same formula; the products are grouped differently, so to round-off
     assert np.allclose(batch, single, rtol=1e-14, atol=1e-16)
+
+
+def test_the_batch_stiffness_follows_the_registered_function():
+    """The batch path of the stiffness built the transversely isotropic tensor whenever
+    sigma_l and sigma_t were region properties, whatever function was registered: an
+    orthotropic one (with the sheets) was replaced without a word (0.235 of the largest
+    entry). The registered function now decides, as for the mass."""
+    from gpuSolve.entities.boxmesh import box_mesh
+    from gpuSolve.matrices.globalMatrices import _batch_contrabasis_dispatch, _batch_local_matrices, _batch_local_stiffness_vectorized
+    from gpuSolve.matrices.localStiffness import localStiffness
+    mesh   = box_mesh((2, 2, 2))
+    count  = mesh.Elems()['Tetras'].shape[0]
+    rng    = np.random.default_rng(0)
+    fibre  = rng.normal(size=(count, 3))
+    fibre /= np.linalg.norm(fibre, axis=1, keepdims=True)
+    sheet  = rng.normal(size=(count, 3))
+    sheet -= np.sum(sheet * fibre, axis=1, keepdims=True) * fibre
+    sheet /= np.linalg.norm(sheet, axis=1, keepdims=True)
+    mesh._Fibres = np.hstack([fibre, sheet])
+    props  = MaterialProperties()
+    props.add_element_property('sigma_l', 'region', {1: 0.3})
+    props.add_element_property('sigma_t', 'region', {1: 0.1})
+
+    def orthotropic(elemtype, iElem, domain, matprop):
+        f, s = domain.Fibres()[iElem, :3], domain.Fibres()[iElem, 3:]
+        n    = np.cross(f, s)
+        return(0.3 * np.outer(f, f) + 0.1 * np.outer(s, s) + 0.03 * np.outer(n, n))
+    E      = mesh.Elems()['Tetras']
+    basis  = _batch_contrabasis_dispatch['Tetras'](mesh.Pts(), E[:, :-1])
+    for function in (conductivity_tensor, orthotropic):
+        props.add_ud_function('stiffness', function)
+        batch, _ = _batch_local_matrices('Tetras', E, mesh, {'stiffness': localStiffness}, props)
+        sigma    = np.stack([function('Tetras', i, mesh, props) for i in range(count)])
+        single   = _batch_local_stiffness_vectorized('Tetras', basis, basis['meas'], sigma)
+        error    = np.abs(batch['stiffness'] - single).max() / np.abs(single).max()
+        print(function.__name__, 'batch against the registered function', error)
+        assert error < 1.0e-12

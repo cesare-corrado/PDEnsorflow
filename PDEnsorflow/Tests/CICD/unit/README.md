@@ -287,7 +287,7 @@ assigned `ID[j]` list must not drop a tag. The default `mostfrequent` rule is
 asserted untouched in the same module.
 
 ### `test_material_properties.py` &mdash; one value per element from `MaterialProperties`
-`element_array` gives, for a uniform property, a property per region and one per element, the values of `ElementProperty` element by element; it reads regions of any shape flat; it refuses a missing property, a region missing from the map and a per-element property of the wrong length. `conductivity_tensors` (the batch tensor of the assembly) equals `conductivity_tensor` on every element to round-off, with fibres of 3 columns and with the sheets (6 columns, which failed before 27 December 2026).
+`element_array` gives, for a uniform property, a property per region and one per element, the values of `ElementProperty` element by element; it reads regions of any shape flat; it refuses a missing property, a region missing from the map and a per-element property of the wrong length. `conductivity_tensors` (the batch tensor of the assembly) equals `conductivity_tensor` on every element to round-off, with fibres of 3 columns and with the sheets (6 columns, which failed before 27 December 2026). The batch stiffness follows the registered conductivity function: an orthotropic one was replaced by the transversely isotropic tensor (0.235 of the largest entry).
 
 ### `test_beta_in_mass.py` &mdash; where beta enters the system
 `beta`, the membrane surface area per unit tissue volume, belongs on the
