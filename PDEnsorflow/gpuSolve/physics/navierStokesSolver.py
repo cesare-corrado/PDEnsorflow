@@ -115,7 +115,7 @@ class NavierStokesSolver(NonlinearPhysics):
         self._Form.set_element_size(volume**(1.0 / dim))
         self._Assembler = NonlinearAssembler(self._spaces, self._Form, {'quad_degree': self._quad_degree, 'batch_mb': self._batch_mb})
         for select, penalty in self._slip:
-            self._Assembler.add_boundary_form(SlipWall(penalty, self._rho, self._Form.divergence_factor()), select)
+            self._Assembler.add_boundary_form(SlipWall(penalty, self._rho, self._Form.divergence_factor(), self._Form), select)
         self._PressureForms = [PressureBoundary(value, total, self._rho) for _, value, total in self._pressures]
         for form, (select, _, _) in zip(self._PressureForms, self._pressures):
             self._Assembler.add_boundary_form(form, select)

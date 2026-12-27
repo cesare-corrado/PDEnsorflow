@@ -67,10 +67,10 @@ def test_momentum_is_the_navier_stokes_equation_with_the_velocity_frozen(dim, co
     p      = rng.normal(size=(pre.size(), 1))
     old    = rng.normal(size=(2, vel.size(), 1))
     full   = NonlinearAssembler([vel, pre], form)
-    full.add_boundary_form(SlipWall(3.0, 1.3, factor))
+    full.add_boundary_form(SlipWall(3.0, 1.3, factor, form))
     full.set_old_states([np.vstack([o, 0.0 * p]) for o in old])
     alone  = NonlinearAssembler([vel], MomentumForm(form))
-    alone.add_boundary_form(SlipMomentum(3.0, 1.3, factor))
+    alone.add_boundary_form(SlipMomentum(3.0, 1.3, factor, form))
     _, a1, a2 = form.time_coefficients()
     alone.set_old_states([u, a1 * old[0] + a2 * old[1]])
     block  = NonlinearAssembler([vel, pre], BlockForm(form, (1, 0)))
@@ -218,3 +218,15 @@ def test_given_pressures_give_the_steady_flow_of_the_monolithic_solver(total):
     gap = (np.abs(flow[1][0] - flow[0][0]).max(), np.abs(flow[1][1] - flow[0][1]).max())
     print('given pressure, total', total, 'gap to the monolithic flow', gap, 'speed', np.abs(flow[0][0]).max())
     assert np.abs(flow[0][0]).max() > 0.1 and gap[0] < 1.0e-7 and gap[1] < 1.0e-6
+
+
+def test_standard_form_with_an_open_end_is_reported(capsys):
+    """phi = 0 on an open end keeps p there at its first value without the rotational term:
+    the flow is not the monolithic one (3.6e-2 of a speed of 0.13 in a channel)."""
+    for rotational, expected in ((False, True), (True, False)):
+        solver = PressureCorrectionSolver({'mu': 0.5, 'rotational': rotational})
+        solver.set_mesh(box_mesh((4, 2), (2.0, 1.0)))
+        solver.impose(_left, _parabola)
+        solver.impose(_walls)
+        solver.finalize_for_run()
+        assert ('rotational False and an open boundary' in capsys.readouterr().out) == expected
