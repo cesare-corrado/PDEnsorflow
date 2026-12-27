@@ -34,8 +34,10 @@ class TimeScheme:
     (Erlicher et al. 2002), and the velocity (1 - af) v_new + af v_old in the dashpots. For
     a given rho_inf it damps the slow vibrations less than 'bossak'. With rho_inf = 1 it is
     the implicit mid-point rule: it keeps the angular momentum of a free hyperelastic body
-    (Simo and Tarnow 1992), and a viscosity of the material removes exactly the energy
-    that it dissipates.
+    (Simo and Tarnow 1992), but not its energy, unless the material is linear (that needs
+    the stress of their energy-momentum method): a spinning and stretching square of
+    neo-Hookean material, which should keep its energy, changed it by 5.7e-3 at dt 0.05
+    and 9.6e-4 at dt 0.025, to second order.
     Both are of second order. rho_inf is the factor by which a step multiplies the fastest
     vibrations: 1 keeps them, 0 removes them.
     The first step after a rest uses the backward Euler method (af = am = 0), since the

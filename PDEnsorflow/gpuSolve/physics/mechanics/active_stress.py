@@ -27,7 +27,7 @@ class ActiveStress:
 
     and scaling chooses g:
       * 'sqrt' (default): 1/l. T is the force per unit of reference area;
-      * 'scaled':         1/l^2. T l is that force;
+      * 'scaled':         1/l^2. T / l is that force (|F S f| = T g l);
       * 'constant':       1. T is the stress S itself.
 
     fractions gives the part of T along the fibres, the sheets and their normals,

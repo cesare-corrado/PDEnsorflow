@@ -407,3 +407,48 @@ def test_acceleration_of_the_mid_point_rule():
         assert gap < 1.0e-9
     print('mid-point acceleration: error', error)
     assert error[0] < 1.0e-3 and np.log2(error[0] / error[1]) > 1.9
+
+
+@pytest.mark.parametrize('scheme,rho_inf,damping', [('bossak', 0.5, 0.0), ('generalized_alpha', 0.5, 0.0),
+                                                    ('generalized_alpha', 1.0, 0.0), ('bossak', 0.5, 0.5)])
+def test_reactions_are_those_of_the_equations_of_the_step(scheme, rho_inf, damping):
+    """reaction() after a step evaluated the residual at u_new with the rates and the
+    pressure of w (generalized-alpha: the clamp force had the wrong sign with rho_inf = 1),
+    and without the damping of the stiffness. Evaluated as the step solved it, the
+    residual is zero on the free unknowns; at u_new without the damping it was not (the
+    Bossak method without damping, where the two are the same, is the control)."""
+    clamp  = lambda x: x[:, 0] < 1.0e-9
+    solver = ElasticitySolver({'kappa': 50.0, 'mixed': False, 'order': 1, 'rho': 1.0, 'time_scheme': scheme, 'rho_inf': rho_inf,
+                               'stiffness_damping': damping, 'preconditioner': 'lu', 'toll': 1.0e-11, 'toll_rel': 1.0e-12})
+    solver.set_mesh(box_mesh((8, 2, 2), (4.0, 1.0, 1.0)))
+    solver.set_material(NeoHooke({'mu': 5.0}))
+    solver.impose(clamp)
+    solver.add_pressure(lambda x: x[:, 2] < 1.0e-9, 0.02)
+    solver.finalize_for_run()
+    free = solver.Assembler().free_mask().numpy()[:, 0]
+    worst, naive = 0.0, 0.0
+    for _ in range(5):
+        assert solver.advance(0.05, load=1.0)
+        R     = solver._solved_residual().numpy()[:, 0]
+        worst = max(worst, np.abs(R * free).max())
+        naive = max(naive, np.abs(solver.Assembler().reactions(solver.U()).numpy()[:, 0] * free).max())
+        np.testing.assert_allclose(solver.reaction(clamp), np.sum(R[:free.size].reshape(-1, 3)[solver.space().boundary_nodes(clamp)], axis=0))
+    print(scheme, rho_inf, damping, 'free residual of the reactions', worst, 'at u_new', naive)
+    assert worst < 1.0e-9
+    assert (naive > 1.0e-3) == (scheme == 'generalized_alpha' or damping > 0.0)
+
+
+def test_a_new_mesh_starts_at_rest():
+    """The time scheme kept the velocity of the old mesh after set_mesh: the first step on
+    the new one mixed vectors of two sizes."""
+    solver = ElasticitySolver({'kappa': 50.0, 'mixed': False, 'order': 1, 'rho': 1.0, 'preconditioner': 'lu'})
+    solver.set_material(NeoHooke({'mu': 5.0}))
+    solver.impose(lambda x: x[:, 0] < 1.0e-9)
+    solver.set_mesh(box_mesh((2, 1, 1)))
+    solver.finalize_for_run()
+    solver.set_velocity(np.ones((solver.space().nnodes(), 3)))
+    solver.set_mesh(box_mesh((3, 1, 1), (1.5, 1.0, 1.0)))
+    solver.finalize_for_run()
+    assert solver.advance(0.05)
+    print('largest velocity after a step from rest', np.abs(solver.velocity()).max())
+    assert np.abs(solver.velocity()).max() < 1.0e-12

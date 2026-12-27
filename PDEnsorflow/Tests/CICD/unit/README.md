@@ -164,7 +164,9 @@ rule) keeps the angular momentum of a free spinning square to round-off; the Jac
 shear wave of finite amplitude in an incompressible solid (exact, displacement and velocity
 of second order; only the displacement with rho_inf = 1); a block on a viscoelastic tissue
 against the ODE; free flight; a failed step changes nothing; the acceleration of the
-mid-point rule is the one of the equation at the middle of the step, of second order.
+mid-point rule is the one of the equation at the middle of the step, of second order; the
+reactions after a step are those of the equations it solved (both schemes, with and without
+the damping of the stiffness).
 Damping of Rayleigh: the mass damping in the Jacobian, the stiffness of the volume against
 differences, a free flight slowed as the scalar ODE with the same scheme (a translation is
 not damped by the stiffness term), and the relaxation with the time constant
