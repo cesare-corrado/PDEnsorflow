@@ -33,7 +33,8 @@ class PressureCorrectionSolver(NavierStokesSolver):
            velocity is imposed and phi = 0 on an open boundary (with impose_pressure,
            the value that gives p the change of the imposed one, see _viscous_pressure):
                 laplacian phi = rho a0 div u;
-        3. p = p* + phi - mu div u   (the last term is the rotational form).
+        3. p = p* + phi - c div u   (the last term is the rotational form; c is mu with
+           the stress mu grad u, 2 mu with 2 mu eps(u), plus rho graddiv).
     In the first sweep of a step p* and w are extrapolated from the old steps, in the
     next ones they are the last values found. With one sweep this is the classical
     method. With many the result is the one of NavierStokesSolver at the same dt: the
@@ -47,6 +48,9 @@ class PressureCorrectionSolver(NavierStokesSolver):
     divergence grows, and the flow around a cylinder at Reynolds 100 went to a wrong
     state (drag 5.9 instead of 3.2, with no failure to see). w is the projected velocity
     u - grad(phi)/(rho a0).
+
+    With given pressures that change in time, the gap to NavierStokesSolver at the same
+    dt falls only to first order in dt (see the README of physics).
 
     sweeps: 2 by default. One is enough only if the fluid crosses less than about one of
     the smallest cells in a step; beyond that the flow can be wrong without a failure. There
@@ -218,8 +222,15 @@ class PressureCorrectionSolver(NavierStokesSolver):
         self._projected = []
         self._applied   = None
         if pressure is not None:
+            n       = self._spaces[0].size()
             p       = pressure(self._spaces[1].coordinates()) if callable(pressure) else pressure
-            self._U = tf.concat([self._U[:self._spaces[0].size()], np.asarray(p, dtype=np.float64).reshape(-1, 1)], axis=0)
+            self._U = tf.concat([self._U[:n], np.asarray(p, dtype=np.float64).reshape(-1, 1)], axis=0)
+            if self._viscous_pressure():
+                # a pressure of a flow: at the given points its viscous part is what it
+                # holds beyond the given value. Without this the first step took all of it
+                # as given, and a restart from the steady flow moved it by 6.8e-3
+                self._set_time(time)
+                self._applied = self._U[n:] + self._given_correction(self._U[:n], self._U[n:])
 
     # ---- run ----------------------------------------------------------------
     def solve_steady(self) -> bool:
@@ -254,6 +265,8 @@ class PressureCorrectionSolver(NavierStokesSolver):
                 return(False)
             u, p, phi, applied = result
             w         = self._project(u, phi / a[0])
+            if not self._VelocityMass.converged():
+                return(False)
         p = p + shift
         if self._pinned.shape[0] > 0:
             p = p - p[int(self._pinned[0])]
@@ -316,12 +329,19 @@ class PressureCorrectionSolver(NavierStokesSolver):
         self._Poisson.set_X0(given)
         self._Poisson.solve()
         phi        = tf.identity(self._Poisson.X())
-        if self._Poisson.niters() >= self._Poisson.maxiter() or not np.isfinite(float(tf.norm(phi))):
+        if not self._Poisson.converged() or not np.isfinite(float(tf.norm(phi))):
             return(None)
         p          = p + phi
         if self._rotational:
-            p = p + self._mu * self._Mass.solve_mass(divergence)
+            p = p + self._rotational_coefficient() * self._Mass.solve_mass(divergence)
         return(u, p, phi, applied)
+
+    def _rotational_coefficient(self) -> float:
+        """ the factor of div u in the rotational term: the part of the viscous force that is
+            a gradient of div u. With the stress mu grad u it is mu (mu laplacian u =
+            -mu curl curl u + mu grad div u); with 2 mu eps(u) it is 2 mu (div 2 mu eps(u) =
+            -mu curl curl u + 2 mu grad div u), and the grad-div term adds rho graddiv """
+        return((2.0 if self._Form.symmetric_stress() else 1.0) * self._mu + self._rho * self._graddiv)
 
     def iterations(self) -> tuple:
         """ iterations() returns the linear iterations of the last sweep: velocity, pressure """

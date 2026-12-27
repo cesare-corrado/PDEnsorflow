@@ -230,3 +230,48 @@ def test_standard_form_with_an_open_end_is_reported(capsys):
         solver.impose(_walls)
         solver.finalize_for_run()
         assert ('rotational False and an open boundary' in capsys.readouterr().out) == expected
+
+
+@pytest.mark.parametrize('total', [False, True])
+def test_a_restart_from_the_steady_flow_stays_there(total):
+    """set_initial_condition with the pressure of a flow: at the given points its viscous
+    part is what it holds beyond the given value. The first step took all of it as given,
+    and the steady flow of NavierStokesSolver moved by 6.8e-3 of a speed of 0.13 (9e-2 on
+    the pressure)."""
+    flow = NavierStokesSolver({'mu': 0.5, 'linear_toll': 1.0e-10, 'preconditioner': 'direct'})
+    run  = PressureCorrectionSolver({'mu': 0.5, 'dt': 0.5, 'linear_toll': 1.0e-10, 'sweeps': 4})
+    for solver in (flow, run):
+        solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+        solver.impose(_walls)
+        solver.impose_pressure(_left, 1.0, total)
+        solver.impose_pressure(lambda x: x[:, 0] > 2.0 - 1.0e-9, 0.0, total)
+    assert flow.solve_steady()
+    run.finalize_for_run()
+    run.set_initial_condition(flow.velocity(), 0.0, flow.pressure())
+    assert run.step()
+    gap = (np.abs(run.velocity() - flow.velocity()).max(), np.abs(run.pressure() - flow.pressure()).max())
+    print('restart, total', total, 'gap after a step', gap)
+    assert gap[0] < 1.0e-7 and gap[1] < 1.0e-6
+
+
+def test_the_rotational_term_of_the_symmetric_stress():
+    """div 2 mu eps(u) = -mu curl curl u + 2 mu grad div u: the rotational term is 2 mu div
+    u. A channel driven by a pressure that grows from 0, against the monolithic solver at
+    the same step: the gap on the velocity was 1.6e-2 with mu div u, 6.2e-3 with 2 mu."""
+    P    = lambda t: 2.0 * np.sin(np.pi * t)**2
+    flow = []
+    for kind in (NavierStokesSolver, PressureCorrectionSolver):
+        config = {'mu': 0.1, 'dt': 0.1, 'linear_toll': 1.0e-10}
+        config.update({'preconditioner': 'direct'} if kind is NavierStokesSolver else {'sweeps': 2})
+        solver = kind(config)
+        solver.set_mesh(box_mesh((8, 4), (2.0, 1.0)))
+        solver.impose(_walls)
+        solver.impose_pressure(_left, P, False)
+        solver.impose_pressure(lambda x: x[:, 0] > 2.0 - 1.0e-9, 0.0, False)
+        solver.finalize_for_run()
+        for _ in range(6):
+            assert solver.step()
+        flow.append((solver.velocity(), solver.pressure()))
+    gap = (np.abs(flow[1][0] - flow[0][0]).max(), np.abs(flow[1][1] - flow[0][1]).max())
+    print('rising pressure drop, gap to the monolithic flow', gap)
+    assert gap[0] < 7.0e-3 and gap[1] < 2.0e-2

@@ -196,7 +196,9 @@ velocity frozen; second order in time on an exact moving vortex; the difference 
 monolithic solver vanishes with the step; exact steady channel flow with an open end;
 Euler flow with both kinds of slip wall; a failed linear solve leaves the state unchanged.
 A channel driven by given pressures, static and total, with the symmetric stress reaches
-the steady flow of the monolithic solver. The standard form with an open end prints a warning.
+the steady flow of the monolithic solver, and a restart from that flow stays on it. The
+rotational term of the symmetric stress is 2 mu div u (a rising pressure drop, against the
+monolithic solver). The standard form with an open end prints a warning.
 
 ### `test_nonlinear_physics.py` &mdash; `ElasticitySolver`, `NavierStokesSolver`, `BlockPrecond`
 The same beam with every solver, imposed displacements, load stepping, GMRES
