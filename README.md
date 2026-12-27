@@ -175,7 +175,12 @@ tension of the `TanhStress` plugin of `imp_region[].plugins`. The activation of
 that tension comes from a monodomain run of the same parameters on the elements of
 the intracellular `phys_region`, as in the reference simulator; it is written in
 `<simID>/activation`. The output is the displacement (`u.igb`, vec3f, um) and the
-pressures and the volumes of the cavities (`cavities.dat`). The element is of
+pressures and the volumes of the cavities (`cavities.dat`). `u.igb` has a frame every
+`spacedt` rounded to a multiple of `mechDT`; when it is not a multiple, or `tend` is
+not, the run banner says so, and the header gives the frames that the file holds
+(before 27 December 2026 it announced `tend/spacedt + 1` frames whatever the rounding).
+A `cvs_cycle_length` without an activation time also sets the activation of the
+ventricles of CircAdapt to half of it, as the circulation tool of the reference does. The element is of
 order 1 for the displacement (`mech_finite_element = 0`, P1-P0: the deformation of
 a linear tetrahedron is constant, so the pressure of order 0 adds nothing). A key
 that asks for something gpuSolve does not provide stops the run with its name.

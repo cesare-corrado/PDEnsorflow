@@ -432,3 +432,17 @@ def test_the_units_of_the_solver_settings(tmp_path, monkeypatch):
         assert config['warm_columns'] is True
         assert config['device_arrays'] is True
         assert config['predictor'] == 'linear'
+
+
+def test_the_frames_of_u_agree_with_its_header(tmp_path, monkeypatch, capsys):
+    """spacedt 3 is not a multiple of mechDT 2: the loop writes a frame every 2 steps (4 ms).
+    The header announced tend/spacedt + 1 = 4 frames, and the file held 3."""
+    monkeypatch.chdir(tmp_path)
+    mesh, _, _ = _write_block(str(tmp_path))
+    with open('run.par', 'w') as f:
+        f.write(ACTIVE.replace('tend = 8', 'tend = 10').replace('spacedt = 4', 'spacedt = 3').replace('mechDT = 4', 'mechDT = 2'))
+    assert main(['+F', 'run.par']) == 0
+    header = open(os.path.join('out_active', 'u.igb'), 'rb').read(1024).decode('ascii', errors='ignore')
+    frames = _frames(os.path.join('out_active', 'u.igb'), mesh.Pts().shape[0])
+    assert ' t:3 ' in ' ' + ' '.join(header.split()) + ' ' and frames.shape[0] == 3
+    assert 'u.igb has a frame every 4' in capsys.readouterr().out
