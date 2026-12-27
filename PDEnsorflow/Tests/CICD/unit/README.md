@@ -158,6 +158,8 @@ Damping of Rayleigh: the mass damping in the Jacobian, the stiffness of the volu
 differences, a free flight slowed as the scalar ODE with the same scheme (a translation is
 not damped by the stiffness term), and the relaxation with the time constant
 stiffness_damping without inertia.
+In the mixed form, a damped step against the linear prediction
+(J + stiffness_damping/dt K_uu) U1 = J U*.
 
 ### `test_support_reset.py` &mdash; `ElementPressure`, `reset_supports`
 One value in every element is `PressureLoad` (force and tangent); the tangent with a value

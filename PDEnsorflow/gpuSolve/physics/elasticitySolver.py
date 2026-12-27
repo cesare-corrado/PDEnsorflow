@@ -337,7 +337,10 @@ class ElasticitySolver(NonlinearPhysics):
             return(tf.zeros((1, 1), dtype=U.dtype))
         K, rate, v0 = self._damping
         first       = self._spaces[0].size()
-        v           = rate * U[:first] + v0[:first]
+        # K is zero outside the block of the displacement (stiffness_values): the whole
+        # vector, pressure included, gives K_uu v_u in the rows of the displacement. The
+        # rows of the displacement alone made the mixed form fail at the first step
+        v           = rate * U + v0
         return(self._stiffness_damping * tf.raw_ops.SparseMatrixMatMul(a=K, b=v)[:first])
 
     def _begin_damping(self, rate: float, v0: tf.Tensor):
