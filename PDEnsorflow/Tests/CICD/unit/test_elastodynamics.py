@@ -9,6 +9,7 @@ os.environ.setdefault('TF_CPP_MIN_LOG_LEVEL', '2')
 
 import numpy as np
 import scipy.sparse as sp
+import scipy.sparse.linalg as spla
 import pytest
 import tensorflow as tf
 
@@ -350,3 +351,33 @@ def test_stiffness_damping_relaxes_with_its_time_constant():
         assert solver.advance(dt, load=1.0)
         expected = final * (1.0 - (1.0 + dt / beta)**(-n))
         np.testing.assert_allclose(solver.displacement(), expected, atol=1.0e-3 * np.abs(final).max())
+
+
+def test_stiffness_damping_in_the_mixed_form():
+    """With mixed (the default) the damping is stiffness_damping K_uu u', with K_uu the
+    block of the displacement in the stiffness: the equation of the pressure is not
+    damped. In the linear range a backward Euler step from rest solves
+    (J + stiffness_damping / dt K_uu) U1 = J U*, with J the Jacobian and U* the
+    equilibrium. The step failed at once before: the velocity had the rows of the
+    displacement only."""
+    beta, dt = 0.4, 0.1
+    solver   = ElasticitySolver({'kappa': 30.0, 'mixed': True, 'order': 2, 'preconditioner': 'lu',
+                                 'stiffness_damping': beta, 'toll': 1.0e-12, 'toll_rel': 0.0})
+    solver.set_mesh(cube_mesh(2, 3, distort=0.03))
+    solver.set_material(NeoHooke({'mu': 5.0}))
+    solver.impose(lambda x: x[:, 1] < 1.0e-9)
+    solver.add_pressure(lambda x: x[:, 1] > 1.0 - 1.0e-9, 1.0e-4)
+    solver.finalize_for_run()
+    assert solver.solve(1.0)
+    final    = solver.U().numpy()
+    problem  = solver.Assembler()
+    J        = scipy_jacobian(problem, final)
+    assert solver.solve(0.0)
+    free     = sp.diags(problem.free_mask().numpy().ravel())
+    K        = free @ sp.csr_matrix((problem.stiffness_values(solver.U()).numpy(), problem.pattern()), shape=J.shape) @ free
+    assert solver.advance(dt, load=1.0)
+    expected = spla.spsolve((J + (beta / dt) * K).tocsc(), J @ final)
+    n        = solver.space().size()
+    error    = np.abs(solver.U().numpy()[:n, 0] - expected[:n]).max() / np.abs(final[:n]).max()
+    print('mixed stiffness damping: error of the step', error)
+    assert error < 1.0e-4
