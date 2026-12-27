@@ -31,7 +31,7 @@ class PressureCorrectionSolver(NavierStokesSolver):
            linear problem;
         2. a Poisson problem for the correction phi, grad phi . n = 0 where the
            velocity is imposed and phi = 0 on an open boundary (with impose_pressure,
-           the value that gives p the imposed one):
+           the value that gives p the change of the imposed one, see _viscous_pressure):
                 laplacian phi = rho a0 div u;
         3. p = p* + phi - mu div u   (the last term is the rotational form).
     In the first sweep of a step p* and w are extrapolated from the old steps, in the
@@ -71,9 +71,14 @@ class PressureCorrectionSolver(NavierStokesSolver):
         self._D                       = None
         self._G                       = None
         self._Gtotal                  = None
+        # G without the terms (p, v . n) of the given pressures (see _viscous_pressure)
+        self._Gweak                   = None
         # the mesh points of every given pressure
         self._pressure_nodes : list   = []
         self._K                       = None
+        # the part of p that the given pressures put at their points: P, or P - rho |u|^2 / 2
+        # for a total pressure, of the last step (see _viscous_pressure)
+        self._applied : tf.Tensor     = None
         self._free_pressure : tf.Tensor = None
         # phi/a0 of the last two steps, the most recent first
         self._psi : list              = []
@@ -107,6 +112,7 @@ class PressureCorrectionSolver(NavierStokesSolver):
             self._build_velocity_mass()
             self._psi           = []
             self._projected     = []
+            self._applied       = None
             self._ready_for_run = True
         except Exception as err:
             print(f"Unexpected {err=}, {type(err)=}")
@@ -130,7 +136,22 @@ class PressureCorrectionSolver(NavierStokesSolver):
         self._G = self._coupling_matrix((0, 1), [select for select, _, _ in self._pressures])
         if any(total for _, _, total in self._pressures):
             self._Gtotal = self._coupling_matrix((0, 1), [select for select, _, total in self._pressures if not total])
+        self._Gweak  = None
+        if self._viscous_pressure():
+            self._Gweak = self._coupling_matrix((0, 1), [])
 
+    def _viscous_pressure(self) -> bool:
+        """ True when a given pressure has viscosity: the condition is then the one of
+            NavierStokesSolver, on the normal stress, -p + c mu n . grad u . n = -P (c = 2
+            with the symmetric stress). The pressure at its points has two parts: the given
+            one, P or P - rho |u|^2 / 2, that phi brings at once, and the viscous one
+            q = c mu n . grad u . n, the force -q n on the velocity, that follows the
+            rotational term. With p = P alone (q = 0) the steady flow of a channel driven
+            by a pressure drop differed from the one of NavierStokesSolver by 3e-2 of the
+            speed, on 6, 12 and 24 cells along it, and the gap of a flow that changes in
+            time stopped at 3e-3 of the speed as dt decreased. Without viscosity the normal
+            stress is -p, and the points take P """
+        return(self._mu > 0.0 and len(self._pressures) > 0)
     def _coupling_matrix(self, block: tuple, pressures: list) -> tf.Tensor:
         """ one of the two blocks between velocity and pressure """
         assembler  = NonlinearAssembler(self._spaces, BlockForm(self._Form, block), {
@@ -187,6 +208,7 @@ class PressureCorrectionSolver(NavierStokesSolver):
         super().set_initial_condition(velocity, time)
         self._psi       = []
         self._projected = []
+        self._applied   = None
         if pressure is not None:
             p       = pressure(self._spaces[1].coordinates()) if callable(pressure) else pressure
             self._U = tf.concat([self._U[:self._spaces[0].size()], np.asarray(p, dtype=np.float64).reshape(-1, 1)], axis=0)
@@ -216,11 +238,13 @@ class PressureCorrectionSolver(NavierStokesSolver):
         w     = self._projected[0] if len(self._projected) > 0 else self._U[:n]
         if len(self._projected) == 2:
             w = 2.0 * self._projected[0] - self._projected[1]
+        # at the start all the pressure at the given points is the given part
+        applied = self._U[n:] if self._applied is None else self._applied
         for _ in range(self._sweeps):
-            result = self._sweep(u, p, w, past, a[0], shift)
+            result = self._sweep(u, p, w, past, a[0], shift, applied)
             if result is None:
                 return(False)
-            u, p, phi = result
+            u, p, phi, applied = result
             w         = self._project(u, phi / a[0])
         p = p + shift
         if self._pinned.shape[0] > 0:
@@ -229,6 +253,7 @@ class PressureCorrectionSolver(NavierStokesSolver):
         self._Assembler.set_old_states(old)
         self._psi           = [phi / a[0]] + self._psi[:1]
         self._projected     = [w] + self._projected[:1]
+        self._applied       = applied
         self._Uold, self._U = self._U, tf.concat([u, p], axis=0)
         self._time         += self._dt
         return(True)
@@ -239,7 +264,8 @@ class PressureCorrectionSolver(NavierStokesSolver):
         return(0.5 * self._rho * tf.reduce_sum(u * u, axis=1, keepdims=True))
 
     def _given_correction(self, u: tf.Tensor, p: tf.Tensor) -> tf.Tensor:
-        """ the correction that brings p to the given pressure, zero at the other points """
+        """ the correction that brings p, at the points of the given pressures, to their
+            value; zero at the other points """
         given = np.zeros((self._spaces[1].size(), 1))
         p     = p.numpy()
         speed = self._kinetic_pressure(u).numpy()
@@ -247,9 +273,9 @@ class PressureCorrectionSolver(NavierStokesSolver):
             given[nodes] = form.value() - (speed[nodes] if form.total() else 0.0) - p[nodes]
         return(tf.constant(given))
 
-    def _sweep(self, u: tf.Tensor, p: tf.Tensor, w: tf.Tensor, past: tf.Tensor, a0: float, shift) -> tuple:
-        """ one velocity and one pressure problem; returns u, p and phi, or None if a
-            linear solver does not converge """
+    def _sweep(self, u: tf.Tensor, p: tf.Tensor, w: tf.Tensor, past: tf.Tensor, a0: float, shift, applied: tf.Tensor) -> tuple:
+        """ one velocity and one pressure problem; returns u, p, phi and the given part of
+            the pressure (see _viscous_pressure), or None if a linear solver does not converge """
         self._Velocity.set_old_states([w, past])
         force      = self._Velocity.residual(u) + self._Velocity.free_mask() * tf.raw_ops.SparseMatrixMatMul(a=self._G, b=p)
         if self._Gtotal is not None:
@@ -260,6 +286,11 @@ class PressureCorrectionSolver(NavierStokesSolver):
             known  = self._kinetic_pressure(w)
             force  = force + self._Velocity.free_mask() * (tf.raw_ops.SparseMatrixMatMul(a=self._G, b=known)
                                                            - tf.raw_ops.SparseMatrixMatMul(a=self._Gtotal, b=known))
+        if self._Gweak is not None:
+            # the force -q n of the viscous part of the pressure at the given points
+            q      = p + shift - applied
+            force  = force + self._Velocity.free_mask() * (tf.raw_ops.SparseMatrixMatMul(a=self._Gweak, b=q)
+                                                           - tf.raw_ops.SparseMatrixMatMul(a=self._G, b=q))
         # nothing to solve in a steady flow: a relative tolerance would never be met
         if float(tf.norm(force)) > self._toll:
             u      = u + self._Momentum.linear_correction(u, force)
@@ -269,8 +300,10 @@ class PressureCorrectionSolver(NavierStokesSolver):
         rhs        = self._rho * a0 * divergence
         given      = tf.zeros_like(divergence)
         if len(self._pressures) > 0:
-            given  = self._given_correction(u, p + shift)
-            rhs    = rhs - tf.raw_ops.SparseMatrixMatMul(a=self._K, b=given)
+            # with viscosity the viscous part of the pressure at the points is kept
+            given   = self._given_correction(u, applied if self._Gweak is not None else p + shift)
+            rhs     = rhs - tf.raw_ops.SparseMatrixMatMul(a=self._K, b=given)
+            applied = applied + given
         self._Poisson.set_RHS(self._free_pressure * rhs + given)
         self._Poisson.set_X0(given)
         self._Poisson.solve()
@@ -280,7 +313,7 @@ class PressureCorrectionSolver(NavierStokesSolver):
         p          = p + phi
         if self._rotational:
             p = p + self._mu * self._Mass.solve_mass(divergence)
-        return(u, p, phi)
+        return(u, p, phi, applied)
 
     def iterations(self) -> tuple:
         """ iterations() returns the linear iterations of the last sweep: velocity, pressure """
