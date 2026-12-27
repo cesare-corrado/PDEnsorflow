@@ -63,6 +63,8 @@ Order of convergence, `Broyden` against its textbook formula with a dense matrix
 line searches, reported failures, inexact solves and reuse of the preconditioner.
 A solve from a guess that needs no iteration, first after a build of the preconditioner,
 does not make the solves from zero that follow rebuild it.
+A GMRES solve that stagnates before `maxiter` (an LU of another matrix with the same pattern)
+is a failure: the preconditioner is rebuilt and the solve repeated.
 
 `set_reference_residual` makes the next solve stop at `toll_rel` times the given norm, once.
 

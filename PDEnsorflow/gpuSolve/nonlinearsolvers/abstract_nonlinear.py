@@ -62,6 +62,8 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
         self._linear_history : list    = []
         self._njacobian : int          = 0
         self._nprecond : int           = 0
+        # linear solves that did not converge even with a new preconditioner
+        self._nlinear_failed : int     = 0
         self._precond_ready : bool     = False
         self._precond_reference : int  = None
         # decades of reduction asked of the solve that set the reference: a solve with a
@@ -111,6 +113,11 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
         """ nprecond() returns the number of times the last solve set up the preconditioner """
         return(self._nprecond)
 
+    def nlinear_failed(self) -> int:
+        """ nlinear_failed() returns the number of linear solves of the last solve that did
+            not converge with a new preconditioner: their corrections are inexact """
+        return(self._nlinear_failed)
+
     def set_toll(self, toll: float):
         """ set_toll(toll) sets the absolute tolerance on ||F|| """
         self._toll = toll
@@ -144,10 +151,12 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
     def summary(self):
         """ summary() prints info on the convergence """
         tf.print('{}{} {} in {} iterations (residual {:4.3e}; {} linear iterations, {} Jacobians, '
-                 '{} preconditioners)'.format('' if self._converged else 'WARNING: ', type(self).__name__,
+                 '{} preconditioners{})'.format('' if self._converged else 'WARNING: ', type(self).__name__,
                                               'converged' if self._converged else 'not converged', self._niters,
                                               self._residual_history[-1], sum(self._linear_history),
-                                              self._njacobian, self._nprecond))
+                                              self._njacobian, self._nprecond,
+                                              '' if self._nlinear_failed == 0 else
+                                              '; {} linear solves not converged'.format(self._nlinear_failed)))
 
     # ---- shared steps -------------------------------------------------------
     def _set_jacobian(self, U: tf.Tensor):
@@ -189,7 +198,15 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
             count = self._LinearSolver.niters()
             self._linear_history.append(count)
             failed = count >= self._LinearSolver.maxiter()
-            if not failed or fresh:
+            if hasattr(self._LinearSolver, 'converged'):
+                # GMRES also stops before maxiter, when a restart cycle no longer
+                # reduces the residual: with an outdated preconditioner it can stagnate
+                # at once (a relative residual of 0.98 after 100 of 500 iterations)
+                failed = failed or not self._LinearSolver.converged()
+            if not failed:
+                break
+            if fresh:
+                self._nlinear_failed += 1
                 break
             # an outdated preconditioner is the first suspect
             self._precond_ready = False
@@ -255,6 +272,7 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
             self._linear_history    = []
             self._njacobian         = 0
             self._nprecond          = 0
+            self._nlinear_failed    = 0
             U                       = tf.convert_to_tensor(U0)
             R                       = self._Problem.residual(U)
             self._residual_history  = [float(tf.norm(R))]
