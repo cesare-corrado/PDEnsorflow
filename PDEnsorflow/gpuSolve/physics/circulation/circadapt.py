@@ -54,7 +54,8 @@ DEFAULTS = {
     # the area left to a backward flow. The four valves of the heart close (0); the
     # venous orifices SO and PO are not valves: the reference's tool gives them an area
     # and no leak, and its output has backward flow through them (to -212 mL/s at PO,
-    # when the atrium contracts), so their whole area is open both ways
+    # when the atrium contracts), so their whole area is open both ways (without a
+    # valve_leak_area the last two follow valve_area)
     'valve_leak_area':    [0.0, 0.0, 0.0, 0.0, 500.0e-6, 500.0e-6],
     # the length of each valve in its inertance. One length for all, the square root of
     # 500 mm^2: against the reference's tool (30 beats, the last one compared) the largest
@@ -132,8 +133,8 @@ class CircAdapt(AbstractCirculation):
                     raise ValueError('CircAdapt: {} is not one of the chambers {}'.format(name, CHAMBERS))
             if len(set(self._cavities)) != len(self._cavities):
                 raise ValueError('CircAdapt: a chamber is given twice in {}'.format(self._cavities))
-            leak = np.asarray(self._parameters.get('valve_leak_area', DEFAULTS['valve_leak_area']), dtype=np.float64)
             area = np.asarray(self._parameters.get('valve_area', DEFAULTS['valve_area']), dtype=np.float64)
+            leak = np.asarray(self._parameters.get('valve_leak_area', self.__open_orifices(area)), dtype=np.float64)
             if np.any(leak < 0.0) or np.any(leak > area):
                 raise ValueError('CircAdapt: a leak area must be between 0 and the area of its valve')
         except Exception as err:
@@ -148,6 +149,8 @@ class CircAdapt(AbstractCirculation):
             # was 102 mmHg against its 114
             half = 0.5 * float(self._parameters['cycle_length'])
             values['activation_time'] = [half, half] + list(DEFAULTS['activation_time'][2:])
+        if 'valve_leak_area' not in self._parameters:
+            values['valve_leak_area'] = self.__open_orifices(np.asarray(self._parameters.get('valve_area', DEFAULTS['valve_area'])))
         values.update(self._parameters)
         self._values : dict          = {name: np.array(value, dtype=np.float64) for name, value in values.items()}
         k = len(self._cavities)
@@ -244,7 +247,7 @@ class CircAdapt(AbstractCirculation):
         pt, At, Zt = self._tubes(V[:, 4:])
         p, A, Z    = np.concatenate([pc, pt], axis=1), np.concatenate([Ac, At], axis=1), np.concatenate([Zc, Zt], axis=1)
         drop       = pt[:, :2] - pt[:, 2:]
-        periphery  = v['reference_flow'] * np.sign(drop) * np.abs(v['resistance_factor'] * drop / v['pressure_drop'])**v['periphery_exponent']
+        periphery  = self._periphery(drop)
         net        = np.zeros_like(V)
         np.add.at(net, (slice(None), UPSTREAM), -q)
         np.add.at(net, (slice(None), DOWNSTREAM), q)
@@ -283,6 +286,22 @@ class CircAdapt(AbstractCirculation):
         dLsc       = v['shortening_velocity'] * ((Ls - Lsc) / LS_ISO - 1.0) * self._alone
         dC         = self._contraction(t, Lsc, C) * self._alone
         return(np.concatenate([net, dq, dLsc, dC], axis=1), p)
+
+    @staticmethod
+    def __open_orifices(area: np.ndarray) -> list:
+        """ the default leak areas: zero for the four valves, the whole area of the venous
+            orifices SO and PO, which the reference's tool keeps open both ways. A fixed
+            500 mm^2 refused a smaller orifice and closed part of a larger one """
+        return([0.0, 0.0, 0.0, 0.0, float(area[4]), float(area[5])])
+
+    def _periphery(self, drop: np.ndarray) -> np.ndarray:
+        """ _periphery(drop) returns the flows through the systemic and the pulmonary beds
+            for the drops of pressure across them (Pa), q = q_ref (dp / (r dp_ref))^k: a
+            resistance factor r > 1 lowers the flow, as in the reference's tool. With r dp
+            instead, the factors 2 and 1.5 gave 168.3 and 143.7 mL/s at the start where
+            the tool gives 42.1 and 28.4 """
+        v = self._values
+        return(v['reference_flow'] * np.sign(drop) * np.abs(drop / (v['resistance_factor'] * v['pressure_drop']))**v['periphery_exponent'])
 
     def _forward(self, q: np.ndarray) -> np.ndarray:
         """ _forward(q) returns the flows q (B,6) with those through the valves that do not

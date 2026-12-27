@@ -258,6 +258,13 @@ MECHANICS_REGISTRY = {
     'cvs_vsd_area':                            ('float', 0.0, False),
 }
 
+# Keys of the circulation that gpuSolve does not act on, but whose behaviour it has,
+# fixed: key -> the value of that behaviour (no septum, negative pressures allowed,
+# the blood conserved). Their reference defaults are the other values, so a note
+# "not the default" said nothing when the file kept them: the run banner notes them
+# whenever the value in force differs from the behaviour
+FIXED_BEHAVIOUR = {'cvs_triseg': 0, 'cvs_allow_negative_p': 1, 'cvs_mass_conservation': 1}
+
 # Counter key of each indexed family of the mechanics
 MECHANICS_COUNTERS = {'mregion': 'num_mregions',
                       'mechanic_dbc': 'num_mechanic_dbc',
@@ -286,7 +293,8 @@ ACTIVE_STRESS_MODES = {1: 'constant', 3: 'sqrt'}
 
 # The keys of the circulation that gpuSolve's CircAdapt has: key -> (its parameter,
 # position in the list of that parameter or None, factor from the units of the key
-# to SI). The others are accepted and reported when they are not the default.
+# to SI). A position may be a tuple of positions, or of (position, multiplier) pairs.
+# The others are accepted and reported when they are not the default.
 MMHG = 133.322368
 CIRCULATION_KEYS = {
     'cvs_cycle_length':            ('cycle_length', None, 1.0),
@@ -338,9 +346,10 @@ CIRCULATION_KEYS = {
     'cvs_tricuspid_vlv_area':  ('valve_area', 3, 1.0e-6),
     'cvs_syo_area':            ('valve_area', 4, 1.0e-6),
     'cvs_puo_area':            ('valve_area', 5, 1.0e-6),
-    # one value in the file, for the ventricles: the atria of the reference tool shorten
-    # faster (see circadapt.DEFAULTS)
-    'cvs_sarc_v_max':          ('shortening_velocity', (0, 1), 1.0),
+    # one value in the file: the atria of the reference tool shorten twice as fast as the
+    # ventricles (fitted on its output: 7.0, 6.9, 13.3, 14.8 um/s with the default 7, and
+    # 3.4, 3.7, 7.5, 7.5 with 3.5); before 27 December 2026 the atria kept 14
+    'cvs_sarc_v_max':          ('shortening_velocity', ((0, 1.0), (1, 1.0), (2, 2.0), (3, 2.0)), 1.0),
     'cvs_t_av_delay':          ('activation_delay', (0, 1), 1.0),
     'cvs_t_aa_delay':          ('activation_delay', 2, 1.0),
     'cvs_v_sarc_r_t_rise':     ('rise_time_ratio', (0, 1), 1.0),

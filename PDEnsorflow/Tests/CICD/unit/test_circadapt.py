@@ -145,3 +145,23 @@ def test_a_cycle_length_scales_the_activation_of_the_ventricles():
     peak    = history['pressure'][last, 0].max() * 1.0e3 / 133.322368
     print('peak pressure of the left ventricle at a cycle of 0.6 s', peak, 'mmHg')
     assert abs(peak - 114.1) < 3.0
+
+
+def test_the_resistance_factors_lower_the_flows_as_in_the_reference_tool():
+    """q = q_ref (dp / (r dp_ref))^k. With the factors 2 (systemic) and 1.5 (pulmonary)
+    the reference's tool starts with 42.075 and 28.375 mL/s through the two beds; the
+    factor on the drop instead gave 168.3 and 143.7 mL/s."""
+    model = CircAdapt({'cavities': [], 'parameters': {'resistance_factor': [2.0, 1.5]}})
+    y     = model._y[None, :]
+    pt    = model._tubes(y[:, 4:8])[0]
+    flow  = model._periphery(pt[:, :2] - pt[:, 2:])[0] * 1.0e6
+    print('flows through the beds at the start', flow, 'mL/s')
+    np.testing.assert_allclose(flow, [42.075, 28.375], atol=0.01)
+
+
+@pytest.mark.parametrize('area', [400.0e-6, 600.0e-6])
+def test_the_venous_orifices_are_open_both_ways_whatever_their_area(area):
+    """Without a valve_leak_area the leak of SO and PO is their whole area: a fixed
+    500 mm^2 refused a smaller orifice and closed part of a larger one."""
+    model = CircAdapt({'cavities': [], 'parameters': {'valve_area': [500.0e-6, 500.0e-6, 750.0e-6, 750.0e-6, area, area]}})
+    np.testing.assert_allclose(model._values['valve_leak_area'], [0.0, 0.0, 0.0, 0.0, area, area])

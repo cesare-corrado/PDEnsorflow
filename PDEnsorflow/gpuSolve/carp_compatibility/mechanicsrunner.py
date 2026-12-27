@@ -28,7 +28,7 @@ import time
 
 import numpy as np
 
-from gpuSolve.carp_compatibility.mechanicsmapper import UM_TO_MM, MechanicsMapper, face_selector
+from gpuSolve.carp_compatibility.mechanicsmapper import UM_TO_MM, MechanicsMapper, face_selector, faces_inside
 from gpuSolve.entities.triangulation import Triangulation
 from gpuSolve.IO.readers import LatReader, VtxReader
 from gpuSolve.IO.writers import IGBWriter
@@ -117,7 +117,9 @@ class MechanicsRunner:
             for nodes, comps, values in mm.dirichlet():
                 solver.impose(nodes, values, comps)
             circulation = mm.circulation()
+            tetrahedra  = mesh.Elems()['Tetras']
             for load in mm.boundary_loads():
+                self.__check_faces(tetrahedra, load['faces'], load['name'] or 'a mechanic_nbc')
                 select = face_selector(points, load['faces'])
                 if load['pressure'] != 0.0:
                     solver.add_pressure(select, load['pressure'])
@@ -132,6 +134,7 @@ class MechanicsRunner:
                                    'kept as a pressure per element (nspring_update 1)'.format(load['name'] or 'a mechanic_nbc'))
             self.__set_active_stress(solver, fibres, micrometres)
             for cavity in mm.cavities():
+                self.__check_faces(tetrahedra, cavity['faces'], cavity['name'])
                 # a lining with openings is closed by caps for its volume; one without (the
                 # valve planes and the caps of the veins are tissue) needs none
                 solver.add_cavity(face_selector(points, cavity['faces']), cavity['pressure'], {'caps': not cavity['closed']})
@@ -300,6 +303,13 @@ class MechanicsRunner:
                 flon.write('1\n')
                 np.savetxt(flon, fibres, fmt='%.8f')
 
+    @staticmethod
+    def __check_faces(tetrahedra: np.ndarray, faces: np.ndarray, name: str):
+        """ refuses a surface with faces that are not on the boundary of the mesh """
+        inside = faces_inside(tetrahedra, faces)
+        if inside > 0:
+            raise ValueError('{}: {} of its {} faces are not on the boundary of the mesh'.format(name, inside, len(faces)))
+
     # ---- run ------------------------------------------------------------------
     def __frames(self) -> tuple:
         """ the steps of the run, the steps between two frames of u.igb, and the frames:
@@ -307,8 +317,11 @@ class MechanicsRunner:
             the header and one every round(spacedt/mechDT) steps in the loop gave 11 frames
             in the header and 6 in the file (tend 10, mechDT 2, spacedt 1) """
         dt        = self._mechanics.dt()
-        steps     = int(round(self._mapper.value('tend') / dt))
-        per_frame = max(1, int(round(self._mapper.value('spacedt') / dt)))
+        # never past tend, where the activation is not known; the frames at the nearest
+        # step, halves up (round() takes halves to even: spacedt 3 and 5 both gave 4 ms
+        # with mechDT 2, and tend 7 ran to 8 ms)
+        steps     = int(np.floor(self._mapper.value('tend') / dt + 1.0e-9))
+        per_frame = max(1, int(np.floor(self._mapper.value('spacedt') / dt + 0.5)))
         return(steps, per_frame, steps // per_frame + 1)
 
     def __open_output(self):

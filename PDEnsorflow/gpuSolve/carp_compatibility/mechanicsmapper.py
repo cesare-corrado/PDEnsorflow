@@ -29,7 +29,7 @@ import os
 import numpy as np
 from scipy.spatial import cKDTree
 
-from gpuSolve.carp_compatibility.mechanicskeys import (ACTIVE_STRESS_MODES, CAVITY_TYPES, CIRCULATION_KEYS,
+from gpuSolve.carp_compatibility.mechanicskeys import (ACTIVE_STRESS_MODES, CAVITY_TYPES, CIRCULATION_KEYS, FIXED_BEHAVIOUR,
                                                        MATERIAL_TYPES, MECHANICS_REGISTRY, MMHG, TENSION_PLUGINS,
                                                        VOLUME_LAWS)
 from gpuSolve.carp_compatibility.parametermapper import PHYSREG_MECHANICS, apply_param_mod, parse_im_param, pattern_of
@@ -56,6 +56,19 @@ def face_selector(points: np.ndarray, faces: np.ndarray):
         distance, _ = tree.query(x, k=1)
         return(distance < 1.0e-9 * scale)
     return(select)
+
+
+def faces_inside(tetrahedra: np.ndarray, faces: np.ndarray) -> int:
+    """ faces_inside(tetrahedra,faces) returns how many of the faces (n,3) are not
+        boundary facets of the tetrahedra (n,4): face_selector finds only those, so the
+        others would be dropped without a word (a pressure or a spring on fewer faces, an
+        extra cap on a lining) """
+    tets    = np.asarray(tetrahedra, dtype=np.int64)[:, :4]
+    facets  = np.sort(np.concatenate([tets[:, [0, 1, 2]], tets[:, [0, 1, 3]], tets[:, [0, 2, 3]], tets[:, [1, 2, 3]]]), axis=1)
+    n       = int(tets.max()) + 1
+    keys, count = np.unique((facets[:, 0] * n + facets[:, 1]) * n + facets[:, 2], return_counts=True)
+    given   = np.sort(np.asarray(faces, dtype=np.int64), axis=1)
+    return(int(np.count_nonzero(~np.isin((given[:, 0] * n + given[:, 1]) * n + given[:, 2], keys[count == 1]))))
 
 
 def is_closed(faces: np.ndarray) -> bool:
@@ -147,9 +160,14 @@ class MechanicsMapper:
             raise ValueError('constant_active_stress and a TanhStress plugin: give one of the two')
         for key in m.assigned():
             pattern = pattern_of(key)
-            if pattern in MECHANICS_REGISTRY and not MECHANICS_REGISTRY[pattern][2]:
+            if pattern in MECHANICS_REGISTRY and not MECHANICS_REGISTRY[pattern][2] and pattern not in FIXED_BEHAVIOUR:
                 if m.value(key) != MECHANICS_REGISTRY[pattern][1]:
                     m.add_note('{} = {}: accepted, but gpuSolve does not act on it'.format(key, m.value(key)))
+        if m.count('cavities') > 0 and m.value('CVS_mode') == 1:
+            for key, value in FIXED_BEHAVIOUR.items():
+                if m.value(key) != value:
+                    m.add_note('{} = {}: accepted, but the circulation of gpuSolve runs as with {} = {}'.format(
+                        key, m.value(key), key, value))
         given = set(m.assigned())
         if not m.value('mech_activate_inertia') and ({'mech_mass_damping', 'mech_stiffness_damping'} & given):
             m.add_note('mech_activate_inertia = 0: the damping of Rayleigh acts only with inertia, as in the '
@@ -391,7 +409,8 @@ class MechanicsMapper:
                 continue
             current = list(parameters.get(name, DEFAULTS[name]))
             for position in (where if isinstance(where, tuple) else (where,)):
-                current[position] = value
+                position, multiplier = position if isinstance(position, tuple) else (position, 1.0)
+                current[position] = value * multiplier
             parameters[name] = current
         cavities = self.cavities()
         return({'cavities': [cavity['name'] for cavity in cavities], 'parameters': parameters,

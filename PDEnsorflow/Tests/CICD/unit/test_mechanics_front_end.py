@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from gpuSolve.carp_compatibility.main import main
-from gpuSolve.carp_compatibility.mechanicsmapper import face_selector
+from gpuSolve.carp_compatibility.mechanicsmapper import MechanicsMapper, face_selector, faces_inside
 from gpuSolve.carp_compatibility.mechanicsrunner import MechanicsRunner
 from gpuSolve.carp_compatibility.optionreader import OptionReader
 from gpuSolve.carp_compatibility.parametermapper import ParameterMapper
@@ -446,3 +446,45 @@ def test_the_frames_of_u_agree_with_its_header(tmp_path, monkeypatch, capsys):
     frames = _frames(os.path.join('out_active', 'u.igb'), mesh.Pts().shape[0])
     assert ' t:3 ' in ' ' + ' '.join(header.split()) + ' ' and frames.shape[0] == 3
     assert 'u.igb has a frame every 4' in capsys.readouterr().out
+
+
+def test_the_keys_of_the_circulation_as_the_reference_tool_reads_them(tmp_path, monkeypatch):
+    """cvs_sarc_v_max sets the shortening velocity of the ventricles and twice it for the
+    atria, as the tool does (the atria kept 14 um/s before). TriSeg, the clamp of negative
+    pressures and the loss of blood are on by default in the reference and absent here:
+    the run banner says so when the file keeps those defaults, and not when it asks for
+    what gpuSolve does."""
+    monkeypatch.chdir(tmp_path)
+    _write_ventricle(str(tmp_path))
+    for extra, noted in (('cvs_sarc_v_max = 3.5\n', True),
+                         ('cvs_sarc_v_max = 3.5\ncvs_triseg = 0\ncvs_allow_negative_p = 1\ncvs_mass_conservation = 1\n', False)):
+        with open('run.par', 'w') as f:
+            f.write(VENTRICLE.format(0.0) + extra)
+        mapper = ParameterMapper()
+        mapper.resolve(OptionReader().read(['+F', 'run.par']))
+        mechanics = MechanicsMapper(mapper)
+        mechanics.check()
+        np.testing.assert_allclose(mechanics.circulation()['parameters']['shortening_velocity'], [3.5, 3.5, 7.0, 7.0])
+        notes = ' '.join(mapper.notes())
+        for key in ('cvs_triseg', 'cvs_allow_negative_p', 'cvs_mass_conservation'):
+            assert (key in notes) == noted
+
+
+def test_faces_that_are_not_on_the_boundary_are_refused(tmp_path, monkeypatch, capsys):
+    """face_selector finds boundary facets only: a face inside the mesh was dropped
+    without a word (a load on fewer faces, an extra cap on a lining)."""
+    monkeypatch.chdir(tmp_path)
+    mesh, left, right = _write_block(str(tmp_path))
+    tets   = np.asarray(mesh.Elems()['Tetras'])[:, :4]
+    inside = np.sort(np.concatenate([tets[:, [0, 1, 2]], tets[:, [0, 1, 3]], tets[:, [0, 2, 3]], tets[:, [1, 2, 3]]]), axis=1)
+    keys, count = np.unique(inside, axis=0, return_counts=True)
+    assert faces_inside(tets, right) == 0
+    assert faces_inside(tets, np.vstack([right, keys[count == 2][:1]])) == 1
+    with open('block_right.surf', 'w') as f:
+        faces = np.vstack([right, keys[count == 2][:1]])
+        f.write('{}\n'.format(faces.shape[0]))
+        np.savetxt(f, faces, fmt='Tr %d %d %d')
+    with open('run.par', 'w') as f:
+        f.write(STATIC)
+    assert main(['+F', 'run.par']) == 1
+    assert '1 of its {} faces are not on the boundary of the mesh'.format(faces.shape[0]) in capsys.readouterr().err

@@ -180,7 +180,13 @@ pressures and the volumes of the cavities (`cavities.dat`). `u.igb` has a frame 
 not, the run banner says so, and the header gives the frames that the file holds
 (before 27 December 2026 it announced `tend/spacedt + 1` frames whatever the rounding).
 A `cvs_cycle_length` without an activation time also sets the activation of the
-ventricles of CircAdapt to half of it, as the circulation tool of the reference does. The element is of
+ventricles of CircAdapt to half of it, as the circulation tool of the reference does;
+`cvs_sarc_v_max` sets the shortening velocity of the ventricles and twice it for the
+atria, as that tool does. The circulation has no septum (TriSeg), allows negative
+pressures and conserves the blood: the banner notes `cvs_triseg`,
+`cvs_allow_negative_p` and `cvs_mass_conservation` when their values in force (the
+reference defaults included) ask for something else. A surface whose faces are not
+all on the boundary of the mesh is refused. The element is of
 order 1 for the displacement (`mech_finite_element = 0`, P1-P0: the deformation of
 a linear tetrahedron is constant, so the pressure of order 0 adds nothing). A key
 that asks for something gpuSolve does not provide stops the run with its name.

@@ -111,7 +111,9 @@ step; the derivative of the flows against central differences; `state`/`set_stat
 (a leak area larger than its valve included); one valve length for all valves by default,
 and a length per valve, given as a parameter, changes the flows; a cycle length scales the
 activation of the ventricles, and the peak pressure of the left ventricle at 0.6 s is the one
-of the reference's tool (113.5 against 114.1 mmHg).
+of the reference's tool (113.5 against 114.1 mmHg); the resistance factors lower the flows
+of the beds as in that tool (42.075 and 28.375 mL/s at the start with 2 and 1.5); the venous
+orifices leak through their whole area, whatever it is.
 
 ### `test_circulation.py` &mdash; `Windkessel`, `CavityBorder`, `BorderedNewton`, `set_circulation`
 The Windkessel against an ODE solver (second order), its flow derivative against
@@ -651,7 +653,10 @@ inflated by its `p0_cav`, with the `cvs_*` keys in CircAdapt; the normal springs
 `mechanic_nbc` rest at the loaded shape after the loading with `nspring_config` and
 `nspring_update` 1 and a circulation (a ventricle in its pericardium), not otherwise, and
 `nspring_config` 2 is refused; what is not provided is refused; the header of `u.igb` gives
-the frames the file holds when `spacedt` is not a multiple of `mechDT`.
+the frames the file holds when `spacedt` is not a multiple of `mechDT`; `cvs_sarc_v_max`
+reaches the atria doubled, and the keys of the circulation that gpuSolve does not follow
+are noted when the file keeps the reference defaults; a surface with a face inside the mesh
+is refused.
 
 ### `test_ttp_per_node.py` &mdash; per-node ten Tusscher-Panfilov parameters
 * **per-node conductances** &mdash; `GNa`, `GKr`, `GKs` set as `(n, 1)` columns
