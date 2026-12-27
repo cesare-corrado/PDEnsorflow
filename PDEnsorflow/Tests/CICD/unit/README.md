@@ -183,6 +183,8 @@ The linear momentum equation is the one of `NavierStokesForm` with the convectin
 velocity frozen; second order in time on an exact moving vortex; the difference from the
 monolithic solver vanishes with the step; exact steady channel flow with an open end;
 Euler flow with both kinds of slip wall; a failed linear solve leaves the state unchanged.
+A channel driven by given pressures, static and total, with the symmetric stress reaches
+the steady flow of the monolithic solver.
 
 ### `test_nonlinear_physics.py` &mdash; `ElasticitySolver`, `NavierStokesSolver`, `BlockPrecond`
 The same beam with every solver, imposed displacements, load stepping, GMRES

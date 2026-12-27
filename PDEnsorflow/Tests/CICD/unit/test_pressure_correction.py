@@ -191,3 +191,30 @@ def test_what_is_refused(capsys):
     # a linear solver stopped too early: the state is kept
     assert not solver.step()
     assert solver.ctime() == 0.0 and float(tf.norm(solver.U())) == 0.0
+
+
+@pytest.mark.parametrize('total', [False, True])
+def test_given_pressures_give_the_steady_flow_of_the_monolithic_solver(total):
+    """A channel driven by a pressure drop, with the symmetric stress (the default). The
+    pressure at the given points has the viscous part of the normal stress too: the
+    steady flow is the one of NavierStokesSolver, whose condition is on the normal
+    stress. Imposing p = P at the points left 3e-2 of a speed of 0.13, and 0.23 on the
+    pressure."""
+    flow = []
+    for kind in (NavierStokesSolver, PressureCorrectionSolver):
+        config = {'mu': 0.5, 'dt': 0.5, 'linear_toll': 1.0e-8}
+        config.update({'preconditioner': 'direct'} if kind is NavierStokesSolver else {'sweeps': 4})
+        solver = kind(config)
+        solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+        solver.impose(_walls)
+        solver.impose_pressure(_left, 1.0, total)
+        solver.impose_pressure(lambda x: x[:, 0] > 2.0 - 1.0e-9, 0.0, total)
+        if kind is NavierStokesSolver:
+            assert solver.solve_steady()
+        else:
+            for _ in range(20):
+                assert solver.step()
+        flow.append((solver.velocity(), solver.pressure()))
+    gap = (np.abs(flow[1][0] - flow[0][0]).max(), np.abs(flow[1][1] - flow[0][1]).max())
+    print('given pressure, total', total, 'gap to the monolithic flow', gap, 'speed', np.abs(flow[0][0]).max())
+    assert np.abs(flow[0][0]).max() > 0.1 and gap[0] < 1.0e-7 and gap[1] < 1.0e-6
