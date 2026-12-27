@@ -6,5 +6,6 @@ from gpuSolve.physics.elasticitySolver import ElasticitySolver
 from gpuSolve.physics.navierStokesSolver import NavierStokesSolver
 from gpuSolve.physics.pressureCorrectionSolver import PressureCorrectionSolver
 from gpuSolve.physics.diffusion_tensor import conductivity_tensor
+from gpuSolve.physics.diffusion_tensor import conductivity_tensors
 from gpuSolve.physics.diffusion_tensor import no_mass_property
 from gpuSolve.physics.diffusion_tensor import mass_beta_weight

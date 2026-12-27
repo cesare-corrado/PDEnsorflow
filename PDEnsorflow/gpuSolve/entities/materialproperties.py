@@ -1,3 +1,6 @@
+import numpy as np
+
+
 class MaterialProperties:
     """
     Class MaterialProperties
@@ -125,6 +128,39 @@ class MaterialProperties:
             else:
                 raise Exception('{}: unknown type'.format(ptype))
             return (value)
+        except Exception as err:
+            print(f"Unexpected {err=}, {type(err)=}")
+            raise
+
+    def element_array(self, pname: str, elemtype: str, regions: np.ndarray) -> np.ndarray:
+        """ element_array(pname,elemtype,regions) returns the element property pname on
+            every element of type elemtype at once, shape (nelem,), float64. regions holds
+            the region ID of each element (the last column of Triangulation.Elems()[elemtype],
+            or the tags of the elements). The values are those of ElementProperty, element
+            by element: a property per region is gathered from its map, a uniform one is
+            repeated, one per element is taken as it is. It is the one place where a solver,
+            linear or nonlinear, turns a property into an array.
+        """
+        try:
+            if self.element_property_type(pname) is None:
+                raise KeyError('{}: no such element property'.format(pname))
+            regions = np.asarray(regions).ravel()
+            ptype   = self._element_properties[pname]['type']
+            idmap   = self._element_properties[pname]['idmap']
+            if ptype == 'uniform':
+                return(np.full(regions.shape[0], float(idmap), dtype=np.float64))
+            if ptype == 'region':
+                # one dictionary lookup per region, not per element
+                tags, where = np.unique(regions.astype(np.int64), return_inverse=True)
+                values      = np.array([idmap[int(tag)] for tag in tags], dtype=np.float64)
+                return(values[where.ravel()])
+            if ptype == 'elem':
+                values = np.asarray(idmap[elemtype], dtype=np.float64).ravel()
+                if values.shape[0] != regions.shape[0]:
+                    raise ValueError('{}: {} values for {} elements of type {}'.format(
+                        pname, values.shape[0], regions.shape[0], elemtype))
+                return(values)
+            raise ValueError('{}: unknown type'.format(ptype))
         except Exception as err:
             print(f"Unexpected {err=}, {type(err)=}")
             raise

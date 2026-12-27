@@ -252,12 +252,10 @@ def _try_batch_mass_weight(matr_name, elemtype, Elements, domain, matprops):
         return None, False
     if matprops.element_property_type('beta_ref') != 'uniform':
         return None, False
-    beta_map  = matprops._element_properties['beta']['idmap']
-    beta_ref  = float(matprops._element_properties['beta_ref']['idmap'])
+    beta_ref  = float(matprops.ElementProperty('beta_ref', elemtype, 0, None))
     if beta_ref <= 0.0:
         raise ValueError('beta_ref must be positive, got {}'.format(beta_ref))
-    regionIDs = Elements[:, -1]
-    weights   = np.array([beta_map[int(r)] / beta_ref for r in regionIDs], dtype=np.float64)
+    weights   = matprops.element_array('beta', elemtype, Elements[:, -1]) / beta_ref
     if np.any(weights <= 0.0):
         raise ValueError('beta must be positive, got {} in the region map'.format(
             float(np.min(weights)) * beta_ref))
@@ -330,12 +328,12 @@ def _try_batch_sigma(matr_name, elemtype, Elements, domain, matprops):
     # numbers as before. A beta that is not region-based is left to the
     # per-element function, so that both paths apply it identically rather than
     # this one quietly ignoring it.
-    beta_map = None
-    beta_ref = None
+    with_beta = False
+    beta_ref  = None
     if 'beta' in prop_names:
         if matprops.element_property_type('beta') != 'region':
             return None, False
-        beta_map = matprops._element_properties['beta']['idmap']
+        with_beta = True
         # beta_ref, when it is registered, is the ONLY thing the conductivity is
         # divided by: the rest of beta weights the mass integral instead (see
         # _try_batch_mass_weight). Dividing by the element's own beta here as
@@ -343,36 +341,29 @@ def _try_batch_sigma(matr_name, elemtype, Elements, domain, matprops):
         if 'beta_ref' in prop_names:
             if matprops.element_property_type('beta_ref') != 'uniform':
                 return None, False
-            beta_ref = float(matprops._element_properties['beta_ref']['idmap'])
+            beta_ref = float(matprops.ElementProperty('beta_ref', elemtype, 0, None))
             if beta_ref <= 0.0:
                 raise ValueError('beta_ref must be positive, got {}'.format(beta_ref))
 
+    # the tensor is a law of the monodomain: it lives with the per-element one, and is
+    # imported here, at assembly, because gpuSolve.physics imports this module
+    from gpuSolve.physics.diffusion_tensor import conductivity_tensors
     # Vectorized: gather region IDs and fibre directions for all elements
     regionIDs = Elements[:, -1]                                # (nElems,)
     fib_batch = fibs[:nElems, :]                               # (nElems, 3)
-    # Build sigma_l and sigma_t arrays from region mapping
-    sigma_l_map = matprops._element_properties['sigma_l']['idmap']
-    sigma_t_map = matprops._element_properties['sigma_t']['idmap']
-    sigma_l_arr = np.array([sigma_l_map[int(r)] for r in regionIDs], dtype=np.float64)  # (nElems,)
-    sigma_t_arr = np.array([sigma_t_map[int(r)] for r in regionIDs], dtype=np.float64)  # (nElems,)
-    if beta_map is not None:
+    sigma_l_arr = matprops.element_array('sigma_l', elemtype, regionIDs)   # (nElems,)
+    sigma_t_arr = matprops.element_array('sigma_t', elemtype, regionIDs)   # (nElems,)
+    if with_beta:
         if beta_ref is not None:
             divisor = beta_ref
         else:
-            divisor = np.array([beta_map[int(r)] for r in regionIDs], dtype=np.float64)
+            divisor = matprops.element_array('beta', elemtype, regionIDs)
             if np.any(divisor <= 0.0):
                 raise ValueError('beta must be positive, got {} in the region map'.format(
                     float(np.min(divisor))))
         sigma_l_arr = sigma_l_arr / divisor
         sigma_t_arr = sigma_t_arr / divisor
-    # Sigma = sigma_t * I + (sigma_l - sigma_t) * fib ⊗ fib
-    eye3 = np.eye(3, dtype=np.float64)
-    diff_sigma = sigma_l_arr - sigma_t_arr                     # (nElems,)
-    # fib_outer = fib ⊗ fib: (nElems, 3, 3)
-    fib_outer = fib_batch[:, :, np.newaxis] * fib_batch[:, np.newaxis, :]
-    Sigma_batch = (sigma_t_arr[:, np.newaxis, np.newaxis] * eye3[np.newaxis, :, :] +
-                   diff_sigma[:, np.newaxis, np.newaxis] * fib_outer)
-    return Sigma_batch, True
+    return conductivity_tensors(sigma_l_arr, sigma_t_arr, fib_batch), True
 
 
 # Batched local matrix computation for all elements of one type.

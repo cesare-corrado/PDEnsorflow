@@ -33,6 +33,7 @@ from gpuSolve.carp_compatibility.mechanicskeys import (ACTIVE_STRESS_MODES, CAVI
                                                        MATERIAL_TYPES, MECHANICS_REGISTRY, MMHG, TENSION_PLUGINS,
                                                        VOLUME_LAWS)
 from gpuSolve.carp_compatibility.parametermapper import PHYSREG_MECHANICS, apply_param_mod, parse_im_param, pattern_of
+from gpuSolve.entities.materialproperties import MaterialProperties
 from gpuSolve.IO.readers import SurfReader, VtxReader
 from gpuSolve.physics.mechanics import Guccione, NeoHooke, RegionMaterial
 
@@ -195,24 +196,36 @@ class MechanicsMapper:
             if len(mine) == 0:
                 continue
             first = laws[mine[0]][1]
+            keys  = ('a', 'b_f', 'b_t', 'b_fs') if law == 'guccione' else ('c',)
+            # the values per element come from the same handler as the conductivities;
+            # the elements of the other law take those of the first region of this
+            # one, which RegionMaterial masks out
+            cells = self.__element_values(assignment, tags, {region: laws[region][1] for region in mine}, first, keys)
             if law == 'guccione':
                 if fibres is None:
                     raise ValueError('mregion: the Guccione material needs the fibres of the mesh (.lon)')
-                cells = {key: np.full(tags.shape[0], first[key]) for key in ('a', 'b_f', 'b_t', 'b_fs')}
-                for region in mine:
-                    for key in cells:
-                        cells[key][index == region] = laws[region][1][key]
                 parts.append(Guccione({'c': cells['a'], 'bf': cells['b_f'], 'bt': cells['b_t'], 'bfs': cells['b_fs'],
                                        'fibres': np.asarray(fibres, dtype=np.float64)[:, :3]}))
             else:
-                mu = np.full(tags.shape[0], first['c'])
-                for region in mine:
-                    mu[index == region] = laws[region][1]['c']
-                parts.append(NeoHooke({'mu': mu}))
+                parts.append(NeoHooke({'mu': cells['c']}))
             owner[np.isin(index, mine)] = len(parts) - 1
         if len(parts) == 1:
             return(parts[0])
         return(RegionMaterial({'materials': parts, 'index': owner}))
+
+    @staticmethod
+    def __element_values(assignment: dict, regions: np.ndarray, values: dict, default: dict, keys: tuple) -> dict:
+        """ __element_values(assignment,regions,values,default,keys) returns, for each key,
+            its value on every element (shape of regions): the value of values[entry] for
+            the entry that governs the tag of the element (assignment, tag -> entry),
+            default where that entry is not in values. A MaterialProperties holds them as
+            properties per region, the form of the conductivities. """
+        properties = MaterialProperties()
+        tags       = [int(tag) for tag in np.unique(regions)]
+        for key in keys:
+            properties.add_element_property(key, 'region', {tag: values.get(assignment.get(tag), default)[key]
+                                                            for tag in tags})
+        return({key: properties.element_array(key, 'Tetras', regions).reshape(np.shape(regions)) for key in keys})
 
     def kappa(self) -> float:
         """ kappa() returns the bulk modulus (kPa), after material() """
@@ -436,11 +449,9 @@ class MechanicsMapper:
             if len(set(values[key] for values in regions.values())) > 1:
                 raise ValueError('imp_region[].plug_param: TanhStress {} differs between regions; gpuSolve has '
                                  'one value'.format(key))
-        config = {name: np.full(index.shape, first[name]) for name in names}
-        config['Tpeak'][:] = 0.0
-        for region, values in regions.items():
-            for name in names:
-                config[name][index == region] = values[name]
+        # an element (or node) of no TanhStress region has no tension: Tpeak 0
+        entries = {int(entry): int(entry) for entry in np.unique(index)}
+        config  = self.__element_values(entries, index, regions, dict(first, Tpeak=0.0), tuple(names))
         config['ldOn'] = int(first['ldOn'])
         config['VmThresh'] = first['VmThresh']
         return(config)
