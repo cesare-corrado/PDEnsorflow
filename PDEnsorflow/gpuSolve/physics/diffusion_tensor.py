@@ -100,10 +100,13 @@ def conductivity_tensor(elemtype: str, iElem: int, domain: Triangulation,
 def conductivity_tensors(sigma_l: np.ndarray, sigma_t: np.ndarray, fibres: np.ndarray) -> np.ndarray:
     """ conductivity_tensors(sigma_l, sigma_t, fibres) returns the tensors of all the
         elements at once, shape (nelem,3,3), from their values (nelem,) (already divided by
-        beta where it applies) and their fibres (nelem,3):
+        beta where it applies) and their fibres (nelem,3), or (nelem,6) with the sheets:
             Sigma = sigma_t I + (sigma_l - sigma_t) f (x) f
         the tensor of conductivity_tensor, for the vectorised assembly.
     """
+    # the fibre alone: a .lon file with the sheets has 6 columns, and their outer
+    # product made the assembly of a mesh with sheets fail
+    fibres     = np.asarray(fibres)[:, :3]
     eye3       = np.eye(3, dtype=np.float64)
     diff_sigma = sigma_l - sigma_t
     fib_outer  = fibres[:, :, np.newaxis] * fibres[:, np.newaxis, :]

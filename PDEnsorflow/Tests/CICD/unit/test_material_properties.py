@@ -71,10 +71,13 @@ class _Domain:
         return(self._fibres)
 
 
-def test_conductivity_tensors_equal_the_element_tensor():
+@pytest.mark.parametrize('columns', [3, 6])
+def test_conductivity_tensors_equal_the_element_tensor(columns):
+    """With the sheets (a .lon file of 6 columns) the fibre is the first 3: the batch
+    tensor failed on them before."""
     rng      = np.random.default_rng(3)
-    fibres   = rng.normal(size=(_REGIONS.shape[0], 3))
-    fibres  /= np.linalg.norm(fibres, axis=1, keepdims=True)
+    fibres   = rng.normal(size=(_REGIONS.shape[0], columns))
+    fibres[:, :3] /= np.linalg.norm(fibres[:, :3], axis=1, keepdims=True)
     elements = np.concatenate([np.zeros((_REGIONS.shape[0], 4), dtype=np.int64), _REGIONS[:, None]], axis=1)
     props    = MaterialProperties()
     props.add_element_property('sigma_l', 'region', {1: 0.3, 3: 0.2, 7: 0.5})
