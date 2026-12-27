@@ -50,7 +50,7 @@ a pure Neumann problem, and an update with new matrix values, checked level by
 level against dense Galerkin products and against a hierarchy built from
 scratch. The Jacobi smoother on convection-diffusion matrices up to a mesh
 Peclet number of 5, where the Chebyshev one stalls GMRES, and the `'auto'`
-smoother, which takes the better of the two. LU: one GMRES
+smoother, which takes the better of the two whatever the units of the matrix. LU: one GMRES
 iteration on non-symmetric and saddle-point matrices, and the factors of a
 nearby matrix reused.
 
@@ -67,7 +67,10 @@ line searches, reported failures, inexact solves and reuse of the preconditioner
 A solve from a guess that needs no iteration, first after a build of the preconditioner,
 does not make the solves from zero that follow rebuild it.
 A GMRES solve that stagnates before `maxiter` (an LU of another matrix with the same pattern)
-is a failure: the preconditioner is rebuilt and the solve repeated.
+is a failure: the preconditioner is rebuilt and the solve repeated. The retry builds a new
+multigrid hierarchy (two anisotropic matrices of one pattern), is not made without a
+preconditioner, a CG solve exact at its last iteration has not failed, the graph loop of CG sees
+a preconditioner set up again, and `BorderedNewton` counts the failed solves of each solve.
 
 `set_reference_residual` makes the next solve stop at `toll_rel` times the given norm, once.
 

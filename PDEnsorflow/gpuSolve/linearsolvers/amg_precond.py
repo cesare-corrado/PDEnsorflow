@@ -38,14 +38,23 @@ class AMGPrecond(AbstractPrecond):
     they are complex, and it amplifies the error (2.2 times per step on a convection-
     diffusion matrix at a cell Peclet number of 2.4), so GMRES stalls. 'jacobi' is one
     sweep x += D^-1 (b - A x) / rho(D^-1 A): it converged at every cell Peclet number
-    tried (0 to 20), and in the velocity block of a channel flow where the default
-    stalled, but it is weaker on a symmetric matrix (19 GMRES iterations instead of 10
-    on the Laplacian). 'auto' chooses from the matrix: 'jacobi' when
-    ||A - A^T|| > asymmetry ||A + A^T|| (Frobenius norms), 'chebyshev' otherwise. With
-    asymmetry = 0.05 it kept the Chebyshev smoother in a steady cavity (0.004: 41
-    iterations instead of 68) and took the Jacobi one in two channels (0.08 and 0.12:
-    39 to 43 iterations instead of 48 to 53, and of a failure); on convection-
-    diffusion matrices the Chebyshev one was better up to 0.09 and failed from 0.16.
+    tried (0 to 20) of a convection-diffusion matrix, and in the velocity block of a
+    channel flow where the default stalled, but it is weaker on a symmetric matrix (19
+    GMRES iterations instead of 10 on the Laplacian). It is not enough everywhere: in a
+    channel at a Reynolds number of 200 (48 x 12 cells, mu 0.005) GMRES stalled with
+    it as well; there the preconditioner 'lu' is the one that works.
+    'auto' chooses from the matrix: 'jacobi' when ||S - S^T|| > asymmetry ||S + S^T||
+    (Frobenius norms), 'chebyshev' otherwise, with S = D^-1/2 A D^-1/2 on the unknowns
+    that are coupled to others: the measure does not depend on the units, and the unit
+    rows of the fixed unknowns do not dilute it (with A itself, a matrix scaled by 1e-4
+    looked symmetric and took the Chebyshev smoother, which stalled). With asymmetry
+    0.05 it kept the Chebyshev smoother in a steady cavity (at most 0.03: 41
+    iterations instead of 68) and took the Jacobi one in two channels (0.25 and 0.36:
+    39 to 43 iterations instead of 48 to 53, and of a failure). On convection-
+    diffusion matrices (32^2 to 128^2 nodes) the Chebyshev smoother takes fewer
+    iterations up to 0.11 (18 against 26 at 0.11 on 64^2 nodes) but fails from 0.16,
+    while the Jacobi one costs at most 1.8 times its iterations: the threshold keeps a
+    margin below the failure.
     """
 
     def __init__(self, config: dict = None):
@@ -72,8 +81,8 @@ class AMGPrecond(AbstractPrecond):
         self._eig_ratio : float          = 10.0
         # 'chebyshev' (degree products, see _smooth), 'jacobi' (one product) or 'auto'
         self._smoother : str             = 'chebyshev'
-        # with smoother 'auto', the ratio ||A - A^T|| / ||A + A^T|| above which a level
-        # takes the Jacobi smoother
+        # with smoother 'auto', the ratio ||S - S^T|| / ||S + S^T|| above which the levels
+        # take the Jacobi smoother (see the class docstring)
         self._asymmetry : float          = 0.05
         # host threads of the sparse products of the set-up
         self._nthreads : int             = 8
@@ -298,7 +307,22 @@ class AMGPrecond(AbstractPrecond):
             convection-diffusion matrix of asymmetry 0.03 took 15 GMRES iterations
             instead of 11 """
         if self._smoother == 'auto':
-            self._jacobi = bool(spla.norm(A - A.T) > self._asymmetry * spla.norm(A + A.T))
+            self._jacobi = bool(self.asymmetry_of(A) > self._asymmetry)
+
+    @staticmethod
+    def asymmetry_of(A: sp.spmatrix) -> float:
+        """ asymmetry_of(A) returns ||S - S^T|| / ||S + S^T||, S = D^-1/2 A D^-1/2 on the
+            unknowns with a coupling to others (a fixed unknown keeps only its unit
+            diagonal): it does not change with the units of A """
+        C = sp.csr_matrix(A)
+        C.eliminate_zeros()
+        d = np.abs(C.diagonal())
+        s = np.ones_like(d)
+        s[d > 0.0] = 1.0 / np.sqrt(d[d > 0.0])
+        coupled = np.diff(C.indptr) > 1
+        S = (sp.diags(s) @ C @ sp.diags(s)).tocsr()[coupled][:, coupled]
+        total = spla.norm(S + S.T)
+        return(0.0 if total == 0.0 else float(spla.norm(S - S.T) / total))
 
     def build_preconditioner(self, I: np.ndarray, J: np.ndarray, V: np.ndarray, msize: int):
         """ build_preconditioner(I,J,V,msize): builds the multigrid hierarchy

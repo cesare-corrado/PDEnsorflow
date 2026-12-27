@@ -314,3 +314,158 @@ def test_reference_residual(solver):
     assert s.niters() < plain
     s.solve(near)
     assert s.niters() == plain
+
+
+class _Pattern:
+    """the pattern of a sparse matrix, all that the linear solves of a solver ask"""
+    def __init__(self, A):
+        self._A = A
+
+    def pattern(self):
+        return(self._A.row, self._A.col)
+
+    def size(self):
+        return(self._A.shape[0])
+
+
+def _give(newton, linear, A):
+    """the values of A as the Jacobian of newton"""
+    newton._values = tf.constant(A.data, dtype=tf.float64)
+    newton._state  = tf.zeros((A.shape[0], 1), dtype=tf.float64)
+    linear.set_matrix(tf.sparse.SparseTensor(np.stack([A.row, A.col], axis=1).astype(np.int64), newton._values, A.shape))
+
+
+def test_the_retry_of_a_failed_solve_builds_a_new_hierarchy():
+    """Two anisotropic diffusions of one pattern, strong along x and then along y: the
+    aggregates of the first do not fit the second. The retry of the failed solve updated
+    the hierarchy and kept those aggregates (128 iterations, more than maxiter); it now
+    builds it anew (14)."""
+    import scipy.sparse as sp
+    m = 64
+    e = np.ones(m)
+    T = sp.diags([-e[:-1], 2.0 * e, -e[:-1]], [-1, 0, 1])
+    def aniso(ex, ey):
+        return((ex * sp.kron(sp.eye(m), T) + ey * sp.kron(T, sp.eye(m)) + 1.0e-6 * sp.eye(m * m)).tocoo())
+    first, second = aniso(1.0e-3, 1.0), aniso(1.0, 1.0e-3)
+    linear = GMRES({'precond': AMGPrecond({'dtype': tf.float64}), 'maxiter': 60, 'restart': 30})
+    newton = Newton(_Pattern(first), linear, {'precond_growth': 1.0e6})
+    b      = tf.constant(np.ones((m * m, 1)))
+    for A in (first, second):
+        _give(newton, linear, A)
+        x = newton._solve_linear(b, 1.0e-8)
+    print('anisotropy turned', newton.linear_history(), newton.nprecond())
+    assert linear.converged() and newton.nlinear_failed() == 0
+    assert newton.nprecond() == 2 and newton.linear_history()[-1] < 30
+    np.testing.assert_allclose(second.tocsr() @ x.numpy(), b.numpy(), atol=1.0e-5)
+
+
+def test_a_failed_solve_without_a_preconditioner_is_not_repeated():
+    """Without a preconditioner the second solve would be the first one again."""
+    import scipy.sparse as sp
+    n = 400
+    A = sp.diags([-1.6 * np.ones(n - 1), 2.0 * np.ones(n), -0.4 * np.ones(n - 1)], [-1, 0, 1]).tocoo()
+    linear = GMRES({'maxiter': 30, 'restart': 30})
+    newton = Newton(_Pattern(A), linear, {})
+    _give(newton, linear, A)
+    # a solve after the first one: the preconditioner counts as ready
+    newton._precond_ready = True
+    newton._solve_linear(tf.constant(np.ones((n, 1))), 1.0e-10)
+    assert newton.linear_history() == [30] and newton.nlinear_failed() == 1
+
+
+@pytest.mark.parametrize('graph', [False, True])
+def test_a_solve_that_converges_at_maxiter_has_not_failed(graph):
+    """CG on a matrix of three eigenvalues is exact after three iterations: with maxiter 3
+    it converged, and was counted as a failure because it had reached maxiter."""
+    import scipy.sparse as sp
+    from gpuSolve.linearsolvers import ConjGrad
+    n = 30
+    A = sp.diags(np.repeat([1.0, 2.0, 5.0], n // 3)).tocoo()
+    linear = ConjGrad({'maxiter': 3, 'toll': 1.0e-10, 'check_every': 1})
+    linear.set_use_graph_loop(graph)
+    newton = Newton(_Pattern(A), linear, {})
+    _give(newton, linear, A)
+    newton._solve_linear(tf.constant(np.ones((n, 1))), 1.0e-12)
+    assert linear.converged() and newton.linear_history() == [3] and newton.nlinear_failed() == 0
+
+
+def test_the_graph_loop_of_cg_sees_a_new_preconditioner():
+    """ConjGrad's graph loop holds the tensors of the preconditioner it was traced with: a
+    Jacobi preconditioner set up again for new values was not seen, and the solve went on
+    with the old diagonal."""
+    import scipy.sparse as sp
+    from gpuSolve.linearsolvers import ConjGrad
+    n      = 2000
+    rng    = np.random.default_rng(1)
+    first  = sp.diags([-0.3 * np.ones(n - 1), np.ones(n), -0.3 * np.ones(n - 1)], [-1, 0, 1]).tocoo()
+    second = sp.diags([-0.3 * np.ones(n - 1), 10.0**rng.uniform(0.0, 4.0, n), -0.3 * np.ones(n - 1)], [-1, 0, 1]).tocoo()
+    counts = {}
+    for graph in (False, True):
+        linear = ConjGrad({'maxiter': 2000, 'toll': 1.0e-8, 'precond': JacobiPrecond({'dtype': tf.float64})})
+        linear.set_use_graph_loop(graph)
+        newton = Newton(_Pattern(first), linear, {'precond_growth': 1.0e6})
+        # the matrix of the second system, the preconditioner of the first; then the
+        # preconditioner set up again for the same matrix, as the retry of a solve does
+        _give(newton, linear, second)
+        for A in (first, second):
+            newton._values        = tf.constant(A.data, dtype=tf.float64)
+            newton._precond_ready = False
+            newton._solve_linear(tf.constant(np.ones((n, 1))), 1.0e-10)
+        counts[graph] = newton.linear_history()
+    print('CG iterations, eager and graph', counts)
+    assert counts[True] == counts[False] and counts[True][-1] < 0.5 * counts[True][0]
+
+
+def test_bordered_newton_counts_the_failed_solves_of_each_solve():
+    """BorderedNewton did not reset the count of the failed linear solves: it grew from
+    one solve to the next."""
+    import scipy.sparse as sp
+    from gpuSolve.nonlinearsolvers import BorderedNewton
+    n = 400
+    A = sp.diags([-1.6 * np.ones(n - 1), 2.0 * np.ones(n), -0.4 * np.ones(n - 1)], [-1, 0, 1]).tocoo()
+
+    class Problem(_Pattern):
+        def residual(self, U):
+            return(tf.constant(A.tocsr() @ U.numpy()) - 1.0)
+
+        def jacobian_values(self, U):
+            return(tf.constant(A.data, dtype=tf.float64))
+
+        def matrix(self, values):
+            return(CSRSparseMatrix(tf.sparse.reorder(tf.sparse.SparseTensor(
+                np.stack([A.row, A.col], axis=1).astype(np.int64), values, A.shape))))
+
+    class Border:
+        def __init__(self):
+            self._lam = np.zeros(1)
+
+        def size(self):
+            return(1)
+
+        def values(self):
+            return(self._lam)
+
+        def set_values(self, lam):
+            self._lam = np.array(lam)
+
+        def residual(self, U):
+            return(np.array([float(tf.reduce_sum(U)) - 1.0 - self._lam[0]]))
+
+        def columns(self, U):
+            return(np.zeros((n, 1)))
+
+        def rows(self, U):
+            return(np.ones((1, n)))
+
+        def diagonal(self, U):
+            return(-np.ones((1, 1)))
+    newton = BorderedNewton(Problem(A), GMRES({'maxiter': 20, 'restart': 20, 'precond': JacobiPrecond({'dtype': tf.float64})}),
+                            {'maxiter': 2, 'linear_toll': 1.0e-10})
+    newton.set_border(Border())
+    counts = []
+    for _ in range(3):
+        newton.Border().set_values(np.zeros(1))
+        newton.solve(tf.zeros((n, 1), tf.float64))
+        counts.append(newton.nlinear_failed())
+    print('failed linear solves per solve', counts)
+    assert counts[0] > 0 and counts == [counts[0]] * 3

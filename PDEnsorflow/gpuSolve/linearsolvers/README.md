@@ -62,8 +62,11 @@ same sparsity pattern (a Newton iteration), `solve_precond_system(residual)` app
   problem pass `block_size` (components per node, unknowns ordered node by node) and, for
   elasticity, the six rigid body modes as `near_nullspace`. The smoother is a Chebyshev
   polynomial (`'smoother': 'chebyshev'`, the default), one damped Jacobi sweep
-  (`'jacobi'`), or `'auto'`: Jacobi when ||A - A^T|| > 0.05 ||A + A^T|| (`asymmetry`),
-  Chebyshev otherwise. The polynomial damps the eigenvalues of D^-1 A in a real interval;
+  (`'jacobi'`), or `'auto'`: Jacobi when ||S - S^T|| > 0.05 ||S + S^T|| (`asymmetry`),
+  Chebyshev otherwise, with S = D^-1/2 A D^-1/2 on the unknowns coupled to others, so that
+  neither the units nor the unit rows of the fixed unknowns change the choice
+  (`AMGPrecond.asymmetry_of`). The Jacobi sweep is not enough everywhere: in a channel at a
+  Reynolds number of 200 GMRES stalled with it too, and `'lu'` is the preconditioner there. The polynomial damps the eigenvalues of D^-1 A in a real interval;
   where convection dominates they are complex, and it amplifies the error. On a
   convection-diffusion matrix GMRES then stalled from a mesh Peclet number of 1.5 on, and
   with `'jacobi'` it converged in 26, 49 and 90 iterations at 0.5, 2.4 and 5; on a
