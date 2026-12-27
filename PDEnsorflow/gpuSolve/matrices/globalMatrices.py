@@ -295,6 +295,7 @@ def _batch_local_stiffness_vectorized(elemtype, contrabasis, measures, Sigma_bat
 # Bypasses the per-element execute_ud_func call when material properties follow
 # the standard region-based pattern with sigma_l, sigma_t and fibre directions:
 #   Sigma = sigma_t * I + (sigma_l - sigma_t) * fib ⊗ fib
+# and the registered function gives the same tensors (checked on three elements).
 # Falls back to per-element computation when this pattern does not apply.
 def _try_batch_sigma(matr_name, elemtype, Elements, domain, matprops):
     """Try to vectorize Sigma computation. Returns (Sigma_batch, success).
@@ -363,7 +364,20 @@ def _try_batch_sigma(matr_name, elemtype, Elements, domain, matprops):
                     float(np.min(divisor))))
         sigma_l_arr = sigma_l_arr / divisor
         sigma_t_arr = sigma_t_arr / divisor
-    return conductivity_tensors(sigma_l_arr, sigma_t_arr, fib_batch), True
+    tensors = conductivity_tensors(sigma_l_arr, sigma_t_arr, fib_batch)
+    # The REGISTERED FUNCTION decides the tensor, as it does for the mass (see
+    # _try_batch_mass_weight): the properties sigma_l and sigma_t do not say that it is
+    # the transversely isotropic law. An orthotropic function, with the sheets, was
+    # replaced without a word (a stiffness 0.235 away, relative to its largest entry).
+    # It is asked on three elements spread over the mesh; a different answer, or none,
+    # leaves the tensors to the per-element path
+    for iElem in sorted({0, nElems // 2, nElems - 1}):
+        probe = matprops.execute_ud_func(matr_name, elemtype, iElem, domain, matprops)
+        # to round-off: the two group the products differently
+        scale = np.abs(tensors[iElem]).max()
+        if probe is None or not np.allclose(np.asarray(probe, dtype=np.float64), tensors[iElem], rtol=1.0e-12, atol=1.0e-12 * scale):
+            return None, False
+    return tensors, True
 
 
 # Batched local matrix computation for all elements of one type.
