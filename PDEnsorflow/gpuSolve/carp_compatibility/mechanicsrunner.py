@@ -301,10 +301,26 @@ class MechanicsRunner:
                 np.savetxt(flon, fibres, fmt='%.8f')
 
     # ---- run ------------------------------------------------------------------
+    def __frames(self) -> tuple:
+        """ the steps of the run, the steps between two frames of u.igb, and the frames:
+            the header of u.igb and the loop of run must agree. A frame every spacedt in
+            the header and one every round(spacedt/mechDT) steps in the loop gave 11 frames
+            in the header and 6 in the file (tend 10, mechDT 2, spacedt 1) """
+        dt        = self._mechanics.dt()
+        steps     = int(round(self._mapper.value('tend') / dt))
+        per_frame = max(1, int(round(self._mapper.value('spacedt') / dt)))
+        return(steps, per_frame, steps // per_frame + 1)
+
     def __open_output(self):
-        nt = int(np.floor(self._mapper.value('tend') / self._mapper.value('spacedt') + 1.0e-9)) + 1
+        m                    = self._mapper
+        dt                   = self._mechanics.dt()
+        steps, per_frame, nt = self.__frames()
+        if abs(steps * dt - m.value('tend')) > 1.0e-9 * max(1.0, m.value('tend')):
+            m.add_note('tend = {} is not a multiple of mechDT = {}: the mechanics stops at {} ms'.format(m.value('tend'), dt, steps * dt))
+        if abs(per_frame * dt - m.value('spacedt')) > 1.0e-9 * max(1.0, m.value('spacedt')):
+            m.add_note('spacedt = {} is not a multiple of mechDT = {}: u.igb has a frame every {} ms'.format(m.value('spacedt'), dt, per_frame * dt))
         self._writer = IGBWriter({'fname': os.path.join(self._outdir, 'u.igb'), 'nt': nt,
-                                  'nx': self._mesh.Pts().shape[0], 'dim_t': self._mapper.value('tend'),
+                                  'nx': self._mesh.Pts().shape[0], 'dim_t': (nt - 1) * per_frame * dt,
                                   'units_t': 'ms', 'units': 'um', 'type': 'vec3f'})
 
     def __frame(self):
@@ -315,16 +331,14 @@ class MechanicsRunner:
             to tend; writes the displacement every spacedt and the cavities every step """
         try:
             m, solver = self._mapper, self._solver
-            dt, tend  = self._mechanics.dt(), m.value('tend')
-            spacedt   = m.value('spacedt')
+            dt        = self._mechanics.dt()
+            steps, per_frame, _ = self.__frames()
             then      = time.time()
             if not solver.solve(1.0):
                 raise ValueError('mechanics: no equilibrium under the loads of the beginning')
             solver.reset_supports()
             self.__frame()
             table     = [self.__cavity_row(0.0)]
-            steps     = int(round(tend / dt))
-            per_frame = max(1, int(round(spacedt / dt)))
             for step in range(1, steps + 1):
                 if not solver.advance(dt, load=1.0):
                     raise ValueError('mechanics: no equilibrium at t = {} ms; try a smaller mechDT'.format(step * dt))

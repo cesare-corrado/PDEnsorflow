@@ -101,7 +101,8 @@ class CircAdapt(AbstractCirculation):
 
     config:
         cavities: the chambers that are cavities of the solid, in its order (default ['LV'])
-        parameters: values that replace those of DEFAULTS (SI units)
+        parameters: values that replace those of DEFAULTS (SI units). A cycle_length
+            without an activation_time also sets the one of the ventricles to half of it
         substep: the longest step of the integration (s, default 1e-4)
         units: how many Pa, m^3 and s are one unit of pressure, volume and time of the
             solid (default 1e3, 1e-9, 1e-3: kPa, mm^3, ms)
@@ -139,6 +140,14 @@ class CircAdapt(AbstractCirculation):
             print(f"Unexpected {err=}, {type(err)=}")
             raise
         values = dict(DEFAULTS)
+        if 'cycle_length' in self._parameters and 'activation_time' not in self._parameters:
+            # the reference's tool scales the activation of the ventricles with the cycle
+            # (0.425 s is half of 0.85 s) and keeps the one of the atria: at 0.6 s its active
+            # stress lasts 282 ms in the left ventricle and 152 ms in the atrium, as with
+            # 0.3 s and 0.15 s here; with 0.425 s the peak pressure of the left ventricle
+            # was 102 mmHg against its 114
+            half = 0.5 * float(self._parameters['cycle_length'])
+            values['activation_time'] = [half, half] + list(DEFAULTS['activation_time'][2:])
         values.update(self._parameters)
         self._values : dict          = {name: np.array(value, dtype=np.float64) for name, value in values.items()}
         k = len(self._cavities)

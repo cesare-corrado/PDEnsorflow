@@ -129,3 +129,19 @@ def test_one_valve_length_for_all_valves():
     print(np.abs(explicit - default).max(), np.abs(own - default).max())
     np.testing.assert_allclose(explicit, default, rtol=0.0, atol=1.0e-9 * np.abs(default).max())
     assert np.abs(own - default).max() > 1.0e-3 * np.abs(default).max()
+
+
+def test_a_cycle_length_scales_the_activation_of_the_ventricles():
+    """The reference's tool scales the activation of the ventricles with the cycle (0.425 s
+    is half of 0.85 s). At a cycle of 0.6 s its left ventricle peaks at 114.1 mmHg; with
+    the activation of 0.85 s kept, the peak here was 102.2 mmHg, and is now 113.5."""
+    model = CircAdapt({'cavities': [], 'parameters': {'cycle_length': 0.6}})
+    np.testing.assert_allclose(model._values['activation_time'][:2], 0.3)
+    given = CircAdapt({'cavities': [], 'parameters': {'cycle_length': 0.6, 'activation_time': [0.4, 0.4, 0.15, 0.15]}})
+    np.testing.assert_allclose(given._values['activation_time'][:2], 0.4)
+    model.advance(3000.0, 1.0)
+    history = model.history()
+    last    = history['time'] > 2400.0
+    peak    = history['pressure'][last, 0].max() * 1.0e3 / 133.322368
+    print('peak pressure of the left ventricle at a cycle of 0.6 s', peak, 'mmHg')
+    assert abs(peak - 114.1) < 3.0

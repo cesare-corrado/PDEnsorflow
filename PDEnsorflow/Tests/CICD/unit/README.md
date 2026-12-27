@@ -109,7 +109,9 @@ pulmonary veins when the atrium contracts); the integration converges with the s
 pressure of the chamber alone follows its volume (5e-6 of the stroke) and loses dt Q in a
 step; the derivative of the flows against central differences; `state`/`set_state`; errors
 (a leak area larger than its valve included); one valve length for all valves by default,
-and a length per valve, given as a parameter, changes the flows.
+and a length per valve, given as a parameter, changes the flows; a cycle length scales the
+activation of the ventricles, and the peak pressure of the left ventricle at 0.6 s is the one
+of the reference's tool (113.5 against 114.1 mmHg).
 
 ### `test_circulation.py` &mdash; `Windkessel`, `CavityBorder`, `BorderedNewton`, `set_circulation`
 The Windkessel against an ODE solver (second order), its flow derivative against
@@ -647,7 +649,8 @@ two regions (`RegionMaterial`, one bulk modulus); a ventricle open at its base, 
 inflated by its `p0_cav`, with the `cvs_*` keys in CircAdapt; the normal springs of a
 `mechanic_nbc` rest at the loaded shape after the loading with `nspring_config` and
 `nspring_update` 1 and a circulation (a ventricle in its pericardium), not otherwise, and
-`nspring_config` 2 is refused; what is not provided is refused.
+`nspring_config` 2 is refused; what is not provided is refused; the header of `u.igb` gives
+the frames the file holds when `spacedt` is not a multiple of `mechDT`.
 
 ### `test_ttp_per_node.py` &mdash; per-node ten Tusscher-Panfilov parameters
 * **per-node conductances** &mdash; `GNa`, `GKr`, `GKs` set as `(n, 1)` columns
