@@ -206,6 +206,8 @@ def test_amg_refuses_what_it_cannot_do():
     saddle = sp.bmat([[_poisson(25), np.ones((625, 1))], [np.ones((1, 625)), None]]).tocsr()
     with pytest.raises(ValueError, match='zero on the diagonal'):
         _build(AMGPrecond(), saddle)
+    with pytest.raises(ValueError, match='smoother'):
+        AMGPrecond({'smoother': 'gauss_seidel'})
 
 
 def _cg(A, precond, b, graph, dtype=tf.float64, rel=1.0e-9, solver=None):
@@ -288,3 +290,39 @@ def test_lu_solves_in_one_iteration(symmetric):
 def test_lu_reports_a_singular_matrix():
     with pytest.raises(RuntimeError, match='singular'):
         _build(LUPrecond(), sp.csr_matrix(np.diag([1.0, 0.0, 2.0])) + sp.csr_matrix((3, 3)))
+
+
+def _convection_diffusion(n: int, peclet: float) -> sp.csr_matrix:
+    """the Laplacian of _poisson and a central difference of a convection along x, of mesh
+    Peclet number peclet = u h / (2 D)"""
+    e = np.ones(n)
+    C = sp.diags([-e[:-1], e[:-1]], [-1, 1]) * peclet
+    return((_poisson(n) + sp.kron(sp.eye(n), C)).tocsr())
+
+
+@pytest.mark.parametrize('peclet', [0.5, 2.4, 5.0])
+def test_amg_jacobi_smoother_where_convection_dominates(peclet):
+    """The eigenvalues of D^-1 A are complex: the Chebyshev smoother amplifies the error
+    (2.2 times per step at 2.4) and GMRES stalled from a mesh Peclet number of 1.5 on.
+    One damped Jacobi sweep converged in 27, 49 and 89 iterations."""
+    A     = _convection_diffusion(60, peclet)
+    b     = _rhs(A.shape[0])
+    x, it = _solve(A, _build(AMGPrecond({'dtype': tf.float64, 'smoother': 'jacobi'}), A), b)
+    print('mesh Peclet', peclet, 'GMRES iterations with the Jacobi smoother', it)
+    assert np.linalg.norm(b - A @ x) < 1.5e-8 * np.linalg.norm(b) and it < 150
+
+
+@pytest.mark.parametrize('peclet', [0.0, 0.1, 2.4])
+def test_amg_auto_smoother_follows_the_asymmetry(peclet):
+    """'auto': the Chebyshev smoother on a matrix close to symmetric (an asymmetry of 0 and
+    0.03), the Jacobi one far from it (0.75): the iterations of the better of the two."""
+    A     = _convection_diffusion(60, peclet)
+    b     = _rhs(A.shape[0])
+    its   = {}
+    for smoother in ('chebyshev', 'jacobi', 'auto'):
+        precond = _build(AMGPrecond({'dtype': tf.float64, 'smoother': smoother}), A)
+        x, its[smoother] = _solve(A, precond, b, rel=1.0e-8)
+    print('mesh Peclet', peclet, 'GMRES iterations', its)
+    assert np.linalg.norm(b - A @ x) < 1.5e-8 * np.linalg.norm(b)
+    assert its['auto'] == (its['jacobi'] if peclet > 1.0 else its['chebyshev'])
+    assert its['auto'] == min(its['chebyshev'], its['jacobi'])

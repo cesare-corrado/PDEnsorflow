@@ -152,7 +152,7 @@ class NavierStokesSolver(NonlinearPhysics):
         if self._preconditioner == 'direct':
             return(LUPrecond({'symmetric_pattern': True}))
         velocity, pressure = self._spaces
-        primal = LUPrecond() if self._preconditioner == 'lu' else AMGPrecond({'dtype': tf.float64, 'block_size': velocity.ncomp()})
+        primal = LUPrecond() if self._preconditioner == 'lu' else AMGPrecond({'dtype': tf.float64, 'block_size': velocity.ncomp(), 'smoother': 'auto'})
         schur  = PCDSchur(velocity, pressure, self._Form, self._open_nodes if self._open_nodes.shape[0] > 0 else None)
         schur.set_fixed(self._pinned)
         return(BlockPrecond(velocity.size(), primal, schur))

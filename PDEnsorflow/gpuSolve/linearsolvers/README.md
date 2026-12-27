@@ -60,7 +60,14 @@ same sparsity pattern (a Newton iteration), `solve_precond_system(residual)` app
 * `AMGPrecond`: one V-cycle of smoothed-aggregation multigrid. The number of iterations barely
   depends on the mesh. The set-up runs on the host, the cycle on the device. For a vector
   problem pass `block_size` (components per node, unknowns ordered node by node) and, for
-  elasticity, the six rigid body modes as `near_nullspace`.
+  elasticity, the six rigid body modes as `near_nullspace`. The smoother is a Chebyshev
+  polynomial (`'smoother': 'chebyshev'`, the default), one damped Jacobi sweep
+  (`'jacobi'`), or `'auto'`: Jacobi when ||A - A^T|| > 0.05 ||A + A^T|| (`asymmetry`),
+  Chebyshev otherwise. The polynomial damps the eigenvalues of D^-1 A in a real interval;
+  where convection dominates they are complex, and it amplifies the error. On a
+  convection-diffusion matrix GMRES then stalled from a mesh Peclet number of 1.5 on, and
+  with `'jacobi'` it converged in 26, 49 and 90 iterations at 0.5, 2.4 and 5; on a
+  symmetric matrix Jacobi is the weaker one (19 iterations instead of 10).
 * `LUPrecond`: exact sparse LU on the host. GMRES then converges in one iteration for any
   matrix, saddle points included; meant for small and 2D problems.
   `{'symmetric_pattern': True}` keeps the pivots on the diagonal, with a suitable ordering.
@@ -87,7 +94,8 @@ block (`AMGPrecond` or `LUPrecond`) and `schur` one of the pressure:
 
 Incompressible neo-Hooke block: 20 to 25 GMRES iterations from 2,312 to 49,072 unknowns with `AMGPrecond`.
 `AMGPrecond` is not suited to a velocity block where convection dominates (steady flow at
-Reynolds 500): use `LUPrecond` there.
+Reynolds 500): use `LUPrecond` there. In the time steps of a flow, `NavierStokesSolver` and
+`PressureCorrectionSolver` give it the `'auto'` smoother.
 
 ### Which preconditioner for a heat step with `ConjGrad`
 AMG and LU work with both loops of `ConjGrad`. For the matrix `M + 0.5 dt D K` of a

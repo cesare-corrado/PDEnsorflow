@@ -287,3 +287,23 @@ def test_viscous_decay_of_the_vortex():
     ratio  = solver.kinetic_energy() / start
     print('energy ratio', ratio, 'exact', np.exp(-4.0 * np.pi**2 * 0.05 * 0.2), solver.NonlinearSolver().linear_history())
     assert abs(ratio - np.exp(-4.0 * np.pi**2 * 0.05 * 0.2)) < 0.01
+
+
+def test_default_preconditioner_where_convection_dominates():
+    """A channel at mu = 0.01 on 16 x 8 cells, from the stream: a mesh Peclet number of about
+    3 in the velocity block. With the Chebyshev smoother in its multigrid GMRES stalled and
+    the step failed; with the Jacobi one it takes about 35 iterations per solve."""
+    solver = NavierStokesSolver({'mu': 0.01, 'dt': 0.05, 'linear_toll': 1.0e-6})
+    solver.set_mesh(box_mesh((16, 8), (2.0, 1.0)))
+
+    def stream(x, t=0.0):
+        return(np.stack([4.0 * x[:, 1] * (1.0 - x[:, 1]), 0.0 * x[:, 1]], axis=1))
+    solver.impose(lambda x: x[:, 0] < 1.0e-9, stream)
+    solver.impose(lambda x: np.minimum(x[:, 1], 1.0 - x[:, 1]) < 1.0e-9)
+    solver.finalize_for_run()
+    solver.set_initial_condition(stream)
+    for _ in range(2):
+        assert solver.step()
+        history = solver.NonlinearSolver().linear_history()
+        print('linear iterations', history)
+        assert max(history) < 80
