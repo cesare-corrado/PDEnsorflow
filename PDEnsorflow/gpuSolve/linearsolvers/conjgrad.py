@@ -70,6 +70,8 @@ class ConjGrad:
         self._graph_solve = None
 
         self._niters : int = 0
+        # whether the last solve met one of its tolerances (see converged)
+        self._converged : bool = False
         self._residual: float = 1.e32
         self._b_norm : float = 0.0
 
@@ -188,6 +190,11 @@ class ConjGrad:
         1M nodes and more.
         """
         self._use_graph_loop = use_graph_loop
+
+    def converged(self) -> bool:
+        """ converged() returns True if the last solve met one of the tolerances (an
+            exact solve at the last iteration included) """
+        return(self._converged)
 
     def use_graph_loop(self) -> bool:
         """ use_graph_loop() returns True if the CG loop runs as one graph """
@@ -369,7 +376,8 @@ class ConjGrad:
         i, Xf, _rf, _pf, _rzf, zsqf = tf.while_loop(
             cond, body,
             [i0, X0, r0, p0, rzold0, zsq0])
-        return Xf, i, zsqf
+        met = tf.logical_and(tf.math.is_finite(zsqf), tf.logical_or(zsqf <= toll_sq, zsqf <= rel_sq))
+        return Xf, i, zsqf, met
 
 
     def solve(self):
@@ -396,12 +404,13 @@ class ConjGrad:
                 maxit       = tf.constant(self._maxiter, dtype=tf.int32)
                 if self._graph_solve is None:
                     self._graph_solve = tf.function(self._solve_graph)
-                Xf, niters, zsq = self._graph_solve(
+                Xf, niters, zsq, met = self._graph_solve(
                     self._X.read_value(), self._RHS.read_value(),
                     toll_sq, toll_rel_sq, maxit)
                 self._X.assign(Xf)
-                self._niters   = int(niters.numpy())
-                self._residual = float(zsq.numpy())
+                self._niters    = int(niters.numpy())
+                self._residual  = float(zsq.numpy())
+                self._converged = bool(met.numpy())
             else:
                 self._niters   = 0
                 rzold, self._r, self._p, self._residual, self._b_norm = self._initialize()
@@ -432,6 +441,9 @@ class ConjGrad:
                         if (not np.isfinite(r_val)) or (r_val < toll_sq) or (r_val < rel_sq):
                             break
                     rzold = rznew
+                # the test of the last iteration, which the batched check may have skipped
+                r_val = float(self._residual)
+                self._converged = bool(np.isfinite(r_val) and (r_val < toll_sq or r_val < rel_sq))
 
             if self._verbose:
                 elapsed = time() - t0

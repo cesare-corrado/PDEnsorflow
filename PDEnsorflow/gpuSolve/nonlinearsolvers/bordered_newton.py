@@ -81,6 +81,7 @@ class BorderedNewton(Newton):
             self._linear_history    = []
             self._njacobian         = 0
             self._nprecond          = 0
+            self._nlinear_failed    = 0
             U                       = tf.convert_to_tensor(U0)
             lam                     = np.array(border.values(), dtype=np.float64)
             R                       = self._Problem.residual(U)
@@ -115,7 +116,11 @@ class BorderedNewton(Newton):
         border = self._Border
         self._set_jacobian(U)
         toll   = self._linear_tolerance()
-        B      = tf.convert_to_tensor(np.asarray(border.columns(U), dtype=np.float64))
+        # the columns and the correction in the dtype of the unknowns: in float64 a
+        # float32 problem met them in its solves and in U + s dU (the border's own small
+        # system stays in float64)
+        dtype  = R.dtype.as_numpy_dtype
+        B      = tf.convert_to_tensor(np.asarray(border.columns(U), dtype=dtype))
         G      = np.asarray(border.rows(U), dtype=np.float64)
         D      = np.asarray(border.diagonal(U), dtype=np.float64)
         X      = self._solve_linear(-R, toll)
@@ -129,11 +134,11 @@ class BorderedNewton(Newton):
             self._columns = Y
         Xn, Yn = X.numpy(), Y.numpy()
         dlam   = np.linalg.solve(D - G @ Yn, -g - G @ Xn[:, 0])
-        dU     = tf.constant(Xn - Yn @ dlam[:, None])
+        dU     = tf.constant((Xn - Yn @ dlam[:, None]).astype(dtype))
         # forces against those that the change of the border makes, and border residuals
         # against the change that X, the correction with the border fixed, makes: a residual
         # of zero (a solid in balance, a volume that has not changed yet) gives no scale
-        force  = float(tf.norm(tf.linalg.matmul(B, tf.constant(dlam[:, None]))))
+        force  = float(tf.norm(tf.linalg.matmul(B, tf.constant(dlam[:, None].astype(dtype)))))
         change = float(np.abs(G @ Xn[:, 0]).max())
         scale  = (max(self._residual_history[-1], force, self._target), max(self._border_history[-1], change, self._toll_border))
         merit  = self._residual_history[-1] / scale[0] + self._border_history[-1] / scale[1]

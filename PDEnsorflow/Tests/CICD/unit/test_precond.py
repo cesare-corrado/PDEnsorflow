@@ -312,6 +312,29 @@ def test_amg_jacobi_smoother_where_convection_dominates(peclet):
     assert np.linalg.norm(b - A @ x) < 1.5e-8 * np.linalg.norm(b) and it < 150
 
 
+@pytest.mark.parametrize('scale', [1.0, 1.0e-4])
+def test_amg_auto_smoother_does_not_depend_on_the_units(scale):
+    """The fixed unknowns of an assembled matrix keep a unit row: with ||A - A^T|| /
+    ||A + A^T|| they made a matrix scaled by 1e-4 look symmetric (0.0013 at a mesh Peclet
+    number of 2.4, 0.75 unscaled), and the Chebyshev smoother stalled. The measure of
+    'auto' is the same at every scale (0.754), and so are the smoother and the
+    iterations."""
+    n     = 60
+    A     = _convection_diffusion(n, 2.4)
+    edge  = np.zeros((n, n), dtype=bool)
+    edge[[0, -1], :] = edge[:, [0, -1]] = True
+    keep  = sp.diags((~edge.ravel()).astype(np.float64))
+    A     = (keep @ (scale * A) @ keep + sp.diags(edge.ravel().astype(np.float64))).tocsr()
+    b     = keep @ _rhs(A.shape[0]) * scale
+    ratio = AMGPrecond.asymmetry_of(A)
+    precond = _build(AMGPrecond({'dtype': tf.float64, 'smoother': 'auto'}), A)
+    x, it = _solve(A, precond, b)
+    print('scale', scale, 'asymmetry', ratio, 'Jacobi', precond._jacobi, 'GMRES iterations', it)
+    np.testing.assert_allclose(ratio, 0.754, atol=0.002)
+    assert precond._jacobi and it < 80
+    assert np.linalg.norm(b - A @ x) < 1.5e-8 * np.linalg.norm(b)
+
+
 @pytest.mark.parametrize('peclet', [0.0, 0.1, 2.4])
 def test_amg_auto_smoother_follows_the_asymmetry(peclet):
     """'auto': the Chebyshev smoother on a matrix close to symmetric (an asymmetry of 0 and

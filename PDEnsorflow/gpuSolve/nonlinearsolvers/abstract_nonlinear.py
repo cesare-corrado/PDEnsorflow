@@ -172,13 +172,21 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
         if self._precond_growth <= 0.0:
             self._precond_ready = False
 
-    def _set_preconditioner(self):
-        """ adapts the preconditioner to the current Jacobian """
+    def _set_preconditioner(self, rebuild: bool = False):
+        """ adapts the preconditioner to the current Jacobian; rebuild sets it up anew,
+            which for a multigrid one also means new aggregates (an update keeps those of
+            the first Jacobian, chosen for a matrix that may have changed much since) """
         precond = self._LinearSolver.Precond()
         if precond is not None:
             rows, cols = self._Problem.pattern()
             precond.set_state(self._state)
-            precond.update_preconditioner(rows, cols, self._values.numpy(), self._Problem.size())
+            if rebuild:
+                precond.build_preconditioner(rows, cols, self._values.numpy(), self._Problem.size())
+            else:
+                precond.update_preconditioner(rows, cols, self._values.numpy(), self._Problem.size())
+            # a solver that traced its loop keeps the tensors of the preconditioner it saw
+            # (ConjGrad with its graph loop): assigning it again drops that trace
+            self._LinearSolver.set_precond(precond)
             self._nprecond += 1
         self._precond_ready     = True
         self._precond_reference = None
@@ -186,10 +194,14 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
     def _solve_linear(self, rhs: tf.Tensor, toll: float, x0: tf.Tensor = None) -> tf.Tensor:
         """ solves J x = rhs to the relative tolerance toll (of ||rhs||), from x0, zero by
             default """
-        for _ in range(2):
+        precond = self._LinearSolver.Precond()
+        for attempt in range(2):
             fresh = not self._precond_ready
             if fresh:
-                self._set_preconditioner()
+                # the retry of a failed solve builds the preconditioner anew: an update
+                # with the aggregates of an old matrix took 128 GMRES iterations where a
+                # new hierarchy took 14
+                self._set_preconditioner(rebuild=attempt > 0)
             self._LinearSolver.set_toll(0.0)
             self._LinearSolver.set_toll_rel(toll)
             self._LinearSolver.set_RHS(rhs)
@@ -197,19 +209,26 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
             self._LinearSolver.solve()
             count = self._LinearSolver.niters()
             self._linear_history.append(count)
-            failed = count >= self._LinearSolver.maxiter()
             if hasattr(self._LinearSolver, 'converged'):
                 # GMRES also stops before maxiter, when a restart cycle no longer
                 # reduces the residual: with an outdated preconditioner it can stagnate
-                # at once (a relative residual of 0.98 after 100 of 500 iterations)
-                failed = failed or not self._LinearSolver.converged()
+                # at once (a relative residual of 0.98 after 100 of 500 iterations). A
+                # solve that met its tolerance at the last iteration has converged
+                failed = not self._LinearSolver.converged()
+            else:
+                failed = count >= self._LinearSolver.maxiter()
             if not failed:
                 break
-            if fresh:
+            if fresh or precond is None:
+                # without a preconditioner a second solve would be the same one
                 self._nlinear_failed += 1
                 break
             # an outdated preconditioner is the first suspect
             self._precond_ready = False
+        if failed:
+            # the count of a failed solve (maxiter, or a stagnation) is not one of the
+            # preconditioner: as the reference it would hide every later growth
+            return(tf.identity(self._LinearSolver.X()))
         if x0 is not None:
             # a solve from a guess needs fewer iterations for a reason that is not the
             # preconditioner (a column started from the last one may need 1): as the
