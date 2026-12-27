@@ -381,3 +381,29 @@ def test_stiffness_damping_in_the_mixed_form():
     error    = np.abs(solver.U().numpy()[:n, 0] - expected[:n]).max() / np.abs(final[:n]).max()
     print('mixed stiffness damping: error of the step', error)
     assert error < 1.0e-4
+
+
+def test_acceleration_of_the_mid_point_rule():
+    """u'' = -4 u from u = v = 1. The mid-point rule needs no old acceleration, and its
+    first step does not know it: the acceleration from the displacement alone was a_new +
+    a_old, an error of about 4 that never decayed. The change of the velocity is the
+    acceleration of the equation at the middle of the step: -4 (u_old + u_new) / 2, of
+    second order there."""
+    k, error = 4.0, []
+    for n in (100, 200):
+        dt     = 1.0 / n
+        scheme = TimeScheme(True, 1.0, 'generalized_alpha')
+        scheme.reset(tf.constant([[1.0]], dtype=tf.float64))
+        u, gap, worst = tf.constant([[1.0]], dtype=tf.float64), 0.0, 0.0
+        for step in range(n):
+            rate, v0, accel, a0 = scheme.start(dt, u)
+            old = u
+            u   = scheme.finish(-a0 / (accel + k))
+            a   = scheme.acceleration().numpy().item()
+            gap = max(gap, abs(a + 0.5 * k * (u + old).numpy().item()))
+            t   = (step + 0.5) * dt
+            worst = max(worst, abs(a + k * (np.cos(2.0 * t) + 0.5 * np.sin(2.0 * t))))
+        error.append(worst)
+        assert gap < 1.0e-9
+    print('mid-point acceleration: error', error)
+    assert error[0] < 1.0e-3 and np.log2(error[0] / error[1]) > 1.9
