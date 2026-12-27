@@ -7,6 +7,7 @@
 import numpy as np
 import tensorflow as tf
 from gpuSolve.entities.functionspace import FunctionSpace
+from gpuSolve.entities.triangulation import Triangulation
 from gpuSolve.linearsolvers import AbstractPrecond, AMGPrecond, BlockPrecond, LUPrecond, MassSchur
 from gpuSolve.matrices.nonlinearAssembler import NonlinearAssembler
 from gpuSolve.physics.mechanics import (AbstractMaterial, ActiveStress, CavityVolume, ElementPressure, HyperelasticForm,
@@ -130,6 +131,10 @@ class ElasticitySolver(NonlinearPhysics):
         self._tension_start : tuple       = None
         # during a step with stiffness damping: K at its beginning (CSR), rate and v0
         self._damping : tuple             = None
+        # the state of the equations at the end of the last step, for reaction(): the
+        # unknowns they were solved for (w of the generalized-alpha method), the damping of
+        # the step, the load factor there and the unknowns the step left (see reaction)
+        self._solved : tuple              = None
         # the solution, the cavity pressures (or None) and dt of the beginning of the
         # last step, for the linear predictor; None after solve or a failed step
         self._last_step : tuple           = None
@@ -610,6 +615,38 @@ class ElasticitySolver(NonlinearPhysics):
         finally:
             self._NonlinearSolver.set_border(None)
 
+    def set_mesh(self, mesh: Triangulation):
+        """ set_mesh(mesh) assigns the mesh; the velocity and the acceleration of the
+            old one are dropped with it """
+        super().set_mesh(mesh)
+        self._Scheme = None
+        self._solved = None
+
+    def reaction(self, select) -> np.ndarray:
+        """ reaction(select) returns the total force, one value per component, that the
+            conditions imposed on a part of the boundary exert on the solid. After a step
+            in time it is that of the equations of the step: those of w with the
+            generalized-alpha method (at u_new, with the rates and the pressure of w, the
+            force had the wrong sign with rho_inf = 1), with the damping of the stiffness
+            (left out before) """
+        nodes = self._spaces[0].boundary_nodes(select)
+        R     = self._solved_residual()[:self._spaces[0].size()].numpy()
+        return(np.sum(R.reshape(-1, self._spaces[0].ncomp())[nodes], axis=0))
+
+    def _solved_residual(self) -> tf.Tensor:
+        """ the residual without the imposed values of the equations last solved: zero on
+            the free unknowns, the reactions on the fixed ones """
+        if self._solved is None or self._solved[3] is not self._U:
+            return(self._Assembler.reactions(self._U))
+        w, damping, load, _ = self._solved
+        kept, self._damping = self._damping, damping
+        self._set_load(load)
+        try:
+            return(self._Assembler.reactions(w))
+        finally:
+            self._damping = kept
+            self._set_load(self._load)
+
     def _advance_alone(self, dt: float, load: float) -> bool:
         """ the step in time of the displacement, the cavity pressures being given """
         load                = self._load if load is None else load
@@ -644,6 +681,7 @@ class ElasticitySolver(NonlinearPhysics):
             if not found:
                 return(False)
             self._Scheme.finish(self._U)
+            self._solved = (self._U, self._damping, self._load, self._U)
         else:
             # the unknown is w = (1 - af) u_new + af u_old, under the load factor between
             self._alpha_step = (af, self._U, self._load, load)
@@ -657,6 +695,8 @@ class ElasticitySolver(NonlinearPhysics):
             # the end of the step for the displacement; the pressure is that of w
             first   = self._spaces[0].size()
             self._U = tf.concat([self._Scheme.finish(w)[:first], w[first:]], axis=0)
+            # _find left the load factor of w
+            self._solved = (w, self._damping, self._load, self._U)
             self._load = load
             self._set_load(load)
         self._time += dt

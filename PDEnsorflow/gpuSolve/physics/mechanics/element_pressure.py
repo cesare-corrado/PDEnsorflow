@@ -14,7 +14,8 @@ class ElementPressure(PressureLoad):
     class ElementPressure
     A pressure that follows the surface, as PressureLoad, with the value of the element
     behind each facet: its force on the reference surface is -p_e cof(F) N. The load
-    factor multiplies it. ElasticitySolver.reset_supports keeps with it the force of the
+    factor does not multiply it (ElasticitySolver does not pass it on): it holds a force
+    that the springs had at the end of the loading. ElasticitySolver.reset_supports keeps with it the force of the
     springs of a support when it moves their rest (the reference simulator after the
     loading of a run with a circulation).
     To give to NonlinearAssembler.add_boundary_form. The displacement is field 0.
