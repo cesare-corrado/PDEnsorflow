@@ -37,7 +37,10 @@ class PressureCorrectionSolver(NavierStokesSolver):
     In the first sweep of a step p* and w are extrapolated from the old steps, in the
     next ones they are the last values found. With one sweep this is the classical
     method. With many the result is the one of NavierStokesSolver at the same dt: the
-    error of splitting vanishes.
+    error of splitting vanishes. Not with rotational False and an open boundary: phi = 0
+    there keeps p at its first value at those points (a channel with an open end: 3.6e-2
+    of a speed of 0.13 from the monolithic flow, the pressure of the end 0 instead of
+    -0.2 to 0.94).
 
     The velocity that is kept satisfies the imposed values, and its divergence is
     small but not zero. The convecting velocity must not be that one: extrapolated, its
@@ -97,7 +100,7 @@ class PressureCorrectionSolver(NavierStokesSolver):
             self._Velocity      = NonlinearAssembler([velocity], MomentumForm(self._Form), {
                 'quad_degree': self._quad_degree, 'batch_mb': self._batch_mb})
             for select, penalty in self._slip:
-                self._Velocity.add_boundary_form(SlipMomentum(penalty, self._rho, self._Form.divergence_factor()), select)
+                self._Velocity.add_boundary_form(SlipMomentum(penalty, self._rho, self._Form.divergence_factor(), self._Form), select)
             self._pressure_nodes = [pressure.boundary_nodes(select) for select, _, _ in self._pressures]
             for select, _, total in self._pressures:
                 if total:
@@ -113,6 +116,11 @@ class PressureCorrectionSolver(NavierStokesSolver):
             self._psi           = []
             self._projected     = []
             self._applied       = None
+            # without viscosity the rotational term is zero, and the two forms are one
+            if not self._rotational and self._mu > 0.0 and self._open_nodes.shape[0] > 0:
+                print('WARNING: PressureCorrectionSolver with rotational False and an open boundary: the '
+                      'pressure there keeps its first value (where it is given, without the viscous part '
+                      'of the normal stress), and the flow is not the one of NavierStokesSolver')
             self._ready_for_run = True
         except Exception as err:
             print(f"Unexpected {err=}, {type(err)=}")

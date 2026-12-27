@@ -46,7 +46,7 @@ def _newton(problem, U, toll=1.0e-11, maxiter=15):
 def test_jacobian(dim, config):
     form    = NavierStokesForm(config)
     problem = _problem(cube_mesh(dim, 2, distort=0.03), form)
-    problem.add_boundary_form(SlipWall(3.0, form.rho(), form.divergence_factor()), lambda x: x[:, 0] > 1.0 - 1.0e-9)
+    problem.add_boundary_form(SlipWall(3.0, form.rho(), form.divergence_factor(), form), lambda x: x[:, 0] > 1.0 - 1.0e-9)
     rng     = np.random.default_rng(0)
     U, V, A, B = rng.standard_normal((4, problem.size(), 1))
     form.set_time_scheme(0.1, 2)
@@ -226,3 +226,24 @@ def test_time_convergence(order, expect):
         err.append(_errors(problem, U, 1.0)[0])
     print('order', order, 'errors', err, 'rate', np.log2(err[0] / err[1]))
     assert abs(np.log2(err[0] / err[1]) - expect) < 0.35
+
+
+@pytest.mark.parametrize('symmetric', [True, False])
+def test_slip_wall_is_exact_on_a_flow_of_the_space(symmetric):
+    """Stokes flow u = (x, -y), p = 0, along the slip wall y = 0, the velocity imposed on the
+    other sides: the elements represent it exactly, and so does the wall with the viscous
+    normal stress. Without it the error was 3e-2, 1.6e-2, 7.8e-3 on 4, 8, 16 cells, and the
+    pressure range 2.15 did not converge."""
+    from gpuSolve.physics import NavierStokesSolver
+
+    def exact(x, t=0.0):
+        return(np.stack([x[:, 0], -x[:, 1]], axis=1))
+    for n in (4, 8):
+        solver = NavierStokesSolver({'mu': 1.0, 'rho': 0.0, 'symmetric_stress': symmetric, 'preconditioner': 'direct'})
+        solver.set_mesh(box_mesh((n, n)))
+        solver.impose(lambda x: (x[:, 0] < 1.0e-9) | (x[:, 0] > 1.0 - 1.0e-9) | (x[:, 1] > 1.0 - 1.0e-9), exact)
+        solver.add_slip_wall(lambda x: x[:, 1] < 1.0e-9, 10.0 * n)
+        assert solver.solve_steady()
+        error = np.abs(solver.velocity() - exact(solver.space().coordinates())).max()
+        print('slip wall, symmetric', symmetric, n, 'cells: error', error, 'pressure range', np.ptp(solver.pressure()))
+        assert error < 1.0e-11 and np.ptp(solver.pressure()) < 1.0e-9

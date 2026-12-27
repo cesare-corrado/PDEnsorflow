@@ -174,7 +174,8 @@ reset in the same place changes nothing, one after a further dilation adds the n
 ### `test_navierstokes.py` &mdash; `NavierStokesForm`, `SlipWall`
 Jacobian, conservation of the kinetic energy (skew form) and of the momentum
 (conservative form) by the convection, Poiseuille flow,
-orders of convergence in space and in time.
+orders of convergence in space and in time, and a Stokes flow along a slip wall, exact
+in the space, found to round-off with both viscous terms.
 
 ### `test_pressure_boundary.py` &mdash; `PressureBoundary`, `DynamicPressure`, `impose_pressure`
 With both flow solvers: the tangents against finite differences, the start of a
@@ -187,7 +188,7 @@ velocity frozen; second order in time on an exact moving vortex; the difference 
 monolithic solver vanishes with the step; exact steady channel flow with an open end;
 Euler flow with both kinds of slip wall; a failed linear solve leaves the state unchanged.
 A channel driven by given pressures, static and total, with the symmetric stress reaches
-the steady flow of the monolithic solver.
+the steady flow of the monolithic solver. The standard form with an open end prints a warning.
 
 ### `test_nonlinear_physics.py` &mdash; `ElasticitySolver`, `NavierStokesSolver`, `BlockPrecond`
 The same beam with every solver, imposed displacements, load stepping, GMRES
