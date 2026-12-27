@@ -257,6 +257,42 @@ def test_a_warm_solve_is_not_the_reference_of_the_rebuilds():
     assert newton.nprecond() == 1
 
 
+def test_a_stagnating_linear_solve_rebuilds_the_preconditioner():
+    """GMRES stops before maxiter when a restart cycle no longer reduces the residual:
+    with an LU of another matrix of the same pattern it stagnates at once. That is a
+    failed solve: the preconditioner is rebuilt and the solve repeated."""
+    import scipy.sparse as sp
+    n = 40
+    e = np.ones(n)
+    T = sp.diags([-e[:-1], 2.0 * e, -e[:-1]], [-1, 0, 1])
+    C = sp.diags([-e[:-1], e[:-1]], [-1, 1]) * (5.0 / (n + 1))
+    new = (sp.kron(sp.eye(n), T + C) + sp.kron(T, sp.eye(n))).tocoo()
+    old = new.copy()
+    old.data = np.random.default_rng(0).standard_normal(old.data.shape) + 0.5 * (old.row == old.col)
+
+    class Problem:
+        def pattern(self):
+            return(new.row, new.col)
+
+        def size(self):
+            return(n * n)
+    linear = GMRES({'precond': LUPrecond(), 'maxiter': 500, 'restart': 50})
+    newton = Newton(Problem(), linear, {'precond_growth': 1.0e6})
+    newton._state = tf.zeros((n * n, 1), dtype=tf.float64)
+    b = tf.constant(np.random.default_rng(2).standard_normal((n * n, 1)))
+    for A in (old, new):
+        newton._values = tf.constant(A.data, dtype=tf.float64)
+        linear.set_matrix(tf.sparse.SparseTensor(np.stack([A.row, A.col], axis=1).astype(np.int64),
+                                                 newton._values, A.shape))
+        x = newton._solve_linear(b, 1.0e-8)
+        assert linear.converged()
+    print('stagnating solve', newton.linear_history(), newton.nprecond())
+    history = newton.linear_history()
+    assert newton.nprecond() == 2 and len(history) == 3 and history[1] < linear.maxiter(), history
+    np.testing.assert_allclose(new.tocsr() @ x.numpy(), b.numpy(), atol=1.0e-6)
+    assert newton.nlinear_failed() == 0
+
+
 @pytest.mark.parametrize('solver', [Newton, Broyden])
 def test_reference_residual(solver):
     """toll_rel multiplies the reference given with set_reference_residual instead of the

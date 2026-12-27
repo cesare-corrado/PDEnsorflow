@@ -22,5 +22,6 @@ Parameters (config dict):
   residual (once); a solve started from a prediction keeps the target of the usual start
 * `line_search_on`: what a step must decrease. `'residual'` (default) for a flow, `'energy'` for a solid, `'none'`. The choice matters: a bending beam takes 4 iterations per load step with `'energy'` and 18 with `'residual'`; the lid-driven cavity at Reynolds 1000 converges with `'residual'` only.
 * `precond_growth`: a preconditioner is kept until a linear solve needs this factor times the iterations of the first one (default 1.5); 0 builds one for every Jacobian, better for a steady flow. Only solves from zero set and test this reference: a solve from a guess may need 1 iteration whatever the preconditioner.
+* A linear solve that does not converge (it reaches `maxiter`, or GMRES stops early because a restart cycle no longer reduces the residual) is repeated once with a new preconditioner. `nlinear_failed()` counts the solves that fail even then; `summary()` reports them. Before this check, an outdated LU left GMRES at a relative residual of 0.98 after 100 of 500 iterations, and Newton used that correction.
 * `Newton` only: `adaptive_toll` relaxes the linear solves far from the solution (Eisenstat and Walker).
 * `Broyden` only: `memory`, the number of corrections kept.
