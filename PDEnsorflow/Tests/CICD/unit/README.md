@@ -48,8 +48,11 @@ definite V-cycle (required by CG), elasticity with and without the rigid body
 rotations, the properties of the aggregates and of the piecewise prolongator,
 a pure Neumann problem, and an update with new matrix values, checked level by
 level against dense Galerkin products and against a hierarchy built from
-scratch. LU: one GMRES iteration on non-symmetric and saddle-point matrices,
-and the factors of a nearby matrix reused.
+scratch. The Jacobi smoother on convection-diffusion matrices up to a mesh
+Peclet number of 5, where the Chebyshev one stalls GMRES, and the `'auto'`
+smoother, which takes the better of the two. LU: one GMRES
+iteration on non-symmetric and saddle-point matrices, and the factors of a
+nearby matrix reused.
 
 ### `test_nonlinear_assembly.py` &mdash; the nonlinear finite element core
 Quadrature rules on every monomial, shape functions, numbering of `FunctionSpace`,
@@ -188,7 +191,8 @@ the steady flow of the monolithic solver.
 
 ### `test_nonlinear_physics.py` &mdash; `ElasticitySolver`, `NavierStokesSolver`, `BlockPrecond`
 The same beam with every solver, imposed displacements, load stepping, GMRES
-iterations that do not grow with the mesh, inflow and open boundaries, Euler vortex.
+iterations that do not grow with the mesh, inflow and open boundaries, Euler vortex,
+and a channel where convection dominates with the default preconditioner.
 
 ### `test_matrices.py` &mdash; `gpuSolve.matrices.assemble_matrices_dict`
 Assembles the mass and stiffness matrices of uniform 1D edge meshes and checks

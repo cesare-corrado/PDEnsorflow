@@ -20,6 +20,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import scipy.sparse as sp
+import scipy.sparse.linalg as spla
 import tensorflow as tf
 from tensorflow.python.ops.linalg.sparse.sparse_csr_matrix_ops import CSRSparseMatrix
 from gpuSolve.linearsolvers.abstract_precond import AbstractPrecond
@@ -31,6 +32,20 @@ class AMGPrecond(AbstractPrecond):
     This class implements one V-cycle of smoothed-aggregation multigrid.
     The V-cycle is a symmetric operator for a symmetric matrix, so it can
     precondition ConjGrad as well as GMRES.
+
+    smoother: 'chebyshev' (default), 'jacobi' or 'auto'. The Chebyshev polynomial damps
+    the eigenvalues of D^-1 A in a real interval: on a matrix where convection dominates
+    they are complex, and it amplifies the error (2.2 times per step on a convection-
+    diffusion matrix at a cell Peclet number of 2.4), so GMRES stalls. 'jacobi' is one
+    sweep x += D^-1 (b - A x) / rho(D^-1 A): it converged at every cell Peclet number
+    tried (0 to 20), and in the velocity block of a channel flow where the default
+    stalled, but it is weaker on a symmetric matrix (19 GMRES iterations instead of 10
+    on the Laplacian). 'auto' chooses from the matrix: 'jacobi' when
+    ||A - A^T|| > asymmetry ||A + A^T|| (Frobenius norms), 'chebyshev' otherwise. With
+    asymmetry = 0.05 it kept the Chebyshev smoother in a steady cavity (0.004: 41
+    iterations instead of 68) and took the Jacobi one in two channels (0.08 and 0.12:
+    39 to 43 iterations instead of 48 to 53, and of a failure); on convection-
+    diffusion matrices the Chebyshev one was better up to 0.09 and failed from 0.16.
     """
 
     def __init__(self, config: dict = None):
@@ -55,6 +70,11 @@ class AMGPrecond(AbstractPrecond):
         # largest and the smallest eigenvalue that the smoother damps
         self._degree : int               = 2
         self._eig_ratio : float          = 10.0
+        # 'chebyshev' (degree products, see _smooth), 'jacobi' (one product) or 'auto'
+        self._smoother : str             = 'chebyshev'
+        # with smoother 'auto', the ratio ||A - A^T|| / ||A + A^T|| above which a level
+        # takes the Jacobi smoother
+        self._asymmetry : float          = 0.05
         # host threads of the sparse products of the set-up
         self._nthreads : int             = 8
 
@@ -63,6 +83,10 @@ class AMGPrecond(AbstractPrecond):
                 if attribute[1:] in config.keys():
                     setattr(self, attribute, config[attribute[1:]])
 
+        if self._smoother not in ('chebyshev', 'jacobi', 'auto'):
+            raise ValueError("AMGPrecond: smoother = {}: expected 'chebyshev', 'jacobi' or 'auto'".format(self._smoother))
+        # the smoother of the levels of the present matrix (see _choose_smoother)
+        self._jacobi : bool              = self._smoother == 'jacobi'
         self._levels : list              = []
         self._coarse_inverse : tf.Tensor = None
         self._sizes : list               = []
@@ -243,6 +267,7 @@ class AMGPrecond(AbstractPrecond):
         lvl['rho']       = self._spectral_radius(A, lvl['dinv_host'])
         lvl['dinv']      = tf.constant(lvl['dinv_host'][:, np.newaxis], dtype=self._dtype)
         lvl['A']         = self._to_device(A)
+        lvl['jacobi']    = self._jacobi
 
     def _coarse_matrix(self, A: sp.bsr_matrix, P: sp.bsr_matrix, R: sp.bsr_matrix) -> sp.bsr_matrix:
         """ Galerkin matrix R A P of the next level """
@@ -266,10 +291,20 @@ class AMGPrecond(AbstractPrecond):
         A = sp.csr_matrix((np.asarray(V, dtype=np.float64), (I, J)), shape=(msize, msize))
         return(A.tobsr((self._block_size, self._block_size)))
 
+    def _choose_smoother(self, A: sp.bsr_matrix):
+        """ with smoother 'auto', the one of all the levels from the asymmetry of the
+            matrix. The coarse matrices are less symmetric (their cell Peclet number is
+            larger): chosen level by level, the Jacobi smoother on the coarse levels of a
+            convection-diffusion matrix of asymmetry 0.03 took 15 GMRES iterations
+            instead of 11 """
+        if self._smoother == 'auto':
+            self._jacobi = bool(spla.norm(A - A.T) > self._asymmetry * spla.norm(A + A.T))
+
     def build_preconditioner(self, I: np.ndarray, J: np.ndarray, V: np.ndarray, msize: int):
         """ build_preconditioner(I,J,V,msize): builds the multigrid hierarchy
             from the matrix in sparse coo form """
         A = self._fine_matrix(I, J, V, msize)
+        self._choose_smoother(A)
         if self._near_nullspace is None:
             B = np.tile(np.eye(self._block_size), (msize // self._block_size, 1))
         else:
@@ -312,6 +347,7 @@ class AMGPrecond(AbstractPrecond):
             self.build_preconditioner(I, J, V, msize)
             return
         A = self._fine_matrix(I, J, V, msize)
+        self._choose_smoother(A)
         for lvl in self._levels:
             self._set_operator(lvl, A)
             if lvl['P'] is None:
@@ -323,8 +359,13 @@ class AMGPrecond(AbstractPrecond):
     def _smooth(self, lvl: dict, b: tf.Tensor, x: tf.Tensor = None) -> tf.Tensor:
         """ Chebyshev iteration for A x = b from x (None: from zero). It is a
             polynomial of D^-1 A: products only, unlike Gauss-Seidel, and a
-            symmetric operator, which CG requires.
+            symmetric operator, which CG requires. On a level of the Jacobi smoother
+            (see smoother), one damped Jacobi sweep instead.
         """
+        if lvl['jacobi']:
+            r = b if x is None else b - tf.raw_ops.SparseMatrixMatMul(a=lvl['A'], b=x)
+            d = lvl['dinv'] * r / lvl['rho']
+            return(d if x is None else x + d)
         upper  = 1.1 * lvl['rho']
         lower  = upper / self._eig_ratio
         centre = 0.5 * (upper + lower)

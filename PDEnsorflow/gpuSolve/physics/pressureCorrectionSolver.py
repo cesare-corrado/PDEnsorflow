@@ -122,7 +122,7 @@ class PressureCorrectionSolver(NavierStokesSolver):
         if self._preconditioner == 'jacobi':
             return(JacobiPrecond({'dtype': tf.float64}))
         if self._preconditioner == 'amg':
-            return(AMGPrecond({'dtype': tf.float64, 'block_size': self._spaces[0].ncomp()}))
+            return(AMGPrecond({'dtype': tf.float64, 'block_size': self._spaces[0].ncomp(), 'smoother': 'auto'}))
         if self._preconditioner == 'lu':
             return(LUPrecond())
         raise ValueError("PressureCorrectionSolver: preconditioner '{}', expected 'jacobi', 'amg' or 'lu'".format(self._preconditioner))
