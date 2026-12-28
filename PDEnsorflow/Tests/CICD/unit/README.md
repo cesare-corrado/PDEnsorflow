@@ -53,14 +53,16 @@ scratch. The Jacobi smoother on convection-diffusion matrices up to a mesh
 Peclet number of 5, where the Chebyshev one stalls GMRES, and the `'auto'`
 smoother, which takes the better of the two whatever the units of the matrix. LU: one GMRES
 iteration on non-symmetric and saddle-point matrices, and the factors of a
-nearby matrix reused.
+nearby matrix reused. After a failed build (a zero on the diagonal) an update fails with the
+same error (it inverted the fine matrix, dense).
 
 ### `test_nonlinear_assembly.py` &mdash; the nonlinear finite element core
 Quadrature rules on every monomial, shape functions, numbering of `FunctionSpace`,
 Jacobian against finite differences of the residual (two fields, boundary forms,
 imposed values), and orders of convergence to a manufactured solution in 1D, 2D and
 3D, order 1 and 2; `matrix()` keeps the indices of the pattern on the device and gives
-the same matrix. Meshes and problems shared with the next files are in
+the same matrix; a pattern whose set-up failed is built again (the next assembly failed).
+Meshes and problems shared with the next files are in
 `nonlinear_helpers.py`.
 
 ### `test_nonlinear_solvers.py` &mdash; `Newton` and `Broyden`
@@ -83,7 +85,9 @@ and a zero right-hand side of CG (5 iterations of its batched test) is not the r
 counts of CG, multiples of 5, are not a growth (4 and 6 iterations counted 5 and 10), its graph
 loop stops at `maxiter`, and it skips the preconditioner solve of ||M^-1 b|| when X0 is zero or
 `toll_rel` is 0, in both loops; a Jacobian with a part outside the pattern and `ConjGrad` gives a
-ValueError that names GMRES (an AttributeError before).
+ValueError that names GMRES (an AttributeError before). A zero right-hand side from a guess
+returns zero (it ran to maxiter as a failure), and the graph loop of CG without a preconditioner
+traces once.
 
 `set_reference_residual` makes the next solve stop at `toll_rel` times the given norm, once.
 

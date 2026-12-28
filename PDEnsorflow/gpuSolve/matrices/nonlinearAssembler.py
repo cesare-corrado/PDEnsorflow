@@ -99,6 +99,8 @@ class NonlinearAssembler:
         self._rows : np.ndarray      = None
         self._cols : np.ndarray      = None
         self._pattern : dict         = None
+        # the place of every element entry in the CSR values, made with the pattern
+        self._order : tf.Tensor      = None
         self._degree : int           = None
         # the integrals to add: the form on all the elements, then the boundary
         # forms, whose facets are grouped by their place in the element
@@ -254,6 +256,17 @@ class NonlinearAssembler:
     def __setup_pattern(self, blocks: list):
         """ for every block: the node pairs, and the one of every element entry;
             then the place of all the entries in one global CSR matrix """
+        try:
+            self.__build_pattern(blocks)
+        except BaseException as err:
+            # a pattern half built (an out-of-memory, an interruption) was never built
+            # again: the next assembly failed on what it lacked
+            self._pattern = None
+            print(f"Unexpected {err=}, {type(err)=}")
+            raise
+
+    def __build_pattern(self, blocks: list):
+        """ the pattern of __setup_pattern """
         self._pattern = {}
         rows, cols    = [], []
         start         = 0

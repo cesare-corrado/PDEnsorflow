@@ -313,3 +313,22 @@ def test_the_matrix_keeps_its_indices_on_the_device():
     np.testing.assert_array_equal(first.to_sparse_tensor().indices.numpy(), reference.indices.numpy())
     np.testing.assert_array_equal(first.to_sparse_tensor().values.numpy(), reference.values.numpy())
     np.testing.assert_array_equal(second.values.numpy(), 2.0 * reference.values.numpy())
+
+
+def test_a_pattern_that_failed_is_built_again(monkeypatch):
+    """An error while the pattern was built (an out-of-memory, an interruption) left it
+    half done, and the next assembly failed on what it lacked."""
+    import gpuSolve.matrices.nonlinearAssembler as assembler_module
+    space     = FunctionSpace(cube_mesh(2, 4), {'order': 1})
+    assembler = NonlinearAssembler([space], NonlinearDiffusion(), {'quad_degree': 3})
+    U         = tf.constant(0.1 * np.ones((assembler.size(), 1)))
+
+    def broken(*args, **kwargs):
+        raise MemoryError('out of memory')
+
+    monkeypatch.setattr(assembler_module.np, 'argsort', broken)
+    with pytest.raises(MemoryError):
+        assembler.jacobian_values(U)
+    monkeypatch.undo()
+    fresh     = NonlinearAssembler([space], NonlinearDiffusion(), {'quad_degree': 3})
+    np.testing.assert_array_equal(assembler.jacobian_values(U).numpy(), fresh.jacobian_values(U).numpy())

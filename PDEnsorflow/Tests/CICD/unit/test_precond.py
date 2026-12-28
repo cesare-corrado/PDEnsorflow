@@ -349,3 +349,19 @@ def test_amg_auto_smoother_follows_the_asymmetry(peclet):
     assert np.linalg.norm(b - A @ x) < 1.5e-8 * np.linalg.norm(b)
     assert its['auto'] == (its['jacobi'] if peclet > 1.0 else its['chebyshev'])
     assert its['auto'] == min(its['chebyshev'], its['jacobi'])
+
+
+def test_amg_after_a_failed_build_fails_again():
+    """A build that failed (a zero on the diagonal) kept the size of the matrix: the next
+    update took the fine matrix for the coarsest one and inverted it, dense."""
+    n = 20
+    T = sp.diags([-np.ones(n - 1), 2.0 * np.ones(n), -np.ones(n - 1)], [-1, 0, 1])
+    A = (sp.kron(sp.eye(n), T) + sp.kron(T, sp.eye(n))).tolil()
+    A[5, 5] = 0.0
+    A = A.tocoo()
+    A.eliminate_zeros()
+    P = AMGPrecond({'dtype': tf.float64, 'coarse_size': 50})
+    for build in (P.build_preconditioner, P.update_preconditioner):
+        with pytest.raises(ValueError, match='zero on the diagonal'):
+            build(A.row, A.col, A.data, n * n)
+        assert P.sizes() == []
