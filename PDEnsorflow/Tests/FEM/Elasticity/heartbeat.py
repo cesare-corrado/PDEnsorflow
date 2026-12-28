@@ -100,7 +100,8 @@ def heartbeat(case: str, dt: float, end: float, cells, config: dict = None, verb
     space  = FunctionSpace(mesh, {'order': 2})
     degree = solver.quad_degree()
     fibres, _, sheets = shape.directions(space.quadrature_points(degree), wall_depth(space, shape, degree))
-    solver.set_material(HolzapfelOgden({'fibres': fibres, 'sheets': sheets}))
+    # the smooth switch of the fibres with k = 100, as in the tables of the benchmark
+    solver.set_material(HolzapfelOgden({'fibres': fibres, 'sheets': sheets, 'switch': 100.0}))
     tension  = PrescribedTension(0.0, fibres.shape[0])
     solver.set_active_stress(ActiveStress(tension, {'fibres': fibres, 'scaling': 'constant'}))
     pressure = solver.add_pressure(shape.endocardium, 0.0)
