@@ -143,7 +143,9 @@ felt the pressure at the load of w); a step that fails after a change of the val
 rates and the equations of the last step (a residual of 0.62 before); with one
 flow of the circulation per Newton iteration (21 calls before, 12 now, the same volumes to
 1e-13: two runs of the same code differ by one unit in the last place in some processes, from
-the threaded CPU kernels of TensorFlow). Loaded by
+the threaded CPU kernels of TensorFlow); an error after the circulation took the step keeps the
+last one (a free residual of 1.34 before); the cavity keeps its geometry for the three shapes
+of the displacement its callers give (34 computations, 18 now). Loaded by
 `solve` first, the chamber takes the volume of the cavity at the first step and the blood
 of the model gains the inflation.
 With AMG and `adaptive_toll`, the isovolumic contraction gives the same pressures (1e-6)
@@ -195,7 +197,10 @@ new mesh drops the displacement, the load and the rest of the springs of the old
 `solve` sees a tension changed since the last step (a tip 0.26 where it is 0.70) and, with no
 Newton iteration, its reaction is the static one; the reaction of a step keeps its
 `PrescribedTension` after a `set_tension` (4.47 away before); an error in a step gives back the
-last one (the tension stayed 2 ms ahead of the solid).
+last one (the tension stayed 2 ms ahead of the solid), also an interruption (Ctrl-C); with
+Bossak or without inertia a failed step after a `set_tension` keeps the reaction of the last
+step (a free residual of 3.0 before); an error in a solve in steps of the load gives back the
+loads.
 Damping of Rayleigh: the mass damping in the Jacobian, the stiffness of the volume against
 differences, a free flight slowed as the scalar ODE with the same scheme (a translation is
 not damped by the stiffness term), and the relaxation with the time constant

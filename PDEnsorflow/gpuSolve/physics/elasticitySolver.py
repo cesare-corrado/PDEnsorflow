@@ -492,6 +492,19 @@ class ElasticitySolver(NonlinearPhysics):
         solver = self._NonlinearSolver
         step   = float(np.copysign(min(abs(self._load_step), abs(load - self._load)), load - self._load))
         again  = self._load == load
+        try:
+            return(self._find_steps(load, time, step, again))
+        except BaseException as err:
+            # the loads stayed at the target of the attempt, and a reference residual
+            # set for it would be used by the next solve
+            self._set_load(self._load)
+            solver.set_reference_residual(None)
+            print(f"Unexpected {err=}, {type(err)=}")
+            raise
+
+    def _find_steps(self, load: float, time: float, step: float, again: bool) -> bool:
+        """ the steps of the load of _find """
+        solver = self._NonlinearSolver
         while again or self._load != load:
             again  = False
             target = self._load + step
@@ -529,9 +542,10 @@ class ElasticitySolver(NonlinearPhysics):
         kept = self._step_state()
         try:
             return(self._advance(dt, calcium, load))
-        except Exception as err:
+        except BaseException as err:
             # an error in a step (a singular factor, a circulation that cannot be
-            # integrated) left it half done: the tension one step ahead of the solid
+            # integrated) or an interruption (KeyboardInterrupt) left it half done: the
+            # tension one step ahead of the solid
             self._set_step_state(kept)
             print(f"Unexpected {err=}, {type(err)=}")
             raise
@@ -539,7 +553,11 @@ class ElasticitySolver(NonlinearPhysics):
     def _step_state(self) -> tuple:
         """ what a step changes, for _set_step_state """
         tension     = None if self._Active is None else (self._Active.Tension().state(), self._Active.interpolation())
-        circulation = None if self._Circulation is None or self._Border is None else (self._Circulation.state(), self._Border.values())
+        # the pressures of w of the last step and the state that the circulation follows
+        # change once the circulation took the step: an error after it (settle) gave a
+        # free residual of 1.34
+        circulation = None if self._Circulation is None or self._Border is None else (
+            self._Circulation.state(), self._Border.values(), self._Border.last_w(), self._circulation_U)
         return((self._U, self._load, self._time, self._rates, self._solved, self._solved_tension, self._settled,
                 self._tension_start, self._last_step, self._Scheme.state(), tension, circulation))
 
@@ -555,6 +573,11 @@ class ElasticitySolver(NonlinearPhysics):
         if circulation is not None:
             self._Circulation.set_state(circulation[0])
             self._Border.set_values(circulation[1])
+            if circulation[2] is None:
+                self._Border.forget()
+            else:
+                self._Border.commit(circulation[2])
+            self._circulation_U = circulation[3]
         if tension is not None:
             self._Active.Tension().set_state(tension[0])
             self._Active.set_interpolation_state(tension[1])
@@ -601,9 +624,11 @@ class ElasticitySolver(NonlinearPhysics):
             self._Active.set_interpolation(af, *start)
         self._Assembler.update_element_data()
         done    = self._advance_solid(dt, load)
+        # the tension of the equations solved (that of w, before settle), for reaction():
+        # without it a set_tension then a failed step changed the reaction of the last
+        # step with Bossak or without inertia (a free residual of 3.0)
+        solved  = (tension.state(), start if between else None, af if between else 0.0)
         if between:
-            # the tension of w, before settle, for reaction()
-            solved  = (tension.state(), start, af)
             # alpha = 0 gives the tension of the end of the step, for solve
             self._Active.set_interpolation(0.0, *start)
         if not done:
@@ -619,7 +644,7 @@ class ElasticitySolver(NonlinearPhysics):
         self._last_step = begin
         if between:
             self._tension_start  = self._tension_now()
-            self._solved_tension = solved
+        self._solved_tension = solved
         return(True)
 
     def _step_beginning(self, dt: float) -> tuple:
@@ -762,9 +787,10 @@ class ElasticitySolver(NonlinearPhysics):
             now              = tension.state()
             state, start, af = self._solved_tension
             tension.set_state(state)
-            # the af of the step: alpha_f() is that of the next one, 1/3 instead of 0 after
-            # a first step of implicit Euler (a free residual of 1.6e-2)
-            self._Active.set_interpolation(af, *start)
+            if start is not None:
+                # the af of the step: alpha_f() is that of the next one, 1/3 instead of 0
+                # after a first step of implicit Euler (a free residual of 1.6e-2)
+                self._Active.set_interpolation(af, *start)
             self._Assembler.update_element_data()
         try:
             return(self._Assembler.reactions(w))
@@ -775,7 +801,8 @@ class ElasticitySolver(NonlinearPhysics):
                 self._Border.set_values(cavity)
             if self._solved_tension is not None:
                 tension.set_state(now)
-                self._Active.set_interpolation(0.0, *start)
+                if start is not None:
+                    self._Active.set_interpolation(0.0, *start)
                 self._Assembler.update_element_data()
 
     def _advance_alone(self, dt: float, load: float) -> bool:

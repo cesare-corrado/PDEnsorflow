@@ -597,14 +597,40 @@ def test_the_reaction_of_a_step_keeps_its_prescribed_tension():
     np.testing.assert_allclose(solver.reaction(clamp), reaction, rtol=0.0, atol=1.0e-11)
 
 
-def test_an_error_in_a_step_gives_back_the_last_one():
+@pytest.mark.parametrize('error', [FloatingPointError, KeyboardInterrupt])
+def test_an_error_in_a_step_gives_back_the_last_one(error):
     """An error in a step left it half done: the tension 2 ms ahead of the solid for the
-    rest of the run, the interpolation of w in place."""
+    rest of the run, the interpolation of w in place. An interruption (Ctrl-C) too."""
     from gpuSolve.physics.mechanics import TanhTension
     solver, tension = _tensed_beam(lambda nelem: TanhTension(nelem, {'Tpeak': 5.0, 'tau_c0': 10.0, 't_emd': 0.0, 'tau_r': 50.0, 't_dur': 200.0}))
     for _ in range(2):
         assert solver.advance(2.0, load=1.0)
     U, rates        = solver.U(), solver._rates
+
+    def broken(*args, **kwargs):
+        raise error()
+
+    find, solver._find = solver._find, broken
+    with pytest.raises(error):
+        solver.advance(2.0, load=1.0)
+    solver._find    = find
+    assert tension.time() == solver.time() == 4.0 and solver.U() is U and solver._rates == rates
+    assert solver._Active.interpolation()[0][0, 0] == 0.0
+    assert solver.advance(2.0, load=1.0) and tension.time() == solver.time() == 6.0
+
+
+@pytest.mark.parametrize('rho', [1.0, 0.0])
+def test_a_failed_step_after_a_new_tension_keeps_the_reaction(rho):
+    """With Bossak, or without inertia, the reaction of a step was evaluated with the
+    tension of now: a set_tension, then a step that failed (it gives back the tension,
+    and the assembler sees it), and the last step had a free residual of 3.0."""
+    from gpuSolve.physics.mechanics import PrescribedTension
+    clamp           = lambda x: x[:, 0] < 1.0e-9
+    solver, tension = _tensed_beam(lambda nelem: PrescribedTension(1.0, nelem), 'bossak', rho=rho)
+    for _ in range(2):
+        assert solver.advance(2.0, load=1.0)
+    reaction        = solver.reaction(clamp)
+    tension.set_tension(10.0)
 
     def broken(*args, **kwargs):
         raise FloatingPointError('a singular factor')
@@ -613,6 +639,34 @@ def test_an_error_in_a_step_gives_back_the_last_one():
     with pytest.raises(FloatingPointError):
         solver.advance(2.0, load=1.0)
     solver._find    = find
-    assert tension.time() == solver.time() == 4.0 and solver.U() is U and solver._rates == rates
-    assert solver._Active.interpolation()[0][0, 0] == 0.0
-    assert solver.advance(2.0, load=1.0) and tension.time() == solver.time() == 6.0
+    np.testing.assert_allclose(solver.reaction(clamp), reaction, rtol=0.0, atol=1.0e-11)
+    free            = solver.Assembler().free_mask().numpy()[:, 0]
+    assert np.abs(solver._solved_residual().numpy()[:, 0] * free).max() < 1.0e-10
+
+
+def test_an_error_in_a_solve_gives_back_the_loads():
+    """An error in a solve in steps of the load left the loads at the target of the
+    attempt, the load factor at the last one found."""
+    solver = ElasticitySolver({'kappa': 50.0, 'mixed': False, 'order': 1, 'preconditioner': 'lu', 'load_step': 0.25})
+    solver.set_mesh(box_mesh((4, 1, 1), (4.0, 1.0, 1.0)))
+    from gpuSolve.physics.mechanics import NeoHooke
+    solver.set_material(NeoHooke({'mu': 5.0}))
+    solver.impose(lambda x: x[:, 0] < 1.0e-9)
+    solver.add_pressure(lambda x: x[:, 0] > 4.0 - 1.0e-9, 1.0)
+    solver.finalize_for_run()
+    solve   = solver.NonlinearSolver().solve
+    count   = []
+
+    def failing(U):
+        count.append(1)
+        if len(count) == 2:
+            raise FloatingPointError('a singular factor')
+        return(solve(U))
+
+    solver.NonlinearSolver().solve = failing
+    with pytest.raises(FloatingPointError):
+        solver.solve(1.0)
+    solver.NonlinearSolver().solve = solve
+    print('load factor after the error', solver.load())
+    R = solver.Assembler().residual(solver.U()).numpy()[:, 0] * solver.Assembler().free_mask().numpy()[:, 0]
+    assert 0.0 < solver.load() < 1.0 and np.abs(R).max() < 1.0e-8
