@@ -20,6 +20,7 @@ from gpuSolve.matrices.scalarForm import ScalarForm
 from gpuSolve.nonlinearsolvers import Newton
 from gpuSolve.physics.fluids import DynamicPressure, MomentumForm, NavierStokesForm, SlipMomentum, SlipWall
 from gpuSolve.physics.navierStokesSolver import NavierStokesSolver
+from gpuSolve.entities.triangulation import Triangulation
 
 
 class PressureCorrectionSolver(NavierStokesSolver):
@@ -102,13 +103,20 @@ class PressureCorrectionSolver(NavierStokesSolver):
             # the correction is grad(phi)/(rho a0) and the Poisson problem has rho a0 div u:
             # without density every step failed, with no reason given
             raise ValueError('PressureCorrectionSolver: rho = {} must be positive; use NavierStokesSolver for a flow without inertia'.format(self._rho))
-        # the state that a new set-up keeps (the same sizes): its history too. A second
-        # finalize_for_run (impose, add_slip_wall) dropped it, and the next step took the
-        # velocities that are not projected, a flow 3e-2 away
-        kept = (self._U, self._psi, self._projected, self._applied)
         super().finalize_for_run()
+
+    def set_mesh(self, mesh: Triangulation):
+        """ set_mesh(mesh): as in NavierStokesSolver; the history of the steps goes too
+            (with a mesh of as many unknowns it was kept, and a step was 60% away) """
+        super().set_mesh(mesh)
+        self._psi, self._projected, self._applied = [], [], None
+
+    def _finish_set_up(self, kept: tf.Tensor):
+        """ the matrices and the solvers of the projection; the history of the steps is
+            kept with the state kept (a second finalize_for_run, e.g. an impose or a slip
+            wall, dropped it: the next step took the velocities that are not projected, a
+            flow 3e-2 away) """
         try:
-            self._ready_for_run = False
             self._NonlinearSolver = None
             velocity, pressure  = self._spaces
             self._Velocity      = NonlinearAssembler([velocity], MomentumForm(self._Form), {
@@ -129,17 +137,15 @@ class PressureCorrectionSolver(NavierStokesSolver):
             self._build_velocity_mass()
             # and of the sizes of the spaces: a set-up that failed after a new mesh kept a
             # history of the old one (incompatible shapes in the next step)
-            sizes = all(psi.shape[0] == pressure.size() for psi in kept[1]) and all(w.shape[0] == velocity.size() for w in kept[2])
-            if kept[0] is not None and self._U is kept[0] and sizes:
-                self._psi, self._projected, self._applied = kept[1], kept[2], kept[3]
-            else:
+            sizes = (all(psi.shape[0] == pressure.size() for psi in self._psi) and all(w.shape[0] == velocity.size() for w in self._projected)
+                     and (self._applied is None or self._applied.shape[0] == pressure.size()))
+            if kept is None or self._U is not kept or not sizes:
                 self._psi, self._projected, self._applied = [], [], None
             # without viscosity the rotational term is zero, and the two forms are one
             if not self._rotational and self._mu > 0.0 and self._open_nodes.shape[0] > 0:
                 print('WARNING: PressureCorrectionSolver with rotational False and an open boundary: the '
                       'pressure there keeps its first value (where it is given, without the viscous part '
                       'of the normal stress), and the flow is not the one of NavierStokesSolver')
-            self._ready_for_run = True
         except Exception as err:
             print(f"Unexpected {err=}, {type(err)=}")
             raise
@@ -353,7 +359,9 @@ class PressureCorrectionSolver(NavierStokesSolver):
         """ the factor of div u in the rotational term: the part of the viscous force that is
             a gradient of div u. With the stress mu grad u it is mu (mu laplacian u =
             -mu curl curl u + mu grad div u); with 2 mu eps(u) it is 2 mu (div 2 mu eps(u) =
-            -mu curl curl u + 2 mu grad div u), and the grad-div term adds rho graddiv """
+            -mu curl curl u + 2 mu grad div u), and the grad-div term adds rho graddiv. The
+            eddy viscosity of a Smagorinsky model (cs > 0) is not in it: its part of the
+            correction is left out, small as nu_t goes down as h^2 """
         return((2.0 if self._Form.symmetric_stress() else 1.0) * self._mu + self._rho * self._graddiv)
 
     def iterations(self) -> tuple:

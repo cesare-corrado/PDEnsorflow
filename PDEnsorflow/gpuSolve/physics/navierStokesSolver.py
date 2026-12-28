@@ -75,14 +75,22 @@ class NavierStokesSolver(NonlinearPhysics):
         self._pinned : np.ndarray     = None
         self._time : float            = 0.0
         self._Uold : tf.Tensor        = None
+        # set by set_mesh until a set-up succeeds: the flow and the equations of the
+        # old mesh are not kept
+        self._new_mesh : bool         = True
+        # the equations of the last step (_equations), saved by the first try of a set-up
+        # and kept until one succeeds (a failed one left a new form at time 0)
+        self._kept_equations : tuple  = None
 
     def set_mesh(self, mesh: Triangulation):
         """ set_mesh(mesh) assigns the mesh; the flow starts again at rest, at the time it
             had: the state of the old mesh is dropped with it, also for a mesh with as many
             unknowns (it was kept, and read on the new nodes) """
         super().set_mesh(mesh)
-        self._U    = None
-        self._Uold = None
+        self._U              = None
+        self._Uold           = None
+        self._new_mesh       = True
+        self._kept_equations = None
 
     def impose(self, select, value=0.0, components=None):
         """ impose(select,value,components) imposes the velocity, see
@@ -153,18 +161,33 @@ class NavierStokesSolver(NonlinearPhysics):
 
     def finalize_for_run(self):
         """ finalize_for_run() builds the spaces, the matrices and the solvers: see
-            NonlinearPhysics. A new mesh (set_mesh) starts at rest, at the time it had;
-            otherwise the flow and the equations of the last step are kept """
-        kept      = self._U
-        equations = None if self._Form is None or self._Assembler is None else self._equations()
+            NonlinearPhysics. A new mesh (set_mesh) starts at rest, at the time it had
+            (also with a set_U); otherwise the flow and the equations of the last step are
+            kept, also after a set-up that failed """
+        kept = self._U
+        if not self._new_mesh and self._kept_equations is None and self._Form is not None and self._Assembler is not None:
+            self._kept_equations = self._equations()
         super().finalize_for_run()
+        self._ready_for_run = False
+        self._finish_set_up(kept)
         if self._U is not kept:
             # the old state of the other mesh made the next step fail (incompatible shapes)
             self._Uold = None
-        elif equations is not None:
+        if self._new_mesh or self._U is not kept or self._kept_equations is None:
+            # the equations of a start at rest at the present time (the new form has time 0)
+            self._set_time(self._time)
+        else:
             # the new form and assembler start at time 0, with no old states: reaction()
             # moved by 3.9% after a second set-up (an impose, a slip wall)
-            self._set_equations(equations)
+            self._set_equations(self._kept_equations)
+        self._new_mesh       = False
+        self._kept_equations = None
+        self._ready_for_run  = True
+
+    def _finish_set_up(self, kept: tf.Tensor):
+        """ the rest of the set-up of a derived solver, before the equations are given
+            back; kept is the state before it """
+        pass
 
     def _complete_conditions(self, fixed: np.ndarray) -> np.ndarray:
         self._open_nodes = np.unique(self._find_open_facets(fixed))
@@ -176,6 +199,9 @@ class NavierStokesSolver(NonlinearPhysics):
         return(np.union1d(fixed, self._spaces[0].size() + self._pinned))
 
     def _new_preconditioner(self, fixed: np.ndarray) -> AbstractPrecond:
+        if self._preconditioner not in ('direct', 'lu', 'amg'):
+            # any other name became AMG with no word
+            raise ValueError("NavierStokesSolver: preconditioner '{}', expected 'direct', 'lu' or 'amg'".format(self._preconditioner))
         if self._preconditioner == 'direct':
             return(LUPrecond({'symmetric_pattern': True}))
         velocity, pressure = self._spaces
@@ -194,6 +220,11 @@ class NavierStokesSolver(NonlinearPhysics):
         self._U    = tf.constant(U)
         self._Uold = None
         self._time = time
+        # the equations of a start at rest at that time: reaction() had those of the last
+        # step, and the data of its time
+        self._Form.set_time_scheme(1.0, 0)
+        self._Assembler.set_old_states([])
+        self._set_time(time)
 
     def _with_imposed(self, U: tf.Tensor, time: float) -> tf.Tensor:
         dofs, values  = self._imposed_values(time, 1.0)
@@ -277,6 +308,9 @@ class NavierStokesSolver(NonlinearPhysics):
             for form in self._SlipForms:
                 form.set_scale(1.0)
             self._NonlinearSolver.set_precond_growth(growth)
+            # the preconditioner of the steady problem (no time term, a larger mu) took the
+            # first step to the iteration limit: 640 GMRES iterations, 40 with a new one
+            self._NonlinearSolver.reset_preconditioner()
 
     def _continuation(self) -> bool:
         """ the steady flow at viscosity mu, through larger ones when needed """

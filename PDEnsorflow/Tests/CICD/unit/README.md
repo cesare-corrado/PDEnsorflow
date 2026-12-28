@@ -225,7 +225,8 @@ penalty; the penalty of the advice of `SlipWall`, 15 c mu/h, keeps the viscous b
 channel positive (its smallest eigenvalue), 3 c mu/h does not. An error in the continuation of
 `solve_steady` gives back the viscosity (the raised one stayed in the form), and the continuation
 scales the slip penalty with mu; a steady solve that fails keeps the present state (the flow of a
-larger viscosity stayed, 1.09 away).
+larger viscosity stayed, 1.09 away). The first step after a steady flow sets its preconditioner up
+anew (640 GMRES iterations with the steady one, 40), and an unknown preconditioner is refused.
 
 ### `test_pressure_boundary.py` &mdash; `PressureBoundary`, `DynamicPressure`, `impose_pressure`
 With both flow solvers: the tangents against finite differences, the start of a
@@ -245,7 +246,10 @@ correction refuses rho = 0 (each step failed with no reason). A second `finalize
 the flow, the equations of the last step (`reaction()` moved by 3.9%) and the history of the
 pressure correction (the next step was 3e-2 away); a new mesh starts at rest, also one with as
 many unknowns, and a set-up that fails after it does not keep the old history (the next step
-failed).
+failed). A set-up that fails and is tried again keeps the equations of the last step (4.2% away
+before); a new mesh of as many unknowns with `set_U` takes neither the equations nor the history
+of the old one (a step 60% away); a new initial condition has the equations of a start at rest at
+its time.
 A channel driven by given pressures, static and total, with the symmetric stress reaches
 the steady flow of the monolithic solver, and a restart from that flow stays on it. The
 rotational term of the symmetric stress is 2 mu div u (a rising pressure drop, against the
