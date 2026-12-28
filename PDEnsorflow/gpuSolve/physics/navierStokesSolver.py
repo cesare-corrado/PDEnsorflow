@@ -100,12 +100,19 @@ class NavierStokesSolver(NonlinearPhysics):
     def impose(self, select, value=0.0, components=None):
         """ impose(select,value,components) imposes the velocity, see
             NonlinearPhysics.impose; select None is the whole boundary """
+        if callable(select):
+            self._check_selection(select)
         super().impose((lambda x: np.ones(x.shape[0], dtype=bool)) if select is None else select, value, components)
 
     def set_U(self, U: tf.Tensor):
         """ set_U(U) assigns the state, velocity and pressure: the next step starts from
             it with no history, as after set_initial_condition at the present time (BDF2
             took the old velocity of the run with it: a step 118% away) """
+        size = int(tf.size(tf.convert_to_tensor(U)))
+        if self._Assembler is not None and self._spaces is not None and self._spaces[0].Domain() is self._Domain \
+                and size != self._Assembler.size():
+            # before a set-up a wrong size became zeros, after one it failed in the next step
+            raise ValueError('NavierStokesSolver: set_U with {} values for {} unknowns'.format(size, self._Assembler.size()))
         super().set_U(U)
         self._Uold = None
         if self._ready_for_run:
@@ -124,10 +131,17 @@ class NavierStokesSolver(NonlinearPhysics):
 
     def _check_selection(self, select):
         """ refuses a selection that takes no boundary facet of the present mesh: kept,
-            it made every later set-up fail, and nothing could remove it """
+            it made every later set-up fail, and nothing could remove it. Before a set-up,
+            and after a new mesh, the facets are those of a space of order 1 of the mesh
+            (the same facets and centres) """
+        if self._Domain is None:
+            return
         if self._spaces is not None and len(self._spaces) > 0 and self._spaces[0].Domain() is self._Domain:
-            if self._spaces[0].facet_nodes(select).shape[0] == 0:
-                raise ValueError('NavierStokesSolver: the selection takes no boundary facet')
+            space = self._spaces[0]
+        else:
+            space = FunctionSpace(self._Domain, {'order': 1})
+        if space.facet_nodes(select).shape[0] == 0:
+            raise ValueError('NavierStokesSolver: the selection takes no boundary facet')
 
     def add_slip_wall(self, select, penalty: float):
         """ add_slip_wall(select,penalty) adds a wall without friction, see SlipWall """
@@ -203,6 +217,11 @@ class NavierStokesSolver(NonlinearPhysics):
             self._kept_equations = self._equations()
         super().finalize_for_run()
         self._ready_for_run = False
+        if self._given_state and kept is not None and self._U is not kept:
+            # a state of the wrong size, given before the set-up, became zeros with no word
+            self._U = kept
+            raise ValueError('NavierStokesSolver: set_U gave {} values for {} unknowns'.format(
+                int(tf.size(kept)), self._Assembler.size()))
         self._finish_set_up(kept)
         if self._U is not kept:
             # the old state of the other mesh made the next step fail (incompatible shapes)
