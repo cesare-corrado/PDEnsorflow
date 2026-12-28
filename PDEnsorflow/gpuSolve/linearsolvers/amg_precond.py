@@ -386,6 +386,17 @@ class AMGPrecond(AbstractPrecond):
         if len(self._sizes) == 0 or self._sizes[0] != msize:
             self.build_preconditioner(I, J, V, msize)
             return
+        try:
+            self._update(I, J, V, msize)
+        except BaseException as err:
+            # levels of the new matrix above the error and of the old one below it gave a
+            # V-cycle of neither (0.18 away from the old one): none is left
+            self._levels, self._sizes, self._nnz, self._coarse_inverse = [], [], [], None
+            print(f"Unexpected {err=}, {type(err)=}")
+            raise
+
+    def _update(self, I: np.ndarray, J: np.ndarray, V: np.ndarray, msize: int):
+        """ the new operators of update_preconditioner """
         A = self._fine_matrix(I, J, V, msize)
         self._choose_smoother(A)
         for lvl in self._levels:

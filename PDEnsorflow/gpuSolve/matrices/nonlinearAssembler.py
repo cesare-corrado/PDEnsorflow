@@ -308,6 +308,13 @@ class NonlinearAssembler:
         self._indices = np.stack([self._rows, self._cols], axis=1).astype(np.int64)
         self._device_indices = None
         self.__setup_fixed_entries()
+        if self._pattern is None:
+            # a fixed unknown with no diagonal entry even after __missing_diagonals: a node
+            # in no element (the assembly failed later on the missing pattern)
+            fixed = np.zeros(self.size(), dtype=bool)
+            fixed[self._fixed] = True
+            fixed[self._rows[self._rows == self._cols]] = False
+            raise ValueError('NonlinearAssembler: the fixed unknowns {} are in no element'.format(np.flatnonzero(fixed)[:10].tolist()))
 
     def __missing_diagonals(self, blocks: list) -> list:
         """ the fields with a fixed unknown and no block on the diagonal, such as

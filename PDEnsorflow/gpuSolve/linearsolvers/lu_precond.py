@@ -53,6 +53,8 @@ class LUPrecond(AbstractPrecond):
         """ build_preconditioner(I,J,V,msize): factorises the matrix in sparse coo
             form; raises RuntimeError when it is singular """
         A = sp.csc_matrix((np.asarray(V, dtype=np.float64), (I, J)), shape=(msize, msize))
+        # a singular matrix raises: the factors of the last one stayed and solved with it
+        self._factors = None
         if self._symmetric_pattern:
             self._factors = spla.splu(A, permc_spec='MMD_AT_PLUS_A', diag_pivot_thresh=self._pivot,
                                       options={'SymmetricMode': True})
@@ -72,4 +74,6 @@ class LUPrecond(AbstractPrecond):
         return(tf.cast(tf.ensure_shape(z, residual.shape), residual.dtype))
 
     def _solve_host(self, residual: np.ndarray) -> np.ndarray:
+        if self._factors is None:
+            raise RuntimeError('LUPrecond: no factors (the last build failed, or none was made)')
         return(self._factors.solve(np.asarray(residual, dtype=np.float64)))
