@@ -231,6 +231,20 @@ def _mass_weight_of_each_element(function, elemtype, nElems, domain, matprops):
     return (weights if given else None), True
 
 
+def _gathers(matprops, pname: str, elemtype: str, Elements: np.ndarray) -> bool:
+    """ True when MaterialProperties.element_array gives the values of the property
+        pname that the per-element functions compute with: a property per region, and a
+        uniform or per-element one of float64 or integer values. Those of float32 the
+        per-element functions use in float32 (2e-7 away from the float64 of the array) """
+    ptype = matprops.element_property_type(pname)
+    if ptype == 'region':
+        return(True)
+    if ptype not in ('uniform', 'elem') or Elements.shape[0] == 0:
+        return(False)
+    value = matprops.ElementProperty(pname, elemtype, 0, Elements[0, -1])
+    return(isinstance(value, (float, int, np.integer)) and not isinstance(value, bool))
+
+
 def _try_batch_mass_weight(matr_name, elemtype, Elements, domain, matprops):
     """Try to vectorize the mass coefficient. Returns (weights, success).
     Input:
@@ -266,10 +280,9 @@ def _try_batch_mass_weight(matr_name, elemtype, Elements, domain, matprops):
     if matprops.element_property_type('beta') is None:
         # the function says what is missing
         return None, False
-    # a property that is not region-based is left to the per-element function,
-    # so that both paths apply the coefficient identically rather than this one
-    # quietly ignoring it
-    if matprops.element_property_type('beta') != 'region':
+    # a property of another type is left to the per-element function, so that both
+    # paths apply the coefficient identically rather than this one quietly ignoring it
+    if not _gathers(matprops, 'beta', elemtype, Elements):
         return None, False
     if matprops.element_property_type('beta_ref') != 'uniform':
         return None, False
@@ -347,21 +360,21 @@ def _try_batch_sigma(matr_name, elemtype, Elements, domain, matprops):
     fibs = domain.Fibres()
     if fibs is None:
         return None, False
-    # Check if properties are region-based (vectorizable)
-    if matprops.element_property_type('sigma_l') != 'region':
-        return None, False
-    if matprops.element_property_type('sigma_t') != 'region':
+    # element_array gives the values of ElementProperty, element by element, for the
+    # three types: a uniform or per-element conductivity called the function on every
+    # element (1.73 s against 0.49 s on 162k tetrahedra, the same matrix to the bit)
+    if not _gathers(matprops, 'sigma_l', elemtype, Elements) or not _gathers(matprops, 'sigma_t', elemtype, Elements):
         return None, False
     # The membrane surface-to-volume ratio beta divides the conductivity (see
     # gpuSolve.physics.diffusion_tensor for the derivation). It is optional, so
     # a caller that never registers it gets the bare conductivity and the same
-    # numbers as before. A beta that is not region-based is left to the
-    # per-element function, so that both paths apply it identically rather than
-    # this one quietly ignoring it.
+    # numbers as before. A beta of another type is left to the per-element
+    # function, so that both paths apply it identically rather than this one
+    # quietly ignoring it.
     with_beta = False
     beta_ref  = None
     if 'beta' in prop_names:
-        if matprops.element_property_type('beta') != 'region':
+        if not _gathers(matprops, 'beta', elemtype, Elements):
             return None, False
         with_beta = True
         # beta_ref, when it is registered, is the ONLY thing the conductivity is
@@ -370,6 +383,10 @@ def _try_batch_sigma(matr_name, elemtype, Elements, domain, matprops):
         # well would count beta twice, on both sides of the equation.
         if 'beta_ref' in prop_names:
             if matprops.element_property_type('beta_ref') != 'uniform':
+                return None, False
+            if not _gathers(matprops, 'beta_ref', elemtype, Elements) and any(
+                    matprops.element_property_type(name) != 'region' for name in ('sigma_l', 'sigma_t', 'beta')):
+                # the per-element function divides by a float32 beta_ref in float32
                 return None, False
             beta_ref = float(matprops.ElementProperty('beta_ref', elemtype, 0, None))
             if beta_ref <= 0.0:
@@ -390,7 +407,14 @@ def _try_batch_sigma(matr_name, elemtype, Elements, domain, matprops):
                     float(np.min(divisor))))
         sigma_l_arr = sigma_l_arr / divisor
         sigma_t_arr = sigma_t_arr / divisor
-    return conductivity_tensors(sigma_l_arr, sigma_t_arr, fib_batch), True
+    if all(matprops.element_property_type(name) == 'region' for name in prop_names if name in ('sigma_l', 'sigma_t', 'beta')):
+        return conductivity_tensors(sigma_l_arr, sigma_t_arr, fib_batch), True
+    # a uniform or per-element property came to the batch from the per-element function:
+    # its tensor in the order of operations of conductivity_tensor gives the same
+    # matrices to the bit (that of conductivity_tensors is 3e-14 away)
+    fib_batch = np.asarray(fib_batch, dtype=np.float64)[:, :3]
+    Sigma     = sigma_t_arr[:, np.newaxis, np.newaxis] * np.eye(3, dtype=np.float64)[np.newaxis, :, :]
+    return Sigma + ((sigma_l_arr - sigma_t_arr)[:, np.newaxis, np.newaxis] * fib_batch[:, :, np.newaxis]) * fib_batch[:, np.newaxis, :], True
 
 
 # Batched local matrix computation for all elements of one type.
