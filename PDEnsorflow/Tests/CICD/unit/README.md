@@ -127,7 +127,9 @@ orifices leak through their whole area, whatever it is.
 The Windkessel against an ODE solver (second order), its flow derivative against
 differences and its valves; the filling of a ventricle from the atrium towards the static
 inflation, the volume gained equal to the integral of the inflow; an isovolumic
-contraction with both time schemes, the volume constant to 1e-9; the small ventricle as the
+contraction with both time schemes, the volume constant to 1e-9, and with the mid-point rule
+without oscillation of the pressure (1.198 -0.275 1.832 0.336 ... before, and a valve opened),
+its reaction that of the equations of the step; the small ventricle as the
 left ventricle of `CircAdapt`, its volume that of the chamber of the model to 1e-8. Loaded by
 `solve` first, the chamber takes the volume of the cavity at the first step and the blood
 of the model gains the inflation.
@@ -171,7 +173,9 @@ of second order; only the displacement with rho_inf = 1); a block on a viscoelas
 against the ODE; free flight; a failed step changes nothing; the acceleration of the
 mid-point rule is the one of the equation at the middle of the step, of second order; the
 reactions after a step are those of the equations it solved (both schemes, with and without
-the damping of the stiffness).
+the damping of the stiffness, with an active tension that rises: with that of the end of the
+step the free residual was 0.17 to 0.25), also after a failed step; a new mesh drops the
+displacement, the load and the rest of the springs of the old one (finalize_for_run failed).
 Damping of Rayleigh: the mass damping in the Jacobian, the stiffness of the volume against
 differences, a free flight slowed as the scalar ODE with the same scheme (a translation is
 not damped by the stiffness term), and the relaxation with the time constant

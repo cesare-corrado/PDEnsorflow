@@ -214,13 +214,16 @@ def test_a_failed_step_changes_nothing(method):
     solver.impose(_bottom)
     load   = solver.add_pressure(lambda x: x[:, 1] > 1.0 - 1.0e-9, 0.5)
     assert solver.advance(0.1, load=1.0) and solver.advance(0.1)
-    state  = (solver.U().numpy(), solver.velocity(), solver.time())
+    state  = (solver.U().numpy(), solver.velocity(), solver.time(), solver.reaction(_bottom))
     load.set_pressure(1.0e7)
     assert not solver.advance(0.1)
     load.set_pressure(0.5)
     np.testing.assert_array_equal(solver.U().numpy(), state[0])
     np.testing.assert_array_equal(solver.velocity(), state[1])
     assert solver.time() == state[2] and solver.load() == 1.0
+    # the equations of the last step stay those of reaction(): with the rates of the
+    # failed step it changed (a free residual of 0.04)
+    np.testing.assert_allclose(solver.reaction(_bottom), state[3], rtol=1.0e-9, atol=1.0e-12)
     assert solver.advance(0.1)
 
 
@@ -409,25 +412,36 @@ def test_acceleration_of_the_mid_point_rule():
     assert error[0] < 1.0e-3 and np.log2(error[0] / error[1]) > 1.9
 
 
-@pytest.mark.parametrize('scheme,rho_inf,damping', [('bossak', 0.5, 0.0), ('generalized_alpha', 0.5, 0.0),
-                                                    ('generalized_alpha', 1.0, 0.0), ('bossak', 0.5, 0.5)])
-def test_reactions_are_those_of_the_equations_of_the_step(scheme, rho_inf, damping):
+@pytest.mark.parametrize('scheme,rho_inf,damping,active', [('bossak', 0.5, 0.0, False), ('generalized_alpha', 0.5, 0.0, False),
+                                                           ('generalized_alpha', 1.0, 0.0, False), ('bossak', 0.5, 0.5, False),
+                                                           ('generalized_alpha', 0.5, 0.0, True), ('generalized_alpha', 1.0, 0.0, True)])
+def test_reactions_are_those_of_the_equations_of_the_step(scheme, rho_inf, damping, active):
     """reaction() after a step evaluated the residual at u_new with the rates and the
     pressure of w (generalized-alpha: the clamp force had the wrong sign with rho_inf = 1),
     and without the damping of the stiffness. Evaluated as the step solved it, the
     residual is zero on the free unknowns; at u_new without the damping it was not (the
-    Bossak method without damping, where the two are the same, is the control)."""
+    Bossak method without damping, where the two are the same, is the control). With an
+    active tension that rises, the generalized-alpha method needs the tension of w too:
+    with that of the end of the step the free residual was 0.17 to 0.25."""
+    from gpuSolve.physics.mechanics import ActiveStress, PrescribedTension
     clamp  = lambda x: x[:, 0] < 1.0e-9
     solver = ElasticitySolver({'kappa': 50.0, 'mixed': False, 'order': 1, 'rho': 1.0, 'time_scheme': scheme, 'rho_inf': rho_inf,
                                'stiffness_damping': damping, 'preconditioner': 'lu', 'toll': 1.0e-11, 'toll_rel': 1.0e-12})
-    solver.set_mesh(box_mesh((8, 2, 2), (4.0, 1.0, 1.0)))
+    mesh   = box_mesh((8, 2, 2), (4.0, 1.0, 1.0))
+    solver.set_mesh(mesh)
     solver.set_material(NeoHooke({'mu': 5.0}))
     solver.impose(clamp)
     solver.add_pressure(lambda x: x[:, 2] < 1.0e-9, 0.02)
+    if active:
+        nelem   = mesh.Elems()['Tetras'].shape[0]
+        tension = PrescribedTension(0.0, nelem)
+        solver.set_active_stress(ActiveStress(tension, {'fibres': np.tile([1.0, 0.0, 0.0], (nelem, 1))}))
     solver.finalize_for_run()
     free = solver.Assembler().free_mask().numpy()[:, 0]
     worst, naive = 0.0, 0.0
-    for _ in range(5):
+    for step in range(5):
+        if active:
+            tension.set_tension(2.0 * (step + 1))
         assert solver.advance(0.05, load=1.0)
         R     = solver._solved_residual().numpy()[:, 0]
         worst = max(worst, np.abs(R * free).max())
@@ -452,3 +466,27 @@ def test_a_new_mesh_starts_at_rest():
     assert solver.advance(0.05)
     print('largest velocity after a step from rest', np.abs(solver.velocity()).max())
     assert np.abs(solver.velocity()).max() < 1.0e-12
+
+
+def test_a_new_mesh_drops_the_state_of_the_old_one():
+    """set_mesh kept the pressures of the springs moved to rest (sized for the old mesh:
+    finalize_for_run failed), and, on a mesh of the same size, the displacement and the
+    load of the old one."""
+    top    = lambda x: x[:, 2] > 1.0 - 1.0e-9
+    solver = ElasticitySolver({'kappa': 50.0, 'mixed': False, 'order': 1, 'preconditioner': 'lu'})
+    solver.set_mesh(box_mesh((2, 2, 2)))
+    solver.set_material(NeoHooke({'mu': 1.0}))
+    solver.impose(lambda x: x[:, 2] < 1.0e-9)
+    solver.add_support(top, {'normal_stiffness': 3.0}, resettable=True)
+    solver.add_pressure(top, 0.1)
+    solver.finalize_for_run()
+    assert solver.solve()
+    solver.reset_supports()
+    solver.set_mesh(box_mesh((3, 2, 2)))
+    solver.finalize_for_run()
+    assert solver.support_pressures()[0].values().shape == (solver.space().element_nodes().shape[0],)
+    assert np.abs(solver.displacement()).max() == 0.0 and solver.load() == 0.0 and solver.time() == 0.0
+    assert solver.solve()
+    solver.set_mesh(box_mesh((3, 2, 2), (2.0, 1.0, 1.0)))
+    solver.finalize_for_run()
+    assert np.abs(solver.displacement()).max() == 0.0 and solver.load() == 0.0

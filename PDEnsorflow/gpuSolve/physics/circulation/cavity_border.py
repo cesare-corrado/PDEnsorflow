@@ -38,6 +38,9 @@ class CavityBorder:
         self._old : np.ndarray                = None
         self._volumes : np.ndarray            = None
         self._pressures : np.ndarray          = None
+        # the pressures of w (the unknowns) of the last step, those of its equations;
+        # None before a step of the solid with the circulation
+        self._last_w : np.ndarray             = None
 
     def setup(self, nfield: int, rest: np.ndarray):
         """ setup(nfield,rest): the number of unknowns of the displacement, and its value at
@@ -71,8 +74,39 @@ class CavityBorder:
         self._pressures    = self.values()
 
     def end_pressures(self) -> np.ndarray:
-        """ end_pressures() returns the pressures at the end of the step """
+        """ end_pressures() returns the pressures at the end of the step: the unknowns are
+            those of w, (1 - af) p_new + af p_old, exact for a pressure linear in time. An
+            error of p_old goes to p_new times -af/(1 - af) = -rho_inf: it decays, except
+            with rho_inf = 1 (the mid-point rule), where the pressures oscillated without
+            end (1.198 -0.275 1.832 0.336 2.12 0.336 ... where the steady value is 1.186)
+            and opened a valve that stays closed, the oscillation of the multipliers of
+            the trapezoidal rule. There the pressures are those of w: first order in dt
+            while they change (0.599 0.45 0.745 1.04 for 0.30 0.60 0.89 1.19 on a ramp in
+            steps of 3; errors 8.6e-2 2.2e-2 4.5e-3 with dt 3 1.5 0.75 at the end of a
+            beat), exact when they stay, and they do not oscillate. A line through the pressures of
+            w of two steps instead overshot where the ramp stopped (1.257), and its volumes
+            were 0.76 away where those of this formula were 1e-6. """
+        if self._af >= 0.5:
+            return(self.values())
         return((self.values() - self._af * self._pressures) / (1.0 - self._af))
+
+    def _slope_factor(self) -> float:
+        """ d p_new / d lam, see end_pressures """
+        return(1.0 if self._af >= 0.5 else 1.0 / (1.0 - self._af))
+
+    def commit(self, pressures_of_w: np.ndarray):
+        """ commit(pressures_of_w) keeps the pressures of w of the step just taken, those
+            of its equations (see ElasticitySolver.reaction) """
+        self._last_w = np.array(pressures_of_w, dtype=np.float64)
+
+    def forget(self):
+        """ forget() drops the pressures of the last step: the solid moved without the
+            circulation (solve, set_U) """
+        self._last_w = None
+
+    def last_w(self) -> np.ndarray:
+        """ last_w() returns the pressures of w of the last step, None before one """
+        return(self._last_w)
 
     def _new(self, U: tf.Tensor) -> np.ndarray:
         """ the displacement at the end of the step """
@@ -103,4 +137,4 @@ class CavityBorder:
 
     def diagonal(self, U: tf.Tensor) -> np.ndarray:
         _, slope = self._Circulation.flow(self.end_pressures())
-        return(self._dt * slope / ((1.0 - self._af) * self._rest[:, None]))
+        return(self._dt * slope * self._slope_factor() / self._rest[:, None])
