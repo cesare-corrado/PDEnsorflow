@@ -742,3 +742,27 @@ def test_a_step_given_back_leaves_no_interpolation_of_the_tension():
         tips.append(solver.displacement()[:, 0].min())
     print('tip of a new solver and after an interrupted step', tips)
     assert abs(tips[1] - tips[0]) < 1.0e-12
+
+
+@pytest.mark.parametrize('scheme', ['bossak', 'generalized_alpha'])
+def test_every_setter_keeps_the_reaction_of_the_step(scheme):
+    """A pressure or a support added after a step changed its reaction (0.24 and 0.04 at
+    the clamp, a free residual of 0.24 and 0.41); so did a new material after a solve
+    (a free residual of 0.47)."""
+    from gpuSolve.physics.mechanics import NeoHooke, PrescribedTension
+    clamp = lambda x: x[:, 0] < 1.0e-9
+    face  = lambda x: x[:, 2] < 1.0e-9
+    for setter in ('add_pressure', 'add_support', 'set_material'):
+        solver, _ = _tensed_beam(lambda nelem: PrescribedTension(1.0, nelem), scheme)
+        assert solver.advance(1.0, load=1.0) and solver.advance(1.0, load=1.0)
+        if setter == 'set_material':
+            assert solver.solve()
+        before    = solver.reaction(clamp)
+        if setter == 'add_pressure':
+            solver.add_pressure(face, 0.5)
+        elif setter == 'add_support':
+            solver.add_support(face, {'stiffness': 3.0, 'damping': 1.0})
+        else:
+            solver.set_material(NeoHooke({'mu': 10.0}))
+        print(scheme, setter, 'change of the reaction', np.abs(solver.reaction(clamp) - before).max())
+        np.testing.assert_allclose(solver.reaction(clamp), before, rtol=0.0, atol=1.0e-11)
