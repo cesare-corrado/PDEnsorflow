@@ -248,3 +248,31 @@ def test_slip_wall_is_exact_on_a_flow_of_the_space(symmetric):
         error = np.abs(solver.velocity() - exact(solver.space().coordinates())).max()
         print('slip wall, symmetric', symmetric, n, 'cells: error', error, 'pressure range', np.ptp(solver.pressure()))
         assert error < 1.0e-11 and np.ptp(solver.pressure()) < 1.0e-9
+
+
+@pytest.mark.parametrize('symmetric', [True, False])
+def test_the_slip_penalty_keeps_the_viscous_block_positive(symmetric):
+    """Below about 10 c mu/h the viscous block of a slip wall is not positive and the flow
+    goes wrong with no failure to see (6.3 away from a uniform flow of speed 1); the exact
+    flow of the test above does not show it, any penalty reproduces it. The smallest
+    eigenvalue of the symmetric part of the free velocity block of a channel: positive at
+    15 c mu/h, the advice of SlipWall, negative at 3 c mu/h."""
+    import scipy.sparse as sp
+    from gpuSolve.physics import NavierStokesSolver
+    n, c   = 4, (2.0 if symmetric else 1.0)
+    lowest = []
+    for factor in (3.0, 15.0):
+        solver = NavierStokesSolver({'mu': 1.0, 'rho': 1.0, 'symmetric_stress': symmetric, 'preconditioner': 'direct'})
+        solver.set_mesh(box_mesh((2 * n, n), (2.0, 1.0)))
+        solver.impose(lambda x: x[:, 0] < 1.0e-9, (1.0, 0.0))
+        solver.add_slip_wall(lambda x: np.minimum(x[:, 1], 1.0 - x[:, 1]) < 1.0e-9, factor * c * n)
+        solver.finalize_for_run()
+        A      = solver.Assembler()
+        values = A.jacobian_values(np.zeros((A.size(), 1))).numpy()
+        rows, cols = A.pattern()
+        J      = sp.csr_matrix((values, (rows, cols)), shape=(A.size(), A.size()))
+        free   = np.setdiff1d(np.arange(solver.space().size()), A.fixed_dofs())
+        K      = J[free][:, free].toarray()
+        lowest.append(np.linalg.eigvalsh(0.5 * (K + K.T))[0])
+    print('symmetric stress', symmetric, 'smallest eigenvalue at 3 and 15 c mu/h', lowest)
+    assert lowest[0] < 0.0 < lowest[1]

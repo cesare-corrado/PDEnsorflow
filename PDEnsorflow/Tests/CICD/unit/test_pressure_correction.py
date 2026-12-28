@@ -310,3 +310,38 @@ def test_a_failed_step_keeps_the_equations_of_the_last_one(kind):
     after  = solver.reaction(_walls)
     print(kind.__name__, 'reaction of the walls before', before, 'after a failed step', after)
     np.testing.assert_allclose(after, before, rtol=1.0e-12, atol=1.0e-14)
+
+
+def test_pressure_correction_refuses_a_flow_without_density():
+    """The correction is grad(phi)/(rho a0): with rho = 0 every step failed with no reason."""
+    solver = PressureCorrectionSolver({'rho': 0.0})
+    solver.set_mesh(box_mesh((2, 2)))
+    solver.impose(None)
+    with pytest.raises(ValueError, match='rho'):
+        solver.finalize_for_run()
+
+
+@pytest.mark.parametrize('kind', [NavierStokesSolver, PressureCorrectionSolver])
+def test_an_error_in_a_step_keeps_the_equations_of_the_last_one(kind):
+    """A failed step put back the data and the equations of the last one, but not an
+    error raised in it (a singular factor): reaction() then mixed the two steps."""
+    solver = kind({'mu': 0.5, 'dt': 0.2, 'linear_toll': 1.0e-8, **({'preconditioner': 'direct'} if kind is NavierStokesSolver else {})})
+    solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+    solver.impose(_walls)
+    solver.impose_pressure(_left, lambda t: 1.0 + t, False)
+    solver.impose_pressure(lambda x: x[:, 0] > 2.0 - 1.0e-9, 0.0, False)
+    for _ in range(2):
+        assert solver.step()
+    before = solver.reaction(_walls)
+
+    def broken(*args, **kwargs):
+        raise FloatingPointError('a singular factor')
+
+    if kind is NavierStokesSolver:
+        solver.NonlinearSolver().solve = broken
+    else:
+        solver._sweep = broken
+    with pytest.raises(FloatingPointError):
+        solver.step()
+    np.testing.assert_allclose(solver.reaction(_walls), before, rtol=1.0e-12, atol=1.0e-14)
+    assert np.isclose(solver.ctime(), 0.4)

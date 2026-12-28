@@ -36,8 +36,9 @@ class PressureCorrectionSolver(NavierStokesSolver):
         3. p = p* + phi - c div u   (the last term is the rotational form; c is mu with
            the stress mu grad u, 2 mu with 2 mu eps(u), plus rho graddiv).
     In the first sweep of a step p* is the pressure of the last step and w is
-    extrapolated from the old projected velocities; in the next sweeps they are the last
-    values found. With one sweep this is the classical
+    extrapolated from the two last projected velocities (the first step takes the initial
+    velocity, the second the projected one of the first); in the next sweeps they are the
+    last values found. With one sweep this is the classical
     method. With many the result is the one of NavierStokesSolver at the same dt: the
     error of splitting vanishes. Not with rotational False and an open boundary: phi = 0
     there keeps p at its first value at those points (a channel with an open end: 3.6e-2
@@ -97,6 +98,10 @@ class PressureCorrectionSolver(NavierStokesSolver):
     # ---- set-up -------------------------------------------------------------
     def finalize_for_run(self):
         """ finalize_for_run() builds the spaces, the matrices and the solvers """
+        if self._rho <= 0.0:
+            # the correction is grad(phi)/(rho a0) and the Poisson problem has rho a0 div u:
+            # without density every step failed, with no reason given
+            raise ValueError('PressureCorrectionSolver: rho = {} must be positive; use NavierStokesSolver for a flow without inertia'.format(self._rho))
         super().finalize_for_run()
         try:
             self._ready_for_run = False
@@ -238,11 +243,9 @@ class PressureCorrectionSolver(NavierStokesSolver):
         """ not available: the method is one for the time steps """
         raise NotImplementedError('PressureCorrectionSolver: advance in time with step(), or use NavierStokesSolver')
 
-    def step(self) -> bool:
-        """ step() advances the flow by dt; returns False, and keeps the present state,
-            if a linear solver does not converge """
-        self._require_ready()
-        equations = self._equations()
+    def _step(self, equations: tuple) -> bool:
+        """ the step of step(): False, with the present state kept, if a linear solver
+            does not converge """
         order = 1 if self._Uold is None else self._time_order
         n     = self._spaces[0].size()
         self._Form.set_time_scheme(self._dt, order)

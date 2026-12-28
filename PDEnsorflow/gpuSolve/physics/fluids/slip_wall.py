@@ -27,10 +27,15 @@ class SlipWall(AbstractForm):
     symmetric; the second one cancels the flux of the convective term through a wall
     that leaks (factor: see NavierStokesForm.divergence_factor).
     penalty has the units of rho times a velocity; a viscous fluid needs a value larger
-    than about 10 c mu/h (c below): with the symmetric stress 10 mu/h left a uniform flow
-    along the wall 6.3 away (its speed is 1) on 8 x 4 cells, and the pressure correction
-    diverged, with no failure to see; 15 mu/h gave 1e-8 and 40 mu/h 1.4e-10. Without the
-    symmetric stress 10 mu/h is enough (1.5e-10).
+    than about 10 c mu/h (c below), h the size of the elements across the wall: use 15 c
+    mu/h or more. Below the limit the viscous block is not positive and the flow is wrong
+    with no failure to see: with the symmetric stress 10 mu/h left a uniform flow along
+    the wall 6.3 away (its speed is 1) on 8 x 4 cells in both solvers, 12 mu/h gave 3e-5.
+    The limits measured with the symmetric stress: 8 to 12 mu/h in 2D (a box, a channel
+    with an open end), 14 mu/h for a 3D channel with four slip walls (so 10 c mu/h left
+    a margin of 1.4 only), and 15 mu/h of the size across the wall of cells 4 times
+    longer along it (10 mu/h was not enough). Without the symmetric stress
+    the limit is between 4 and 6 mu/h in 2D.
     The last two are the viscous normal stress, c = 2 with the symmetric stress and 1
     without, and its symmetric pair (Freund and Stenberg): without them the error on
     a flow that the elements represent exactly was of first order in h (3e-2 to 8e-3
