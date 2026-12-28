@@ -490,3 +490,52 @@ def test_a_new_mesh_drops_the_state_of_the_old_one():
     solver.set_mesh(box_mesh((3, 2, 2), (2.0, 1.0, 1.0)))
     solver.finalize_for_run()
     assert np.abs(solver.displacement()).max() == 0.0 and solver.load() == 0.0
+
+
+def test_the_reaction_of_a_tension_with_a_history():
+    """TanhTension changes during a step, PrescribedTension does not. After a first step
+    of implicit Euler the reaction interpolated the tension with the af of the next step
+    (a free residual of 1.6e-2, 6.3e-2 after solve), and a failed step dropped the
+    tension of the last one (6.0e-2)."""
+    from gpuSolve.physics.mechanics import ActiveStress, NeoHooke, TanhTension
+    clamp   = lambda x: x[:, 0] < 1.0e-9
+    solver  = ElasticitySolver({'kappa': 50.0, 'mixed': False, 'order': 1, 'rho': 1.0, 'time_scheme': 'generalized_alpha',
+                                'rho_inf': 0.5, 'preconditioner': 'lu', 'toll': 1.0e-11, 'toll_rel': 1.0e-12})
+    mesh    = box_mesh((4, 1, 1), (4.0, 1.0, 1.0))
+    solver.set_mesh(mesh)
+    solver.set_material(NeoHooke({'mu': 5.0}))
+    solver.impose(clamp)
+    nelem   = mesh.Elems()['Tetras'].shape[0]
+    tension = TanhTension(nelem, {'Tpeak': 5.0, 'tau_c0': 10.0, 't_emd': 0.0, 'tau_r': 50.0, 't_dur': 200.0})
+    solver.set_active_stress(ActiveStress(tension, {'fibres': np.tile([1.0, 0.0, 0.0], (nelem, 1))}))
+    solver.finalize_for_run()
+    free    = solver.Assembler().free_mask().numpy()[:, 0]
+
+    def residual():
+        return(np.abs(solver._solved_residual().numpy()[:, 0] * free).max())
+
+    found   = []
+    for _ in range(2):
+        assert solver.advance(2.0, load=1.0)
+        found.append(residual())
+    reaction = solver.reaction(clamp)
+    find, solver._find = solver._find, lambda *args, **kwargs: False
+    assert not solver.advance(2.0, load=1.0)
+    solver._find = find
+    found.append(residual())
+    np.testing.assert_allclose(solver.reaction(clamp), reaction, rtol=0.0, atol=1.0e-11)
+    assert solver.solve(1.0) and solver.advance(2.0, load=1.0)
+    found.append(residual())
+    print('free residuals: first step, second, after a failed step, first after solve', found)
+    assert max(found) < 1.0e-10
+
+
+def test_a_new_mesh_takes_the_given_cavity_pressures():
+    """set_mesh kept the last pressure of the cavities (a beat ends with its own): solve
+    loaded the new mesh with it, not with the one given to add_cavity."""
+    solver = ElasticitySolver({'kappa': 50.0, 'mixed': False, 'order': 1})
+    solver.set_mesh(box_mesh((2, 2, 2)))
+    cavity = solver.add_cavity(lambda x: x[:, 2] > 1.0 - 1.0e-9, 0.5)
+    cavity.set_pressure(2.0)
+    solver.set_mesh(box_mesh((3, 2, 2)))
+    assert np.array_equal(solver.cavity_pressures(), [0.5])
