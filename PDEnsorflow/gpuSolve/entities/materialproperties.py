@@ -37,7 +37,7 @@ class MaterialProperties:
         """ executes the function with key fname, passing the arguments *kwargs
         If the function does not exists, it returns None
         """
-        if fname in self._ud_functions.keys(): 
+        if self._ud_functions is not None and fname in self._ud_functions.keys():
             return(self._ud_functions[fname](*kwargs))
         else:
             return(None)

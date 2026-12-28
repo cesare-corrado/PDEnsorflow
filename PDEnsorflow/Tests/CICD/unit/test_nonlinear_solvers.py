@@ -532,3 +532,61 @@ def test_the_linear_tolerance_stays_above_the_round_off():
         linear.set_matrix(tf.sparse.SparseTensor(np.stack([A.row, A.col], axis=1).astype(np.int64), values, A.shape))
         newton._solve_linear(tf.ones((n, 1), dtype=dtype), 1.0e-6)
         assert np.isclose(linear.toll_rel(), expected, rtol=1.0e-12)
+
+
+def test_growth_zero_sets_up_one_preconditioner_per_jacobian():
+    """With growth 0 each Jacobian refreshes the preconditioner; the test of the growth
+    still ran, with a threshold of 2 iterations, and set it up again at every solve of
+    the same Jacobian (Broyden: 12 set-ups for 2 Jacobians)."""
+    m      = 32
+    A      = _anisotropic(m, 1.0, 1.0)
+    linear = GMRES({'precond': AMGPrecond({'dtype': tf.float64}), 'maxiter': 200, 'restart': 30})
+    newton = Newton(_Pattern(A), linear, {'precond_growth': 0.0})
+    _give(newton, linear, A)
+    newton._precond_ready = False
+    rng    = np.random.default_rng(0)
+    for _ in range(4):
+        newton._solve_linear(tf.constant(rng.standard_normal((m * m, 1))), 1.0e-8)
+    print('growth 0, one Jacobian: iterations', newton.linear_history(), 'set-ups', newton.nprecond())
+    assert min(newton.linear_history()) > 2 and newton.nprecond() == 1 and newton.nlinear_failed() == 0
+
+
+def test_a_failed_solve_is_not_repeated_with_the_same_factors():
+    """A failed solve was retried with a preconditioner built anew; when the one that
+    failed had just been set up for this matrix and its update is a build (LU, Jacobi),
+    the retry repeated the same solve (6 LU factorisations for 3 failed solves)."""
+    import scipy.sparse as sp
+
+    class Poor(LUPrecond):
+        def build_preconditioner(self, I, J, V, n):
+            V = np.where(I == J, 1.7 * V, V)
+            super().build_preconditioner(I, J, V, n)
+
+    n      = 200
+    A      = sp.diags([-np.ones(n - 1), 2.0 + np.linspace(0.0, 1.0, n), -np.ones(n - 1)], [-1, 0, 1]).tocoo()
+    linear = GMRES({'precond': Poor({'dtype': tf.float64}), 'maxiter': 2, 'restart': 2})
+    newton = Newton(_Pattern(A), linear, {'precond_growth': 0.0})
+    _give(newton, linear, A)
+    newton._precond_ready = False
+    newton._solve_linear(tf.constant(np.ones((n, 1))), 1.0e-10)
+    print('a failed solve with a fresh LU: iterations', newton.linear_history(), 'set-ups', newton.nprecond())
+    assert newton.nlinear_failed() == 1 and newton.linear_history() == [2] and newton.nprecond() == 1
+    assert LUPrecond({}).update_is_build() and not AMGPrecond({}).update_is_build()
+
+
+def test_a_zero_right_hand_side_of_cg_is_not_the_reference():
+    """The batched test of ConjGrad stops a zero right-hand side after 5 iterations, not
+    0: the guard on a count of 0 missed it, the 5 became the reference and the next
+    solve looked like a growth."""
+    import scipy.sparse as sp
+    from gpuSolve.linearsolvers import ConjGrad
+    n      = 200
+    A      = sp.diags([-np.ones(n - 1), 2.0 + np.linspace(0.0, 1.0, n), -np.ones(n - 1)], [-1, 0, 1]).tocoo()
+    linear = ConjGrad({'precond': JacobiPrecond({'dtype': tf.float64}), 'maxiter': 500})
+    newton = Newton(_Pattern(A), linear, {})
+    _give(newton, linear, A)
+    newton._solve_linear(tf.zeros((n, 1), dtype=tf.float64), 1.0e-8)
+    for _ in range(3):
+        newton._solve_linear(tf.constant(np.ones((n, 1))), 1.0e-8)
+    print('CG, zero right-hand side first', newton.linear_history(), newton.nprecond())
+    assert newton.nprecond() == 1 and newton.nlinear_failed() == 0

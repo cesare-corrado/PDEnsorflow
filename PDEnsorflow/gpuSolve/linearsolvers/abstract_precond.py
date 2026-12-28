@@ -31,6 +31,12 @@ class AbstractPrecond(metaclass=ABCMeta):
         """
         self.build_preconditioner(I, J, V, msize)
 
+    def update_is_build(self) -> bool:
+        """ update_is_build() returns True when update_preconditioner builds the
+            preconditioner again (the default): then an update for a matrix and a build
+            for it are the same """
+        return(type(self).update_preconditioner is AbstractPrecond.update_preconditioner)
+
     def set_state(self, U: tf.Tensor):
         """
         set_state(U): receives the solution at which a nonlinear solver assembled the matrix,
