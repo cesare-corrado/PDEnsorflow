@@ -35,8 +35,9 @@ class PressureCorrectionSolver(NavierStokesSolver):
                 laplacian phi = rho a0 div u;
         3. p = p* + phi - c div u   (the last term is the rotational form; c is mu with
            the stress mu grad u, 2 mu with 2 mu eps(u), plus rho graddiv).
-    In the first sweep of a step p* and w are extrapolated from the old steps, in the
-    next ones they are the last values found. With one sweep this is the classical
+    In the first sweep of a step p* is the pressure of the last step and w is
+    extrapolated from the old projected velocities; in the next sweeps they are the last
+    values found. With one sweep this is the classical
     method. With many the result is the one of NavierStokesSolver at the same dt: the
     error of splitting vanishes. Not with rotational False and an open boundary: phi = 0
     there keeps p at its first value at those points (a channel with an open end: 3.6e-2
@@ -241,6 +242,7 @@ class PressureCorrectionSolver(NavierStokesSolver):
         """ step() advances the flow by dt; returns False, and keeps the present state,
             if a linear solver does not converge """
         self._require_ready()
+        equations = self._equations()
         order = 1 if self._Uold is None else self._time_order
         n     = self._spaces[0].size()
         self._Form.set_time_scheme(self._dt, order)
@@ -262,11 +264,11 @@ class PressureCorrectionSolver(NavierStokesSolver):
         for _ in range(self._sweeps):
             result = self._sweep(u, p, w, past, a[0], shift, applied)
             if result is None:
-                return(False)
+                return(self._failed(equations))
             u, p, phi, applied = result
             w         = self._project(u, phi / a[0])
             if not self._VelocityMass.converged():
-                return(False)
+                return(self._failed(equations))
         p = p + shift
         if self._pinned.shape[0] > 0:
             p = p - p[int(self._pinned[0])]

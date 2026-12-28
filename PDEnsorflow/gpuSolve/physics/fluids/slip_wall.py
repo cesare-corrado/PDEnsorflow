@@ -26,8 +26,11 @@ class SlipWall(AbstractForm):
     parts leaves there; the third one makes the pair of the coupling blocks
     symmetric; the second one cancels the flux of the convective term through a wall
     that leaks (factor: see NavierStokesForm.divergence_factor).
-    penalty has the units of rho times a velocity; a viscous
-    fluid needs a value larger than about 10 mu/h.
+    penalty has the units of rho times a velocity; a viscous fluid needs a value larger
+    than about 10 c mu/h (c below): with the symmetric stress 10 mu/h left a uniform flow
+    along the wall 6.3 away (its speed is 1) on 8 x 4 cells, and the pressure correction
+    diverged, with no failure to see; 15 mu/h gave 1e-8 and 40 mu/h 1.4e-10. Without the
+    symmetric stress 10 mu/h is enough (1.5e-10).
     The last two are the viscous normal stress, c = 2 with the symmetric stress and 1
     without, and its symmetric pair (Freund and Stenberg): without them the error on
     a flow that the elements represent exactly was of first order in h (3e-2 to 8e-3

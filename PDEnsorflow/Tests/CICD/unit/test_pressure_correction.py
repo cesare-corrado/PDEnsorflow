@@ -287,3 +287,26 @@ def test_a_fluid_at_rest_stays_at_rest():
     for _ in range(2):
         assert solver.step()
     assert np.abs(solver.velocity()).max() == 0.0
+
+
+@pytest.mark.parametrize('kind', [NavierStokesSolver, PressureCorrectionSolver])
+def test_a_failed_step_keeps_the_equations_of_the_last_one(kind):
+    """A step that fails left the given pressures at t + dt and, in the monolithic solver,
+    the old states of the failed step: reaction() then mixed them with the present
+    state."""
+    solver = kind({'mu': 0.5, 'dt': 0.2, 'linear_toll': 1.0e-8, **({'preconditioner': 'direct'} if kind is NavierStokesSolver else {})})
+    solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+    solver.impose(_walls)
+    pressure = solver.impose_pressure(_left, lambda t: 1.0 + t, False)
+    solver.impose_pressure(lambda x: x[:, 0] > 2.0 - 1.0e-9, 0.0, False)
+    for _ in range(2):
+        assert solver.step()
+    before = solver.reaction(_walls)
+    if kind is NavierStokesSolver:
+        solver.NonlinearSolver()._maxiter = 0
+    else:
+        solver._VelocityMass.set_maxiter(1)
+    assert not solver.step()
+    after  = solver.reaction(_walls)
+    print(kind.__name__, 'reaction of the walls before', before, 'after a failed step', after)
+    np.testing.assert_allclose(after, before, rtol=1.0e-12, atol=1.0e-14)
