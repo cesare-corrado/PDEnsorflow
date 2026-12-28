@@ -250,3 +250,21 @@ def test_cg_uses_the_matrix_assigned_last(use_graph_loop):
         solver.set_X0(tf.zeros((n, 1)))
         solver.solve()
         np.testing.assert_allclose(solver.X().numpy(), 1.0 / value, rtol=1.0e-6)
+
+
+@pytest.mark.parametrize('graph', [False, True])
+def test_a_zero_right_hand_side_converges(graph):
+    """With a zero right-hand side and no absolute tolerance both thresholds are zero: the
+    loop tested residual < 0, ran to maxiter and reported a failure."""
+    import scipy.sparse as sp
+    from gpuSolve.linearsolvers import ConjGrad
+    n = 100
+    A = sp.diags([-np.ones(n - 1), 2.5 * np.ones(n), -np.ones(n - 1)], [-1, 0, 1]).tocoo()
+    solver = ConjGrad({'maxiter': 200, 'toll': 0.0, 'toll_rel': 1.0e-6})
+    solver.set_use_graph_loop(graph)
+    solver.set_matrix(tf.sparse.SparseTensor(np.stack([A.row, A.col], axis=1).astype(np.int64), tf.constant(A.data), A.shape))
+    solver.set_RHS(tf.zeros((n, 1), dtype=tf.float64))
+    solver.set_X0(tf.zeros((n, 1), dtype=tf.float64))
+    solver.solve()
+    print('zero right-hand side, graph', graph, 'iterations', solver.niters())
+    assert solver.converged() and solver.niters() <= 5

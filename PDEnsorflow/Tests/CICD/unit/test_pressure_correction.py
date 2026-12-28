@@ -275,3 +275,15 @@ def test_the_rotational_term_of_the_symmetric_stress():
     gap = (np.abs(flow[1][0] - flow[0][0]).max(), np.abs(flow[1][1] - flow[0][1]).max())
     print('rising pressure drop, gap to the monolithic flow', gap)
     assert gap[0] < 7.0e-3 and gap[1] < 2.0e-2
+
+
+def test_a_fluid_at_rest_stays_at_rest():
+    """The mass solve of the projection has a zero right-hand side at rest: CG reported it
+    as not converged, and step() failed."""
+    solver = PressureCorrectionSolver({'mu': 0.1})
+    solver.set_mesh(box_mesh((3, 3, 3)))
+    solver.impose(None)
+    solver.finalize_for_run()
+    for _ in range(2):
+        assert solver.step()
+    assert np.abs(solver.velocity()).max() == 0.0

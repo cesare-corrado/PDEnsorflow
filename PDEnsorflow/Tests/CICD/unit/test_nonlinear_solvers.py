@@ -469,3 +469,66 @@ def test_bordered_newton_counts_the_failed_solves_of_each_solve():
         counts.append(newton.nlinear_failed())
     print('failed linear solves per solve', counts)
     assert counts[0] > 0 and counts == [counts[0]] * 3
+
+
+def _anisotropic(m, ex, ey):
+    import scipy.sparse as sp
+    e = np.ones(m)
+    T = sp.diags([-e[:-1], 2.0 * e, -e[:-1]], [-1, 0, 1])
+    return((ex * sp.kron(sp.eye(m), T) + ey * sp.kron(T, sp.eye(m)) + 1.0e-6 * sp.eye(m * m)).tocoo())
+
+
+@pytest.mark.parametrize('growth', [1.5, 0.0])
+def test_a_refresh_after_a_growth_or_a_failed_update_builds_anew(growth):
+    """A refresh for a growth of the iterations updated the hierarchy and kept the
+    aggregates of the first matrix (79 GMRES iterations per solve where a new hierarchy
+    takes 12, for good); it builds it anew now. With growth 0 the refresh of every
+    Jacobian stays an update, but a solve that fails with it is retried with a new
+    hierarchy (it was counted as failed)."""
+    m      = 64
+    x, y   = _anisotropic(m, 1.0e-3, 1.0), _anisotropic(m, 1.0, 1.0e-3)
+    linear = GMRES({'precond': AMGPrecond({'dtype': tf.float64}), 'maxiter': 60 if growth == 0.0 else 400, 'restart': 30})
+    newton = Newton(_Pattern(x), linear, {'precond_growth': growth})
+    b      = tf.constant(np.ones((m * m, 1)))
+    # with growth 1.5 the isotropic matrix converges with the aggregates of x, in more
+    # iterations: the growth, not a failure, asks for the refresh
+    for A in ((x, y, y, y) if growth == 0.0 else (x, _anisotropic(m, 1.0, 1.0), y, y, y)):
+        _give(newton, linear, A)
+        if growth == 0.0:
+            newton._precond_ready = False
+        newton._solve_linear(b, 1.0e-8)
+    history = newton.linear_history()
+    print('precond_growth', growth, 'iterations', history, 'set-ups', newton.nprecond())
+    assert newton.nlinear_failed() == 0 and max(history[-2:]) < 20
+
+
+def test_a_zero_right_hand_side_is_not_the_reference():
+    """A solve of a zero right-hand side takes 0 iterations: as the reference, every later
+    solve was a growth and set the preconditioner up again."""
+    import scipy.sparse as sp
+    n = 200
+    A = sp.diags([-np.ones(n - 1), 2.0 + np.linspace(0.0, 1.0, n), -np.ones(n - 1)], [-1, 0, 1]).tocoo()
+    linear = GMRES({'precond': JacobiPrecond({'dtype': tf.float64}), 'maxiter': 500, 'restart': 50})
+    newton = Newton(_Pattern(A), linear, {})
+    _give(newton, linear, A)
+    newton._solve_linear(tf.zeros((n, 1), dtype=tf.float64), 1.0e-8)
+    for _ in range(3):
+        newton._solve_linear(tf.constant(np.ones((n, 1))), 1.0e-8)
+    print('zero right-hand side first', newton.linear_history(), newton.nprecond())
+    assert newton.linear_history()[0] == 0 and newton.nprecond() == 1
+
+
+def test_the_linear_tolerance_stays_above_the_round_off():
+    """GMRES in float32 stagnates at about 7e-6 of the residual: a tolerance of 1e-6 looked
+    like a failure of the preconditioner. It is raised to 100 eps of the dtype."""
+    import scipy.sparse as sp
+    n = 50
+    A = sp.diags([-np.ones(n - 1), 4.0 * np.ones(n), -np.ones(n - 1)], [-1, 0, 1]).tocoo()
+    for dtype, expected in ((tf.float32, 100.0 * np.finfo(np.float32).eps), (tf.float64, 1.0e-6)):
+        linear = GMRES({'maxiter': 100, 'restart': 50})
+        newton = Newton(_Pattern(A), linear, {})
+        values = tf.constant(A.data, dtype=dtype)
+        newton._values = values
+        linear.set_matrix(tf.sparse.SparseTensor(np.stack([A.row, A.col], axis=1).astype(np.int64), values, A.shape))
+        newton._solve_linear(tf.ones((n, 1), dtype=dtype), 1.0e-6)
+        assert np.isclose(linear.toll_rel(), expected, rtol=1.0e-12)

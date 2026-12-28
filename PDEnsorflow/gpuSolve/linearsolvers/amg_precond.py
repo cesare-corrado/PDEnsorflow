@@ -313,8 +313,12 @@ class AMGPrecond(AbstractPrecond):
     def asymmetry_of(A: sp.spmatrix) -> float:
         """ asymmetry_of(A) returns ||S - S^T|| / ||S + S^T||, S = D^-1/2 A D^-1/2 on the
             unknowns with a coupling to others (a fixed unknown keeps only its unit
-            diagonal): it does not change with the units of A """
-        C = sp.csr_matrix(A)
+            diagonal): it does not change with the units of A, nor with a scaling of its
+            rows and columns by the same factors. It does change with rows scaled alone
+            (equations in different units): a symmetric matrix with rows from 1 to 100
+            gave 0.02 """
+        # a copy: eliminate_zeros would change the caller's matrix
+        C = sp.csr_matrix(A, copy=True)
         C.eliminate_zeros()
         d = np.abs(C.diagonal())
         s = np.ones_like(d)

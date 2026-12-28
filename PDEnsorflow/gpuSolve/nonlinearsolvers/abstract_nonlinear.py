@@ -65,6 +65,8 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
         # linear solves that did not converge even with a new preconditioner
         self._nlinear_failed : int     = 0
         self._precond_ready : bool     = False
+        # the next set-up builds the preconditioner anew (see _solve_linear)
+        self._precond_rebuild : bool   = False
         self._precond_reference : int  = None
         # decades of reduction asked of the solve that set the reference: a solve with a
         # tighter tolerance needs more iterations with the same preconditioner, so the
@@ -140,8 +142,10 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
         return(base)
 
     def set_precond_growth(self, growth: float):
-        """ set_precond_growth(growth) sets when an old preconditioner is replaced: 0
-            for a new one with every Jacobian """
+        """ set_precond_growth(growth) sets when an old preconditioner is replaced: when
+            a solve needs more than growth times the iterations of the first one after its
+            set-up (then it is built anew), or with every Jacobian for 0 (then updated: a
+            multigrid one keeps its aggregates, and is built anew only if a solve fails) """
         self._precond_growth = growth
 
     def precond_growth(self) -> float:
@@ -189,19 +193,26 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
             self._LinearSolver.set_precond(precond)
             self._nprecond += 1
         self._precond_ready     = True
+        self._precond_rebuild   = False
         self._precond_reference = None
 
     def _solve_linear(self, rhs: tf.Tensor, toll: float, x0: tf.Tensor = None) -> tf.Tensor:
         """ solves J x = rhs to the relative tolerance toll (of ||rhs||), from x0, zero by
             default """
         precond = self._LinearSolver.Precond()
+        # below about 100 eps the residual of GMRES stagnates at the round-off (7e-6 in
+        # float32, against a tolerance of 1e-6), which looks like a failure of the
+        # preconditioner and rebuilt it for nothing
+        toll    = max(toll, 100.0 * float(np.finfo(rhs.dtype.as_numpy_dtype).eps))
+        rebuilt = False
         for attempt in range(2):
             fresh = not self._precond_ready
             if fresh:
-                # the retry of a failed solve builds the preconditioner anew: an update
-                # with the aggregates of an old matrix took 128 GMRES iterations where a
-                # new hierarchy took 14
-                self._set_preconditioner(rebuild=attempt > 0)
+                # the retry of a failed solve, and a refresh for a growth of the
+                # iterations, build the preconditioner anew: an update with the aggregates
+                # of an old matrix took 128 GMRES iterations where a new hierarchy took 14
+                rebuilt = attempt > 0 or self._precond_rebuild
+                self._set_preconditioner(rebuild=rebuilt)
             self._LinearSolver.set_toll(0.0)
             self._LinearSolver.set_toll_rel(toll)
             self._LinearSolver.set_RHS(rhs)
@@ -219,29 +230,33 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
                 failed = count >= self._LinearSolver.maxiter()
             if not failed:
                 break
-            if fresh or precond is None:
+            if rebuilt or precond is None:
                 # without a preconditioner a second solve would be the same one
                 self._nlinear_failed += 1
                 break
-            # an outdated preconditioner is the first suspect
+            # an outdated preconditioner, or one updated with old aggregates, is the
+            # first suspect
             self._precond_ready = False
         if failed:
             # the count of a failed solve (maxiter, or a stagnation) is not one of the
             # preconditioner: as the reference it would hide every later growth
             return(tf.identity(self._LinearSolver.X()))
-        if x0 is not None:
+        if x0 is not None or count == 0:
             # a solve from a guess needs fewer iterations for a reason that is not the
             # preconditioner (a column started from the last one may need 1): as the
             # reference it would make every solve from zero look like a growth and
             # rebuild the preconditioner at every iteration. Only solves from zero
-            # set and test the reference.
+            # set and test the reference. So does a solve of a zero right-hand side
+            # (0 iterations): as the reference every later solve was a growth.
             return(tf.identity(self._LinearSolver.X()))
         decades = max(1.0, -np.log10(max(toll, 1.0e-300)))
         if self._precond_reference is None:
             self._precond_reference = count
             self._precond_decades   = decades
         elif count > self._precond_growth * self._precond_reference * decades / self._precond_decades + 2:
-            self._precond_ready = False
+            self._precond_ready   = False
+            # with growth 0 the refresh of every Jacobian is an update, as documented
+            self._precond_rebuild = self._precond_growth > 0.0
         # a copy: the solver overwrites its variable at the next solve
         return(tf.identity(self._LinearSolver.X()))
 

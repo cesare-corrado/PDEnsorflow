@@ -438,12 +438,15 @@ class ConjGrad:
                         # (see _iterate); the solver stops when either the
                         # absolute OR the relative test is satisfied.
                         r_val = float(self._residual)
-                        if (not np.isfinite(r_val)) or (r_val < toll_sq) or (r_val < rel_sq):
+                        # <=, as in the graph loop: with both tolerances zero for a
+                        # zero right-hand side, < never held, the solve ran to maxiter
+                        # and reported a failure (a fluid at rest failed its steps)
+                        if (not np.isfinite(r_val)) or (r_val <= toll_sq) or (r_val <= rel_sq):
                             break
                     rzold = rznew
                 # the test of the last iteration, which the batched check may have skipped
                 r_val = float(self._residual)
-                self._converged = bool(np.isfinite(r_val) and (r_val < toll_sq or r_val < rel_sq))
+                self._converged = bool(np.isfinite(r_val) and (r_val <= toll_sq or r_val <= rel_sq))
 
             if self._verbose:
                 elapsed = time() - t0
