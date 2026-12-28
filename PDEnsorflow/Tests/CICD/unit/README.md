@@ -267,7 +267,10 @@ many unknowns, and a set-up that fails after it does not keep the old history (t
 failed). A set-up that fails and is tried again keeps the equations of the last step (4.2% away
 before); a new mesh of as many unknowns with `set_U` takes neither the equations nor the history
 of the old one (a step 60% away); a new initial condition has the equations of a start at rest at
-its time.
+its time. A state given with `set_U` starts with no history (BDF2 took the old velocity: a step
+118% away, 10 times the flow in the pressure correction); a selection that takes no facet is
+refused (every later set-up failed); sweeps 0 and time_order 3 are refused (they failed in a
+step); a pressure of the wrong size leaves the state as it was.
 A channel driven by given pressures, static and total, with the symmetric stress reaches
 the steady flow of the monolithic solver, and a restart from that flow stays on it. The
 rotational term of the symmetric stress is 2 mu div u (a rising pressure drop, against the

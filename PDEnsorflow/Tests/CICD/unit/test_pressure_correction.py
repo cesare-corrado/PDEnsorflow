@@ -471,3 +471,39 @@ def test_what_a_set_up_keeps_and_drops(kind):
     other.finalize_for_run()
     other.set_initial_condition(lambda x: np.zeros((x.shape[0], 2)), 0.7)
     np.testing.assert_allclose(solver.reaction(_walls), other.reaction(_walls), rtol=1.0e-12, atol=1.0e-14)
+
+
+@pytest.mark.parametrize('kind', [NavierStokesSolver, PressureCorrectionSolver])
+def test_a_given_state_starts_with_no_history(kind):
+    """set_U kept the old velocity of BDF2 and, in the pressure correction, the old
+    corrections: the next step was 118% (10 times the flow) away from a start at rest
+    from the same state. A selection that takes no facet made every later set-up fail;
+    sweeps 0 and time_order 3 failed in a step; a pressure of the wrong size left the
+    new velocity at the new time."""
+    mesh   = box_mesh((8, 4), (2.0, 1.0))
+    solver = _driven(kind, mesh)
+    for _ in range(3):
+        assert solver.step()
+    fresh  = _driven(kind, mesh)
+    fresh.finalize_for_run()
+    fresh.set_initial_condition(lambda x: np.zeros((x.shape[0], 2)), solver.ctime())
+    solver.set_U(fresh.U())
+    np.testing.assert_allclose(solver.reaction(_walls), fresh.reaction(_walls), rtol=1.0e-12, atol=1.0e-14)
+    assert solver.step() and fresh.step()
+    gap    = np.abs(solver.velocity() - fresh.velocity()).max() / np.abs(fresh.velocity()).max()
+    print(kind.__name__, 'a step after set_U, against a start at rest', gap)
+    # to the tolerances of the solvers (the old preconditioner is kept): 2e-8, and 4e-6
+    # with the Poisson tolerance 1e-6 of the pressure correction
+    assert gap < 1.0e-4
+    with pytest.raises(ValueError, match='no boundary facet'):
+        solver.add_slip_wall(lambda x: x[:, 0] > 5.0, 10.0)
+    assert solver.step()
+    time   = solver.ctime()
+    if kind is PressureCorrectionSolver:
+        with pytest.raises(ValueError, match='pressures for'):
+            solver.set_initial_condition(lambda x: np.zeros((x.shape[0], 2)), 0.0, np.zeros(3))
+        assert solver.ctime() == time
+        with pytest.raises(ValueError, match='sweeps'):
+            kind({'sweeps': 0})
+    with pytest.raises(ValueError, match='time_order'):
+        kind({'time_order': 3})
