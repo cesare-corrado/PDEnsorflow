@@ -339,3 +339,28 @@ def test_a_steady_solve_that_fails_keeps_the_present_state():
     newton.solve = only_viscous
     assert not solver.solve_steady()
     assert solver.U() is start and solver.Form().mu() == 0.01
+
+
+def test_the_steps_after_a_steady_flow_set_up_their_preconditioner():
+    """The first step after solve_steady used the preconditioner of the steady problem
+    (no time term): 640 GMRES iterations, 40 with a new one. An unknown preconditioner
+    name became AMG with no word."""
+    from gpuSolve.physics import NavierStokesSolver
+
+    def cavity(preconditioner):
+        solver = NavierStokesSolver({'mu': 0.01, 'dt': 0.002, 'preconditioner': preconditioner, 'linear_toll': 1.0e-8})
+        solver.set_mesh(box_mesh((8, 8)))
+        solver.impose(None)
+        solver.impose(lambda x: x[:, 1] > 1.0 - 1.0e-9, lambda x, t: np.stack([(1.0 + 20.0 * t) * np.ones(x.shape[0]), 0.0 * x[:, 0]], axis=1))
+        solver.finalize_for_run()
+        return(solver)
+
+    steady = cavity('lu')
+    assert steady.solve_steady()
+    fresh  = cavity('lu')
+    fresh.set_U(steady.U())
+    assert steady.step() and fresh.step()
+    print('GMRES iterations of the first step', sum(steady.NonlinearSolver().linear_history()), sum(fresh.NonlinearSolver().linear_history()))
+    assert sum(steady.NonlinearSolver().linear_history()) <= sum(fresh.NonlinearSolver().linear_history()) + 2
+    with pytest.raises(ValueError, match='jacobi'):
+        cavity('jacobi')

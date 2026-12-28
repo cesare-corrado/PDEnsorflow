@@ -141,6 +141,13 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
         self._reference_residual = None
         return(base)
 
+    def reset_preconditioner(self):
+        """ reset_preconditioner() makes the next solve set the preconditioner up anew,
+            e.g. after the solves of another problem (a steady flow before time steps:
+            the first step took 640 GMRES iterations with the steady one, 40 anew) """
+        self._precond_ready   = False
+        self._precond_rebuild = True
+
     def set_precond_growth(self, growth: float):
         """ set_precond_growth(growth) sets when an old preconditioner is replaced: when
             a solve needs more than growth times the iterations of the first one after its

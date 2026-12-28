@@ -418,3 +418,56 @@ def test_a_second_set_up_keeps_the_flow_and_its_history(kind):
     again.set_mesh(box_mesh((10, 5), (4.0, 0.5)))
     again.finalize_for_run()
     assert np.abs(again.U().numpy()).max() == 0.0
+
+
+def _driven(kind, mesh):
+    """ a channel driven by a given pressure that changes in time """
+    solver = kind({'mu': 0.05, 'dt': 0.05, **({'preconditioner': 'direct'} if kind is NavierStokesSolver else {})})
+    solver.set_mesh(mesh)
+    solver.impose(_walls)
+    solver.impose_pressure(_left, lambda t: 1.0 + 0.5 * np.sin(3.0 * t), True)
+    solver.impose_pressure(lambda x: x[:, 0] > x[:, 0].max() - 1.0e-9, 0.0, False)
+    return(solver)
+
+
+@pytest.mark.parametrize('kind', [NavierStokesSolver, PressureCorrectionSolver])
+def test_what_a_set_up_keeps_and_drops(kind):
+    """A set-up that failed and was tried again lost the equations of the last step
+    (reaction 4.2% away); a new mesh of as many unknowns with set_U kept the equations
+    (and, in the pressure correction, the history: a step 60% away); a new initial
+    condition kept the equations of the last step and the data of its time."""
+    solver = _driven(kind, box_mesh((8, 4), (2.0, 1.0)))
+    for _ in range(3):
+        assert solver.step()
+    before = solver.reaction(_walls)
+    build  = solver._new_preconditioner
+
+    def once(*args):
+        solver._new_preconditioner = build
+        raise RuntimeError('an error in the set-up')
+
+    solver._new_preconditioner = once
+    with pytest.raises(RuntimeError):
+        solver.finalize_for_run()
+    solver.finalize_for_run()
+    np.testing.assert_allclose(solver.reaction(_walls), before, rtol=1.0e-12, atol=1.0e-14)
+    # a new mesh of as many unknowns, and its own state given with set_U
+    mesh   = box_mesh((8, 4), (4.0, 0.5))
+    size   = solver.U().shape[0]
+    solver.set_mesh(mesh)
+    solver.set_U(np.zeros((size, 1)))
+    solver.finalize_for_run()
+    fresh  = _driven(kind, mesh)
+    fresh.finalize_for_run()
+    fresh.set_initial_condition(lambda x: np.zeros((x.shape[0], 2)), solver.ctime())
+    np.testing.assert_allclose(solver.reaction(_walls), fresh.reaction(_walls), rtol=1.0e-12, atol=1.0e-14)
+    assert solver.step() and fresh.step()
+    gap    = np.abs(solver.velocity() - fresh.velocity()).max() / np.abs(fresh.velocity()).max()
+    print(kind.__name__, 'a step after the new mesh, against a new solver', gap)
+    assert gap < 1.0e-10
+    # a new initial condition: the equations of a start at rest at its time
+    solver.set_initial_condition(lambda x: np.zeros((x.shape[0], 2)), 0.7)
+    other  = _driven(kind, mesh)
+    other.finalize_for_run()
+    other.set_initial_condition(lambda x: np.zeros((x.shape[0], 2)), 0.7)
+    np.testing.assert_allclose(solver.reaction(_walls), other.reaction(_walls), rtol=1.0e-12, atol=1.0e-14)
