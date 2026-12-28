@@ -22,8 +22,17 @@ class HolzapfelOgden(AbstractMaterial):
             + sum over i = f, s of ai/(2bi) h(Ii) (exp(bi (Ii - 1)^2) - 1),  Ii = i . C i
             + afs/(2bfs) (exp(bfs Ifs^2) - 1),                             Ifs = f . C s
     The terms of the directions depend on C, with its change of volume. A fibre does not
-    resist compression: h goes from 0 to 1 at Ii = 1, h = 1/(1 + exp(-switch (Ii - 1))), or
-    is a step with switch None.
+    resist compression: h is a step at Ii = 1 (switch None, the default: the switch of the
+    benchmark, which keeps the term convex), or h = 1/(1 + exp(-switch (Ii - 1))). The
+    smooth h multiplies the energy: its terms h'' e + 2 h' e' are negative just below
+    Ii = 1 (-2.96 kPa at Ii = 0.984 with switch 100, where a = 0.059 kPa), so the material
+    is not convex there, and a cantilever in fibre compression stopped at 39% of its load
+    with switch 100 where the step reached it. The step has a cost too: the stiffness of
+    a fibre jumps from 0 to af at I = 1, so from rest Newton needs short first steps of
+    the load (the cantilever failed with a first step of 1/16 or more, and took all of its
+    load from a first step of 1/32, in 14 steps). The benchmark (Arostica et al. 2025) has the step; on its ventricle
+    the step is 0.98 mm from the mean of the groups in case 0B, switch 100 0.96 mm (both
+    0.36 mm in case 0A and 0.40 mm in case 1).
     fibres and sheets hold one vector per element, or one per quadrature point, shape
     (nelem,nq,3); the sheets are made orthogonal to the fibres.
     The default values (kPa) are those of the benchmark.
@@ -38,7 +47,7 @@ class HolzapfelOgden(AbstractMaterial):
         self._bs : float          = 11.120
         self._afs : float         = 0.216
         self._bfs : float         = 11.436
-        self._switch : float      = 100.0
+        self._switch : float      = None
         self._fibres : np.ndarray = None
         self._sheets : np.ndarray = None
         super().__init__(config)
