@@ -539,3 +539,80 @@ def test_a_new_mesh_takes_the_given_cavity_pressures():
     cavity.set_pressure(2.0)
     solver.set_mesh(box_mesh((3, 2, 2)))
     assert np.array_equal(solver.cavity_pressures(), [0.5])
+
+
+def _tensed_beam(tension_of, scheme='generalized_alpha', **config):
+    """ a clamped beam with fibres along it, the tension tension_of(nelem) """
+    from gpuSolve.physics.mechanics import ActiveStress, NeoHooke
+    solver  = ElasticitySolver({'kappa': 50.0, 'mixed': False, 'order': 1, 'rho': 1.0, 'time_scheme': scheme,
+                                'rho_inf': 0.5, 'preconditioner': 'lu', 'toll': 1.0e-11, 'toll_rel': 1.0e-12, **config})
+    mesh    = box_mesh((4, 1, 1), (4.0, 1.0, 1.0))
+    solver.set_mesh(mesh)
+    solver.set_material(NeoHooke({'mu': 5.0}))
+    solver.impose(lambda x: x[:, 0] < 1.0e-9)
+    nelem   = mesh.Elems()['Tetras'].shape[0]
+    tension = tension_of(nelem)
+    solver.set_active_stress(ActiveStress(tension, {'fibres': np.tile([1.0, 0.0, 0.0], (nelem, 1))}))
+    solver.finalize_for_run()
+    return(solver, tension)
+
+
+def test_solve_sees_a_new_tension_and_drops_the_step():
+    """solve() did not see a set_tension (the assembler had the element data of the last
+    step: a tip 0.26 where it is 0.70), and with no Newton iteration its reaction() was
+    that of the last step."""
+    from gpuSolve.physics.mechanics import PrescribedTension
+    clamp           = lambda x: x[:, 0] < 1.0e-9
+    solver, tension = _tensed_beam(lambda nelem: PrescribedTension(1.0, nelem))
+    assert solver.solve()
+    first           = solver.displacement()[:, 0].min()
+    tension.set_tension(3.0)
+    assert solver.solve()
+    again           = solver.displacement()[:, 0].min()
+    solver._Assembler.update_element_data()
+    assert solver.solve()
+    print('tip after set_tension and solve', first, again, solver.displacement()[:, 0].min())
+    assert again < 2.0 * first and np.isclose(again, solver.displacement()[:, 0].min(), rtol=1.0e-9)
+    # steps with af = 1/3 (the first one is implicit Euler); then a solve with no iteration
+    for _ in range(3):
+        assert solver.advance(2.0, load=1.0)
+    solver.NonlinearSolver().set_toll(1.0e3)
+    assert solver.solve()
+    # a part of the clamp: on all of it the reactions of the tension sum to zero
+    part   = lambda x: np.logical_and(clamp(x), x[:, 1] < 0.5)
+    static = solver.Assembler().reactions(solver.U()).numpy()[:solver.space().size()].reshape(-1, 3)
+    np.testing.assert_allclose(solver.reaction(part), np.sum(static[solver.space().boundary_nodes(part)], axis=0), rtol=1.0e-12, atol=1.0e-11)
+
+
+def test_the_reaction_of_a_step_keeps_its_prescribed_tension():
+    """PrescribedTension had no state: after a step of the generalized-alpha method a
+    set_tension changed the reaction of that step (4.47 away, a free residual of 1.55)."""
+    from gpuSolve.physics.mechanics import PrescribedTension
+    clamp           = lambda x: x[:, 0] < 1.0e-9
+    solver, tension = _tensed_beam(lambda nelem: PrescribedTension(1.0, nelem))
+    for _ in range(2):
+        assert solver.advance(2.0, load=1.0)
+    reaction        = solver.reaction(clamp)
+    tension.set_tension(10.0)
+    np.testing.assert_allclose(solver.reaction(clamp), reaction, rtol=0.0, atol=1.0e-11)
+
+
+def test_an_error_in_a_step_gives_back_the_last_one():
+    """An error in a step left it half done: the tension 2 ms ahead of the solid for the
+    rest of the run, the interpolation of w in place."""
+    from gpuSolve.physics.mechanics import TanhTension
+    solver, tension = _tensed_beam(lambda nelem: TanhTension(nelem, {'Tpeak': 5.0, 'tau_c0': 10.0, 't_emd': 0.0, 'tau_r': 50.0, 't_dur': 200.0}))
+    for _ in range(2):
+        assert solver.advance(2.0, load=1.0)
+    U, rates        = solver.U(), solver._rates
+
+    def broken(*args, **kwargs):
+        raise FloatingPointError('a singular factor')
+
+    find, solver._find = solver._find, broken
+    with pytest.raises(FloatingPointError):
+        solver.advance(2.0, load=1.0)
+    solver._find    = find
+    assert tension.time() == solver.time() == 4.0 and solver.U() is U and solver._rates == rates
+    assert solver._Active.interpolation()[0][0, 0] == 0.0
+    assert solver.advance(2.0, load=1.0) and tension.time() == solver.time() == 6.0

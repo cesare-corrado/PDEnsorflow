@@ -203,7 +203,11 @@ class ElasticitySolver(NonlinearPhysics):
         """ set_circulation(circulation) joins the cavities, in the order of add_cavity, to
             the circulation. The pressures of the cavities are then unknowns of advance;
             solve keeps them as they are. The load factor multiplies them, as all the
-            loads: it must not be 0 (advance(dt,load=1) the first time). """
+            loads: it must not be 0 (advance(dt,load=1) the first time). During a step of
+            the generalized-alpha method they act with the load factor of the end of the
+            step, the other loads with that of w: with a load that changes during the step
+            the two differ. CircAdapt starts from its own 'pressures' (0 by default): when
+            solve loads the cavities first, give it the same ones. """
         self._Circulation   = circulation
         self._ready_for_run = False
 
@@ -465,6 +469,14 @@ class ElasticitySolver(NonlinearPhysics):
         self._set_rates(0.0, 0.0, [])
         self._Scheme.reset()
         self._last_step = None
+        # the equations of the last step are not those of this equilibrium: with 0
+        # Newton iterations U stayed the same object and reaction() was the one of the step
+        self._solved         = None
+        self._solved_tension = None
+        if self._Active is not None:
+            # a tension changed since the last step (set_tension): the assembler sees it
+            # only after update_element_data (a tip 0.26 where it is 0.70)
+            self._Assembler.update_element_data()
         return(self._find(load))
 
     def _set_rates(self, rate: float, accel: float, known: list):
@@ -514,6 +526,42 @@ class ElasticitySolver(NonlinearPhysics):
             the step, if there is no solution: try a smaller dt.
         """
         self._require_ready()
+        kept = self._step_state()
+        try:
+            return(self._advance(dt, calcium, load))
+        except Exception as err:
+            # an error in a step (a singular factor, a circulation that cannot be
+            # integrated) left it half done: the tension one step ahead of the solid
+            self._set_step_state(kept)
+            print(f"Unexpected {err=}, {type(err)=}")
+            raise
+
+    def _step_state(self) -> tuple:
+        """ what a step changes, for _set_step_state """
+        tension     = None if self._Active is None else (self._Active.Tension().state(), self._Active.interpolation())
+        circulation = None if self._Circulation is None or self._Border is None else (self._Circulation.state(), self._Border.values())
+        return((self._U, self._load, self._time, self._rates, self._solved, self._solved_tension, self._settled,
+                self._tension_start, self._last_step, self._Scheme.state(), tension, circulation))
+
+    def _set_step_state(self, state: tuple):
+        """ gives back a _step_state() """
+        (self._U, self._load, self._time, rates, self._solved, self._solved_tension, self._settled,
+         self._tension_start, self._last_step, scheme, tension, circulation) = state
+        self._set_rates(*rates)
+        self._set_load(self._load)
+        self._Scheme.set_state(scheme)
+        self._alpha_step = None
+        self._prediction = None
+        if circulation is not None:
+            self._Circulation.set_state(circulation[0])
+            self._Border.set_values(circulation[1])
+        if tension is not None:
+            self._Active.Tension().set_state(tension[0])
+            self._Active.set_interpolation_state(tension[1])
+            self._Assembler.update_element_data()
+
+    def _advance(self, dt: float, calcium: np.ndarray, load: float) -> bool:
+        """ the step of advance() """
         if self._Active is None:
             if (self._rho == 0.0 and self._viscosity == 0.0 and self._stiffness_damping == 0.0
                     and not any(form.viscous() for _, form in self._supports)):

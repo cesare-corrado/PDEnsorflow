@@ -89,6 +89,15 @@ class ActiveStress:
         tension = np.asarray(tension, dtype=np.float64)
         self._interpolation = (np.full((tension.shape[0], 1), alpha), tension, np.asarray(stretch, dtype=np.float64))
 
+    def interpolation(self) -> tuple:
+        """ interpolation() returns what set_interpolation gave (None for the end of the
+            step), for set_interpolation_state """
+        return(self._interpolation)
+
+    def set_interpolation_state(self, state: tuple):
+        """ set_interpolation_state(state) gives back an interpolation() """
+        self._interpolation = state
+
     def element_data(self) -> dict:
         """ element_data() returns the directions and the data of the tension """
         data = {'active_' + name: axis for name, axis in self._axes.items()}
