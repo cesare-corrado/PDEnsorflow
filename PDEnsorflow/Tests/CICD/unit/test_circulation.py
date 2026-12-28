@@ -256,3 +256,29 @@ def test_the_mid_point_rule_does_not_make_the_cavity_pressure_oscillate():
     R    = solver._solved_residual().numpy()[:solver.space().size(), 0]
     print('free residual of the reactions', np.abs(R * free).max())
     assert np.abs(R * free).max() < 1.0e-6
+
+
+def test_one_flow_for_each_newton_iteration(monkeypatch):
+    """residual() and diagonal() of a Newton iteration ask the circulation for the flows
+    of the same pressures; CircAdapt computed them twice (an integration for each cavity
+    and one more). The flows are kept until the pressures or the step change, and the
+    results are the same to the bit."""
+    from gpuSolve.physics.circulation.cavity_border import CavityBorder
+
+    def beat(cached):
+        if not cached:
+            monkeypatch.setattr(CavityBorder, '_flow', lambda self: self._Circulation.flow(self.end_pressures()))
+        model       = CircAdapt({'cavities': ['LV'], 'substep': 2.0e-4})
+        calls       = []
+        flow        = model.flow
+        model.flow  = lambda p: calls.append(1) or flow(p)
+        solver, run = _ventricle(model, lambda t: 0.0)
+        volume      = run(np.arange(0.0, 3.0 + 1.0e-9, 1.0))
+        monkeypatch.undo()
+        return(volume, len(calls))
+
+    volume, calls = beat(True)
+    again, before = beat(False)
+    print('flow() calls with the kept flows', calls, 'without', before)
+    np.testing.assert_array_equal(volume, again)
+    assert calls < 0.75 * before

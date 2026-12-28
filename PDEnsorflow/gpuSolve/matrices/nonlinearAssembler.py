@@ -70,6 +70,10 @@ class NonlinearAssembler:
         # the arrays with a row per element on the device, cut into batches once:
         # opt-in, as it takes device memory for the whole run (see the class note)
         self._device_arrays : bool   = False
+        # the indices of the pattern on the device, made at the first matrix(): from the
+        # numpy array each call copied them from the host (0.05 s of 0.13 s for a Jacobian
+        # of 5.9 million entries on the GPU). On by default: the matrix is the same to the bit
+        self._device_indices : tf.Tensor = None
         if config is not None:
             for attribute in self.__dict__.keys():
                 if attribute[1:] in config.keys():
@@ -279,6 +283,7 @@ class NonlinearAssembler:
         self._rows, self._cols = rows[order], cols[order]
         self._order   = tf.constant(order, dtype=tf.int32 if order.shape[0] < 2**31 else tf.int64)
         self._indices = np.stack([self._rows, self._cols], axis=1).astype(np.int64)
+        self._device_indices = None
         self.__setup_fixed_entries()
 
     def __missing_diagonals(self, blocks: list) -> list:
@@ -631,7 +636,9 @@ class NonlinearAssembler:
     def matrix(self, values: tf.Tensor) -> CSRSparseMatrix:
         """ matrix(values) returns the sparse matrix with the given entries, in the
             order of pattern() """
-        return(CSRSparseMatrix(tf.sparse.SparseTensor(self._indices, values, (self.size(), self.size()))))
+        if self._device_indices is None:
+            self._device_indices = tf.constant(self._indices)
+        return(CSRSparseMatrix(tf.sparse.SparseTensor(self._device_indices, values, (self.size(), self.size()))))
 
     def jacobian(self, U: tf.Tensor) -> CSRSparseMatrix:
         """ jacobian(U) returns the derivative of the residual as a sparse matrix """

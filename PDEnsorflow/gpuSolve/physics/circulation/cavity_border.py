@@ -41,6 +41,13 @@ class CavityBorder:
         # the pressures of w (the unknowns) of the last step, those of its equations;
         # None before a step of the solid with the circulation
         self._last_w : np.ndarray             = None
+        # the flows of the last pressures, (pressures, flow, slope): residual() and
+        # diagonal() of one Newton iteration ask for the same ones, and with CircAdapt
+        # each costs an integration per cavity and one more; dropped by begin_step,
+        # after which the circulation is at a new step or its valves have changed. On by
+        # default: the results are the same to the bit (closed loop of Tests/FEM/Elasticity,
+        # 0.1 beats: 70 calls instead of 123, 3.5 s instead of 6.4 s of 35 s)
+        self._flows : tuple                   = None
 
     def setup(self, nfield: int, rest: np.ndarray):
         """ setup(nfield,rest): the number of unknowns of the displacement, and its value at
@@ -72,6 +79,14 @@ class CavityBorder:
         self._old          = U.numpy()[:self._nfield, 0]
         self._volumes      = np.array([cavity.volume(self._old) for cavity in self._cavities])
         self._pressures    = self.values()
+        self._flows        = None
+
+    def _flow(self) -> tuple:
+        """ the flow and its derivative at end_pressures() """
+        pressures = self.end_pressures()
+        if self._flows is None or not np.array_equal(self._flows[0], pressures):
+            self._flows = (pressures.copy(),) + tuple(self._Circulation.flow(pressures))
+        return(self._flows[1], self._flows[2])
 
     def end_pressures(self) -> np.ndarray:
         """ end_pressures() returns the pressures at the end of the step: the unknowns are
@@ -114,7 +129,7 @@ class CavityBorder:
 
     def residual(self, U: tf.Tensor) -> np.ndarray:
         new     = self._new(U)
-        flow, _ = self._Circulation.flow(self.end_pressures())
+        flow, _ = self._flow()
         volume  = np.array([cavity.volume(new) for cavity in self._cavities])
         return((volume - self._volumes + self._dt * flow) / self._rest)
 
@@ -136,5 +151,5 @@ class CavityBorder:
         return(G / ((1.0 - self._af) * self._rest[:, None]))
 
     def diagonal(self, U: tf.Tensor) -> np.ndarray:
-        _, slope = self._Circulation.flow(self.end_pressures())
+        _, slope = self._flow()
         return(self._dt * slope * self._slope_factor() / self._rest[:, None])

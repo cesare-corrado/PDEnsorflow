@@ -59,7 +59,8 @@ nearby matrix reused.
 Quadrature rules on every monomial, shape functions, numbering of `FunctionSpace`,
 Jacobian against finite differences of the residual (two fields, boundary forms,
 imposed values), and orders of convergence to a manufactured solution in 1D, 2D and
-3D, order 1 and 2. Meshes and problems shared with the next files are in
+3D, order 1 and 2; `matrix()` keeps the indices of the pattern on the device and gives
+the same matrix. Meshes and problems shared with the next files are in
 `nonlinear_helpers.py`.
 
 ### `test_nonlinear_solvers.py` &mdash; `Newton` and `Broyden`
@@ -130,7 +131,9 @@ inflation, the volume gained equal to the integral of the inflow; an isovolumic
 contraction with both time schemes, the volume constant to 1e-9, and with the mid-point rule
 without oscillation of the pressure (1.198 -0.275 1.832 0.336 ... before, and a valve opened),
 its reaction that of the equations of the step; the small ventricle as the
-left ventricle of `CircAdapt`, its volume that of the chamber of the model to 1e-8. Loaded by
+left ventricle of `CircAdapt`, its volume that of the chamber of the model to 1e-8, with one
+flow of the circulation per Newton iteration (21 calls before, 12 now, the same volumes to the
+bit). Loaded by
 `solve` first, the chamber takes the volume of the cavity at the first step and the blood
 of the model gains the inflation.
 With AMG and `adaptive_toll`, the isovolumic contraction gives the same pressures (1e-6)
