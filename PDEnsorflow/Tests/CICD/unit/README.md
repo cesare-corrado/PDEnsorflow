@@ -79,7 +79,10 @@ preconditioner, a CG solve exact at its last iteration has not failed, the graph
 a preconditioner set up again, and `BorderedNewton` counts the failed solves of each solve.
 With `precond_growth` 0 the solves of one Jacobian share one set-up (each set it up again), a
 failed solve with an LU just factorised for its matrix is not repeated with the same factors,
-and a zero right-hand side of CG (5 iterations of its batched test) is not the reference.
+and a zero right-hand side of CG (5 iterations of its batched test) is not the reference. The
+counts of CG, multiples of 5, are not a growth (4 and 6 iterations counted 5 and 10), its graph
+loop stops at `maxiter`, and it skips the preconditioner solve of ||M^-1 b|| when X0 is zero or
+`toll_rel` is 0.
 
 `set_reference_residual` makes the next solve stop at `toll_rel` times the given norm, once.
 
@@ -317,7 +320,7 @@ assigned `ID[j]` list must not drop a tag. The default `mostfrequent` rule is
 asserted untouched in the same module.
 
 ### `test_material_properties.py` &mdash; one value per element from `MaterialProperties`
-`element_array` gives, for a uniform property, a property per region and one per element, the values of `ElementProperty` element by element; it reads regions of any shape flat; it refuses a missing property, a region missing from the map and a per-element property of the wrong length. `conductivity_tensors` (the batch tensor of the assembly) equals `conductivity_tensor` on every element to round-off, with fibres of 3 columns and with the sheets (6 columns, which failed before 27 December 2026). The batch stiffness follows the registered conductivity function: an orthotropic one was replaced by the transversely isotropic tensor (0.235 of the largest entry), and one different only in a region the check of three elements missed (0.78; float32 fibres hid it, they failed the check). The mass follows its function on every element too (one giving 7 where beta/beta_ref is 3 got 3, and one with no coefficient in its first region left the whole mass unweighted), and an empty element type assembles (the check asked for its element -1). The positions of the entries of the elements in the COO arrays, found by one search over all the rows, are those of a search in each row (the loop over the elements took 1.6 s of 1.7 s for 48k tetrahedra).
+`element_array` gives, for a uniform property, a property per region and one per element, the values of `ElementProperty` element by element; it reads regions of any shape flat; it refuses a missing property, a region missing from the map and a per-element property of the wrong length. `conductivity_tensors` (the batch tensor of the assembly) equals `conductivity_tensor` on every element to round-off, with fibres of 3 columns and with the sheets (6 columns, which failed before 27 December 2026). The batch stiffness follows the registered conductivity function: an orthotropic one was replaced by the transversely isotropic tensor (0.235 of the largest entry), and one different only in a region the check of three elements missed (0.78; float32 fibres hid it, they failed the check). The mass follows its function on every element too (one giving 7 where beta/beta_ref is 3 got 3, and one with no coefficient in its first region left the whole mass unweighted), and an empty element type assembles (the check asked for its element -1). The positions of the entries of the elements in the COO arrays, found by one search over all the rows, are those of a search in each row (the loop over the elements took 1.6 s of 1.7 s for 48k tetrahedra); removing a function or a property from an empty `MaterialProperties` does nothing (it raised).
 
 ### `test_beta_in_mass.py` &mdash; where beta enters the system
 `beta`, the membrane surface area per unit tissue volume, belongs on the

@@ -482,12 +482,15 @@ def _scatter_positions(connectivity: dict, k0: np.ndarray, elements: np.ndarray)
     rows    = np.repeat(np.arange(npt, dtype=np.int64), lengths)
     cols    = np.concatenate([np.asarray(connectivity[jpt], dtype=np.int64) for jpt in range(npt)]) if npt > 0 else np.zeros(0, dtype=np.int64)
     keys    = rows * npt + cols
-    E       = np.asarray(elements, dtype=np.int64)
-    I       = np.broadcast_to(E.T[:, None, :], (E.shape[1], E.shape[1], E.shape[0]))
-    J       = np.broadcast_to(E.T[None, :, :], (E.shape[1], E.shape[1], E.shape[0]))
-    # the place in the row of i, as the search in that row gave it
-    place   = np.searchsorted(keys, I * npt + J) - start[I]
-    return(np.asarray(k0, dtype=np.int64)[I] + place)
+    E       = np.asarray(elements, dtype=np.int64).T
+    k0      = np.asarray(k0, dtype=np.int64)
+    out     = np.empty((E.shape[0], E.shape[0], E.shape[1]), dtype=np.int64)
+    # one row of the element matrix at a time: all of them at once held 3.5 times the
+    # output in temporaries. The place in the row of i is the one the search in that
+    # row gave
+    for i in range(E.shape[0]):
+        out[i] = k0[E[i]] + np.searchsorted(keys, E[i] * npt + E) - start[E[i]]
+    return(out)
 
 
 def assemble_vectmat_dict(local_matrices_dict,matrix_pattern,domain,matprops,connectivity: dict = None) -> dict[np.ndarray]:

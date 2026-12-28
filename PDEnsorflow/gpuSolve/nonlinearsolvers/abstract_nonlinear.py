@@ -253,10 +253,13 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
             # every later solve was a growth.
             return(tf.identity(self._LinearSolver.X()))
         decades = max(1.0, -np.log10(max(toll, 1.0e-300)))
+        # the counts of ConjGrad are multiples of its check_every: 4 and 6 iterations
+        # were 5 and 10, a growth, and set the preconditioner up again
+        slack   = 2 + (self._LinearSolver.check_every() if hasattr(self._LinearSolver, 'check_every') else 0)
         if self._precond_reference is None:
             self._precond_reference = count
             self._precond_decades   = decades
-        elif self._precond_growth > 0.0 and count > self._precond_growth * self._precond_reference * decades / self._precond_decades + 2:
+        elif self._precond_growth > 0.0 and count > self._precond_growth * self._precond_reference * decades / self._precond_decades + slack:
             # with growth 0 _set_jacobian refreshes the preconditioner of each Jacobian:
             # the test here (a threshold of 2 iterations) set it up again at every
             # solve of the same Jacobian (Broyden: 12 set-ups for 2 Jacobians)

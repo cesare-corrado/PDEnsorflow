@@ -25,7 +25,8 @@ Member functions:
 * `X()`: returns the solution/initial value
 * `verbose()`: returns the verbosity flag
 * `summary()`: prints info on the solver convergence
-* `solve()` solves the linear system using the conjugate gradients
+* `check_every()`: returns how many iterations pass between two tests of the residual (5): the counts of `niters()` are multiples of it, except at `maxiter`; the nonlinear solvers add it to the slack of their test of a growth of the iterations (4 and 6 iterations, counted 5 and 10, rebuilt the preconditioner)
+* `solve()` solves the linear system using the conjugate gradients. The norm ||M^-1 b|| of the relative test costs one more preconditioner solve; it is skipped when `toll_rel` is 0 and when X0 is zero (it is then that of the first residual), with the same results to the bit. The graph loop stops at `maxiter` as the eager one (a pass of 5 ran past it: 7 gave 10).
 
 ## GMRES
 A Class to solve linear systems with the restarted GMRES method. The matrix can be
