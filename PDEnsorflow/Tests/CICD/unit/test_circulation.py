@@ -236,3 +236,23 @@ def test_linear_predictor():
     assert iterations[1] < iterations[0]
     with pytest.raises(ValueError):
         solver.set_predictor('quadratic')
+
+
+def test_the_mid_point_rule_does_not_make_the_cavity_pressure_oscillate():
+    """With rho_inf = 1 the pressure at the end of a step, extrapolated from that of w,
+    carried an error to the next step times -1: an isovolumic ventricle under a tension
+    ramp went 1.198 -0.275 1.832 0.336 2.12 0.336 ... (steady value 1.186) and the negative
+    pressure opened the inflow valve. The reaction of the step is that of its equations,
+    with the cavity pressure of w (a free residual of 1.11 before)."""
+    model = Windkessel({'cavities': [dict(WK, arterial_pressure=20.0)]})
+    solver, run = _ventricle(model, lambda t: 0.5 * t if t < 12 else 6.0, rho=1.0e-3, time_scheme='generalized_alpha', rho_inf=1.0)
+    run(np.arange(0.0, 21.0 + 1.0e-9, 3.0))
+    history  = model.history()
+    pressure = history['pressure'][:, 0]
+    print('pressure of the mid-point rule', np.round(pressure, 3), 'inflow', np.round(history['inflow'][:, 0], 3))
+    assert np.all(pressure > 0.0) and np.all(history['inflow'][:, 0] == 0.0)
+    np.testing.assert_allclose(pressure[-3:], 1.185, atol=2.0e-3)
+    free = solver.Assembler().free_mask().numpy()[:solver.space().size(), 0]
+    R    = solver._solved_residual().numpy()[:solver.space().size(), 0]
+    print('free residual of the reactions', np.abs(R * free).max())
+    assert np.abs(R * free).max() < 1.0e-6
