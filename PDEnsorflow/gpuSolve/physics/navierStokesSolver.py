@@ -81,6 +81,11 @@ class NavierStokesSolver(NonlinearPhysics):
         # the equations of the last step (_equations), saved by the first try of a set-up
         # and kept until one succeeds (a failed one left a new form at time 0)
         self._kept_equations : tuple  = None
+        # set by set_U before a set-up: the state given starts with no history
+        self._given_state : bool      = False
+        if self._time_order not in (1, 2):
+            # 3 raised a KeyError at the second step, after a first one had succeeded
+            raise ValueError('NavierStokesSolver: time_order {}, expected 1 or 2'.format(self._time_order))
 
     def set_mesh(self, mesh: Triangulation):
         """ set_mesh(mesh) assigns the mesh; the flow starts again at rest, at the time it
@@ -97,8 +102,36 @@ class NavierStokesSolver(NonlinearPhysics):
             NonlinearPhysics.impose; select None is the whole boundary """
         super().impose((lambda x: np.ones(x.shape[0], dtype=bool)) if select is None else select, value, components)
 
+    def set_U(self, U: tf.Tensor):
+        """ set_U(U) assigns the state, velocity and pressure: the next step starts from
+            it with no history, as after set_initial_condition at the present time (BDF2
+            took the old velocity of the run with it: a step 118% away) """
+        super().set_U(U)
+        self._Uold = None
+        if self._ready_for_run:
+            self._start_at_rest(self._time)
+        else:
+            self._given_state    = True
+            self._kept_equations = None
+
+    def _start_at_rest(self, time: float):
+        """ the equations of a start at that time: no time term (order 0, as a new form)
+            and no old states; reaction() had those of the last step, and the data of its
+            time """
+        self._Form.set_time_scheme(1.0, 0)
+        self._Assembler.set_old_states([])
+        self._set_time(time)
+
+    def _check_selection(self, select):
+        """ refuses a selection that takes no boundary facet of the present mesh: kept,
+            it made every later set-up fail, and nothing could remove it """
+        if self._spaces is not None and len(self._spaces) > 0 and self._spaces[0].Domain() is self._Domain:
+            if self._spaces[0].facet_nodes(select).shape[0] == 0:
+                raise ValueError('NavierStokesSolver: the selection takes no boundary facet')
+
     def add_slip_wall(self, select, penalty: float):
         """ add_slip_wall(select,penalty) adds a wall without friction, see SlipWall """
+        self._check_selection(select)
         self._slip.append((select, penalty))
         self._ready_for_run = False
 
@@ -112,6 +145,7 @@ class NavierStokesSolver(NonlinearPhysics):
         The velocity is free there. Impose also its tangential components as zero, with
         impose(select,0,components), when the fluid must cross the boundary at a right angle.
         """
+        self._check_selection(select)
         self._pressures.append((select, value, total))
         self._ready_for_run = False
 
@@ -165,7 +199,7 @@ class NavierStokesSolver(NonlinearPhysics):
             (also with a set_U); otherwise the flow and the equations of the last step are
             kept, also after a set-up that failed """
         kept = self._U
-        if not self._new_mesh and self._kept_equations is None and self._Form is not None and self._Assembler is not None:
+        if not self._new_mesh and not self._given_state and self._kept_equations is None and self._Form is not None and self._Assembler is not None:
             self._kept_equations = self._equations()
         super().finalize_for_run()
         self._ready_for_run = False
@@ -173,7 +207,7 @@ class NavierStokesSolver(NonlinearPhysics):
         if self._U is not kept:
             # the old state of the other mesh made the next step fail (incompatible shapes)
             self._Uold = None
-        if self._new_mesh or self._U is not kept or self._kept_equations is None:
+        if self._new_mesh or self._given_state or self._U is not kept or self._kept_equations is None:
             # the equations of a start at rest at the present time (the new form has time 0)
             self._set_time(self._time)
         else:
@@ -181,6 +215,7 @@ class NavierStokesSolver(NonlinearPhysics):
             # moved by 3.9% after a second set-up (an impose, a slip wall)
             self._set_equations(self._kept_equations)
         self._new_mesh       = False
+        self._given_state    = False
         self._kept_equations = None
         self._ready_for_run  = True
 
@@ -220,11 +255,7 @@ class NavierStokesSolver(NonlinearPhysics):
         self._U    = tf.constant(U)
         self._Uold = None
         self._time = time
-        # the equations of a start at rest at that time: reaction() had those of the last
-        # step, and the data of its time
-        self._Form.set_time_scheme(1.0, 0)
-        self._Assembler.set_old_states([])
-        self._set_time(time)
+        self._start_at_rest(time)
 
     def _with_imposed(self, U: tf.Tensor, time: float) -> tf.Tensor:
         dofs, values  = self._imposed_values(time, 1.0)

@@ -74,6 +74,9 @@ class PressureCorrectionSolver(NavierStokesSolver):
         # False: the standard form, without the last term of p
         self._rotational : bool       = True
         super().__init__({'preconditioner': 'jacobi', **({} if config is None else config)})
+        if int(self._sweeps) < 1:
+            # 0 failed at the first step on a pressure correction never computed
+            raise ValueError('PressureCorrectionSolver: sweeps {}, expected 1 or more'.format(self._sweeps))
         self._Velocity : NonlinearAssembler = None
         self._Momentum : Newton       = None
         self._Poisson : ConjGrad      = None
@@ -110,6 +113,19 @@ class PressureCorrectionSolver(NavierStokesSolver):
             (with a mesh of as many unknowns it was kept, and a step was 60% away) """
         super().set_mesh(mesh)
         self._psi, self._projected, self._applied = [], [], None
+
+    def set_U(self, U: tf.Tensor):
+        """ set_U(U): as in NavierStokesSolver; the history of the projection goes too
+            (its old corrections acted on the given state: a step 10 times the flow away) """
+        super().set_U(U)
+        self._psi, self._projected, self._applied = [], [], None
+
+    def impose_pressure(self, select, value, total: bool = True):
+        """ impose_pressure(select,value,total): as in NavierStokesSolver. The pressure
+            put at the given points starts again from the state (the first sweep took that
+            of the first step of the run as the given part) """
+        super().impose_pressure(select, value, total)
+        self._applied = None
 
     def _finish_set_up(self, kept: tf.Tensor):
         """ the matrices and the solvers of the projection; the history of the steps is
@@ -237,14 +253,22 @@ class PressureCorrectionSolver(NavierStokesSolver):
         """ set_initial_condition(velocity,time,pressure): as in NavierStokesSolver, with
             the pressure at the mesh points, an array (npt,) or a function of their
             position. Unlike there the pressure matters: the first step starts from it. """
+        p = None
+        if pressure is not None:
+            # before the velocity: a pressure that fails left the new velocity at the new
+            # time with no pressure
+            self._require_ready()
+            p = pressure(self._spaces[1].coordinates()) if callable(pressure) else pressure
+            p = np.asarray(p, dtype=np.float64).reshape(-1, 1)
+            if p.shape[0] != self._spaces[1].size():
+                raise ValueError('PressureCorrectionSolver: {} pressures for {} points'.format(p.shape[0], self._spaces[1].size()))
         super().set_initial_condition(velocity, time)
         self._psi       = []
         self._projected = []
         self._applied   = None
-        if pressure is not None:
+        if p is not None:
             n       = self._spaces[0].size()
-            p       = pressure(self._spaces[1].coordinates()) if callable(pressure) else pressure
-            self._U = tf.concat([self._U[:n], np.asarray(p, dtype=np.float64).reshape(-1, 1)], axis=0)
+            self._U = tf.concat([self._U[:n], p], axis=0)
             if self._viscous_pressure():
                 # a pressure of a flow: at the given points its viscous part is what it
                 # holds beyond the given value. Without this the first step took all of it
