@@ -819,6 +819,8 @@ def test_failed_set_ups_leave_nothing_behind(monkeypatch):
     with pytest.raises(FloatingPointError):
         amg.update_preconditioner(A.row, A.col, 3.0 * A.data, n * n)
     assert amg.sizes() == []
+    with pytest.raises(RuntimeError, match='no hierarchy'):
+        amg.solve_precond_system(tf.ones((n * n, 1), dtype=tf.float64))
 
 
 def test_jacobi_and_cg_take_another_precision_or_size():
@@ -839,3 +841,71 @@ def test_jacobi_and_cg_take_another_precision_or_size():
         cg.set_X0(tf.zeros((n, 1), dtype=tf.float64))
         cg.solve()
         np.testing.assert_allclose(A @ cg.X().numpy()[:, 0], np.ones(n), atol=1.0e-9)
+
+
+@pytest.mark.parametrize('adaptive', [False, True])
+def test_a_field_in_balance_with_a_border_that_is_not(adaptive):
+    """A field in balance at the start (F = 0) with a border that is not: with
+    adaptive_toll the forcing term divided by zero; with toll 0 the target toll_rel ||F0||
+    was 0, and the solve never converged."""
+    import scipy.sparse as sp
+    from gpuSolve.nonlinearsolvers import BorderedNewton
+    n      = 200
+    A      = sp.diags([-np.ones(n - 1), 2.5 * np.ones(n), -np.ones(n - 1)], [-1, 0, 1]).tocoo()
+    order  = np.argsort(A.row * n + A.col)
+    rows, cols = A.row[order], A.col[order]
+    rng    = np.random.default_rng(0)
+    bvec, w = rng.standard_normal((n, 2)), rng.standard_normal((2, n))
+
+    class Border:
+        """ two unknowns joined to the field """
+        def __init__(self):
+            self._lam = np.zeros(2)
+
+        def size(self) -> int:
+            return(2)
+
+        def values(self) -> np.ndarray:
+            return(self._lam)
+
+        def set_values(self, values: np.ndarray):
+            self._lam = np.array(values, dtype=np.float64)
+
+        def residual(self, U: tf.Tensor) -> np.ndarray:
+            return(w @ U.numpy()[:, 0] - np.array([0.3, -0.2]) - 0.1 * self._lam**2 + 0.05 * self._lam[::-1])
+
+        def columns(self, U: tf.Tensor) -> np.ndarray:
+            return(-bvec)
+
+        def rows(self, U: tf.Tensor) -> np.ndarray:
+            return(w.copy())
+
+        def diagonal(self, U: tf.Tensor) -> np.ndarray:
+            return(np.diag(-0.2 * self._lam) + 0.05 * np.array([[0.0, 1.0], [1.0, 0.0]]))
+    border = Border()
+
+    class Problem:
+        """ A u + u^3 - B lam = 0: in balance at u = 0, lam = 0 """
+        def size(self) -> int:
+            return(n)
+
+        def pattern(self) -> tuple:
+            return(rows, cols)
+
+        def residual(self, U: tf.Tensor) -> tf.Tensor:
+            u = U.numpy()[:, 0]
+            return(tf.constant((A @ u + u**3 - bvec @ border.values())[:, None]))
+
+        def jacobian_values(self, U: tf.Tensor) -> tf.Tensor:
+            J = (A + sp.diags(3.0 * U.numpy()[:, 0]**2)).tocsr()
+            return(tf.constant(np.asarray(J[rows, cols]).ravel()))
+
+        def matrix(self, values: tf.Tensor) -> CSRSparseMatrix:
+            return(CSRSparseMatrix(tf.sparse.SparseTensor(np.stack([rows, cols], axis=1).astype(np.int64), values, (n, n))))
+    solver = BorderedNewton(Problem(), GMRES({'maxiter': 200, 'restart': 50, 'precond': AMGPrecond({'dtype': tf.float64})}),
+                            {'toll': 0.0, 'toll_rel': 1.0e-10, 'toll_border': 1.0e-12, 'linear_toll': 1.0e-12,
+                             'adaptive_toll': adaptive})
+    solver.set_border(border)
+    solver.solve(tf.zeros((n, 1), dtype=tf.float64))
+    print('adaptive', adaptive, 'Newton iterations', solver.niters(), 'residuals', solver.residual_history())
+    assert solver.converged() and solver.niters() <= 5

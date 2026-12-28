@@ -290,3 +290,42 @@ def test_the_batch_takes_uniform_and_per_element_properties(kind, dtype):
         assert _try_batch_sigma('stiffness', 'Tetras', E, mesh, props)[1] == (dtype is np.float64)
         for name in ('mass', 'stiffness'):
             np.testing.assert_array_equal(matrices[0][name], matrices[1][name])
+
+
+def test_the_batch_leaves_what_the_functions_compute_otherwise():
+    """With a float32 beta_ref the batch weighted the mass in float64 (4e-9 away from
+    mass_beta_weight); a float32 property per region with a uniform one went to the batch
+    in float64 (2e-8 away); a per-element map given as a dictionary failed in the batch."""
+    from gpuSolve.entities.boxmesh import box_mesh
+    from gpuSolve.matrices.globalMatrices import _batch_local_matrices
+    from gpuSolve.matrices.localMass import localMass
+    from gpuSolve.matrices.localStiffness import localStiffness
+    from gpuSolve.physics.diffusion_tensor import mass_beta_weight
+    mesh   = box_mesh((3, 2, 2))
+    E      = mesh.Elems()['Tetras']
+    count  = E.shape[0]
+    rng    = np.random.default_rng(0)
+    fibre  = rng.normal(size=(count, 3))
+    mesh._Fibres = fibre / np.linalg.norm(fibre, axis=1, keepdims=True)
+
+    def each_tensor(elemtype, iElem, domain, matprop):
+        return(conductivity_tensor(elemtype, iElem, domain, matprop))
+
+    def each_weight(elemtype, iElem, domain, matprop):
+        return(mass_beta_weight(elemtype, iElem, domain, matprop))
+    cases = {'float32 beta_ref': [('sigma_l', 'uniform', 0.3), ('sigma_t', 'uniform', 0.1), ('beta', 'uniform', 0.15),
+                                  ('beta_ref', 'uniform', np.float32(0.14))],
+             'float32 region and uniform': [('sigma_l', 'region', {1: np.float32(0.3)}), ('sigma_t', 'uniform', 0.1)],
+             'dictionary': [('sigma_l', 'elem', {'Tetras': {i: 0.3 + 0.01 * i for i in range(count)}}), ('sigma_t', 'uniform', 0.1)]}
+    for name, properties in cases.items():
+        props = MaterialProperties()
+        for pname, ptype, value in properties:
+            props.add_element_property(pname, ptype, value)
+        matrices = []
+        for tensor, weight in ((conductivity_tensor, mass_beta_weight), (each_tensor, each_weight)):
+            props.add_ud_function('stiffness', tensor)
+            props.add_ud_function('mass', weight)
+            matrices.append(_batch_local_matrices('Tetras', E, mesh, {'mass': localMass, 'stiffness': localStiffness}, props)[0])
+        for matrix in ('mass', 'stiffness'):
+            print(name, matrix, np.abs(matrices[0][matrix] - matrices[1][matrix]).max())
+            np.testing.assert_array_equal(matrices[0][matrix], matrices[1][matrix])

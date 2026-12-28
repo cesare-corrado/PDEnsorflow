@@ -111,6 +111,23 @@ class BorderedNewton(Newton):
             print(f"Unexpected {err=}, {type(err)=}")
             raise
 
+    def _linear_tolerance(self) -> float:
+        """ the tolerance of the next linear solve: with adaptive_toll, that of Eisenstat
+            and Walker on the distance to convergence of the field and of the border,
+            max(||F|| / target, |g| / toll_border). On ||F|| alone a field in balance with
+            a border that had not converged divided by zero, and a residual that grew in
+            the first step kept the columns at 0.1 for the whole solve (11 Newton
+            iterations instead of 4) """
+        if not self._adaptive_toll:
+            return(self._linear_toll)
+        if len(self._border_history) != len(self._residual_history):
+            # no border (none, or of size 0): the solve is that of Newton
+            return(super()._linear_tolerance())
+        tiny     = np.finfo(np.float64).tiny
+        distance = [max(r / max(self._target, tiny), b / max(self._toll_border, tiny))
+                    for r, b in zip(self._residual_history, self._border_history)]
+        return(self._forcing(distance, 1.0))
+
     def _bordered_step(self, U: tf.Tensor, R: tf.Tensor, lam: np.ndarray, g: np.ndarray) -> tuple:
         """ one iteration: the correction, then the longest step that lowers the merit """
         border = self._Border
@@ -145,6 +162,10 @@ class BorderedNewton(Newton):
         # of zero (a solid in balance, a volume that has not changed yet) gives no scale
         force  = float(tf.norm(tf.linalg.matmul(B, tf.constant(dlam[:, None].astype(dtype)))))
         change = float(np.abs(G @ Xn[:, 0]).max())
+        if self._niters == 0 and self._target == 0.0:
+            # a field in balance at the start (toll 0): toll_rel of a zero norm never let
+            # the solve converge; the forces of the first change of the border are the scale
+            self._target = self._toll_rel * force
         scale  = (max(self._residual_history[-1], force, self._target), max(self._border_history[-1], change, self._toll_border))
         merit  = self._residual_history[-1] / scale[0] + self._border_history[-1] / scale[1]
         s      = 1.0

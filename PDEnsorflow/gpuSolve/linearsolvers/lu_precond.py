@@ -52,9 +52,10 @@ class LUPrecond(AbstractPrecond):
     def build_preconditioner(self, I: np.ndarray, J: np.ndarray, V: np.ndarray, msize: int):
         """ build_preconditioner(I,J,V,msize): factorises the matrix in sparse coo
             form; raises RuntimeError when it is singular """
-        A = sp.csc_matrix((np.asarray(V, dtype=np.float64), (I, J)), shape=(msize, msize))
-        # a singular matrix raises: the factors of the last one stayed and solved with it
+        # a singular matrix raises (and a matrix that cannot be built): the factors of
+        # the last one stayed and solved with it
         self._factors = None
+        A = sp.csc_matrix((np.asarray(V, dtype=np.float64), (I, J)), shape=(msize, msize))
         if self._symmetric_pattern:
             self._factors = spla.splu(A, permc_spec='MMD_AT_PLUS_A', diag_pivot_thresh=self._pivot,
                                       options={'SymmetricMode': True})
