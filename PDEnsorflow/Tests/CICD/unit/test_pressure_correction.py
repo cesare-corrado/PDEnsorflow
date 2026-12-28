@@ -254,6 +254,28 @@ def test_a_restart_from_the_steady_flow_stays_there(total):
     assert gap[0] < 1.0e-7 and gap[1] < 1.0e-6
 
 
+def test_a_given_pressure_on_a_running_flow_keeps_it():
+    """A static pressure of 0 given on the open half of the outlet of a steady flow is
+    the same condition: the first step took the given part of the pressure of the first
+    step of the run (1e-2 away), then all the pressure at the new points (1.8e-2). The
+    points given before keep their given part, the new ones take 0."""
+    run = PressureCorrectionSolver({'mu': 0.5, 'dt': 0.5, 'linear_toll': 1.0e-10, 'sweeps': 4})
+    run.set_mesh(box_mesh((6, 4), (2.0, 1.0)))
+    run.impose(_walls)
+    run.impose_pressure(_left, 1.0, False)
+    run.impose_pressure(lambda x: (x[:, 0] > 2.0 - 1.0e-9) & (x[:, 1] < 0.5), 0.0, False)
+    run.finalize_for_run()
+    for _ in range(60):
+        assert run.step()
+    steady = run.velocity()
+    assert run.step() and np.abs(run.velocity() - steady).max() < 1.0e-8
+    run.impose_pressure(lambda x: (x[:, 0] > 2.0 - 1.0e-9) & (x[:, 1] > 0.5), 0.0, False)
+    assert run.step()
+    gap = np.abs(run.velocity() - steady).max()
+    print('a step after the new given pressure', gap, 'speed', np.abs(steady).max())
+    assert gap < 1.0e-8
+
+
 def test_the_rotational_term_of_the_symmetric_stress():
     """div 2 mu eps(u) = -mu curl curl u + 2 mu grad div u: the rotational term is 2 mu div
     u. A channel driven by a pressure that grows from 0, against the monolithic solver at
@@ -497,13 +519,30 @@ def test_a_given_state_starts_with_no_history(kind):
     assert gap < 1.0e-4
     with pytest.raises(ValueError, match='no boundary facet'):
         solver.add_slip_wall(lambda x: x[:, 0] > 5.0, 10.0)
+    with pytest.raises(ValueError, match='no boundary facet'):
+        solver.impose(lambda x: x[:, 0] > 5.0)
+    with pytest.raises(ValueError, match='set_U'):
+        solver.set_U(np.zeros((10, 1)))
     assert solver.step()
+    # before the first set-up and after a new mesh
+    other  = kind({'mu': 0.1})
+    other.set_mesh(mesh)
+    with pytest.raises(ValueError, match='no boundary facet'):
+        other.add_slip_wall(lambda x: x[:, 0] > 5.0, 10.0)
+    solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+    with pytest.raises(ValueError, match='no boundary facet'):
+        solver.impose_pressure(lambda x: x[:, 0] > 5.0, 0.0)
+    fresh  = _driven(kind, mesh)
+    fresh.set_U(np.zeros((10, 1)))
+    with pytest.raises(ValueError, match='set_U'):
+        fresh.finalize_for_run()
     time   = solver.ctime()
     if kind is PressureCorrectionSolver:
         with pytest.raises(ValueError, match='pressures for'):
             solver.set_initial_condition(lambda x: np.zeros((x.shape[0], 2)), 0.0, np.zeros(3))
         assert solver.ctime() == time
-        with pytest.raises(ValueError, match='sweeps'):
-            kind({'sweeps': 0})
+        for sweeps in (0, 2.5):
+            with pytest.raises(ValueError, match='sweeps'):
+                kind({'sweeps': sweeps})
     with pytest.raises(ValueError, match='time_order'):
         kind({'time_order': 3})

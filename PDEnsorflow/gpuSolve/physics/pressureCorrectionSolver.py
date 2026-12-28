@@ -74,7 +74,7 @@ class PressureCorrectionSolver(NavierStokesSolver):
         # False: the standard form, without the last term of p
         self._rotational : bool       = True
         super().__init__({'preconditioner': 'jacobi', **({} if config is None else config)})
-        if int(self._sweeps) < 1:
+        if not isinstance(self._sweeps, (int, np.integer)) or self._sweeps < 1:
             # 0 failed at the first step on a pressure correction never computed
             raise ValueError('PressureCorrectionSolver: sweeps {}, expected 1 or more'.format(self._sweeps))
         self._Velocity : NonlinearAssembler = None
@@ -92,6 +92,8 @@ class PressureCorrectionSolver(NavierStokesSolver):
         # the part of p that the given pressures put at their points: P, or P - rho |u|^2 / 2
         # for a total pressure, of the last step (see _viscous_pressure)
         self._applied : tf.Tensor     = None
+        # the given points of the run before an impose_pressure (None: no new one)
+        self._given_before : np.ndarray = None
         self._free_pressure : tf.Tensor = None
         # phi/a0 of the last two steps, the most recent first
         self._psi : list              = []
@@ -113,19 +115,37 @@ class PressureCorrectionSolver(NavierStokesSolver):
             (with a mesh of as many unknowns it was kept, and a step was 60% away) """
         super().set_mesh(mesh)
         self._psi, self._projected, self._applied = [], [], None
+        self._given_before = None
 
     def set_U(self, U: tf.Tensor):
         """ set_U(U): as in NavierStokesSolver; the history of the projection goes too
-            (its old corrections acted on the given state: a step 10 times the flow away) """
+            (its old corrections acted on the given state: a step 10 times the flow away).
+            As at a start, the pressure at the given points is all given part: no viscous
+            force there in the first sweep, right for a state at rest. To go on with a
+            flow, give its pressure to set_initial_condition(velocity, time, pressure),
+            which takes what it holds beyond the given value as its viscous part (with
+            set_U a restart from the steady flow moves by 3.8e-3 of its speed) """
         super().set_U(U)
         self._psi, self._projected, self._applied = [], [], None
+        self._given_before = None
 
     def impose_pressure(self, select, value, total: bool = True):
-        """ impose_pressure(select,value,total): as in NavierStokesSolver. The pressure
-            put at the given points starts again from the state (the first sweep took that
-            of the first step of the run as the given part) """
+        """ impose_pressure(select,value,total): as in NavierStokesSolver. In a run, the
+            points given before keep their given part, and the new ones, open until now
+            (-p + q = 0 there), take a given part of 0: their pressure is the viscous part
+            q of the flow. Dropped, all the pressure was taken as given there (a steady
+            flow given 0 where it was open moved by 1.8e-2); kept, they had the given part
+            of the first step of the run (1e-2) """
+        given = self._given_nodes() if self._applied is not None and self._given_before is None else None
         super().impose_pressure(select, value, total)
-        self._applied = None
+        if given is not None:
+            self._given_before = given
+
+    def _given_nodes(self) -> np.ndarray:
+        """ the pressure points of the given pressures of the present set-up """
+        if len(self._pressure_nodes) == 0:
+            return(np.zeros(0, dtype=np.int64))
+        return(np.unique(np.concatenate(self._pressure_nodes)))
 
     def _finish_set_up(self, kept: tf.Tensor):
         """ the matrices and the solvers of the projection; the history of the steps is
@@ -157,6 +177,7 @@ class PressureCorrectionSolver(NavierStokesSolver):
                      and (self._applied is None or self._applied.shape[0] == pressure.size()))
             if kept is None or self._U is not kept or not sizes:
                 self._psi, self._projected, self._applied = [], [], None
+                self._given_before = None
             # without viscosity the rotational term is zero, and the two forms are one
             if not self._rotational and self._mu > 0.0 and self._open_nodes.shape[0] > 0:
                 print('WARNING: PressureCorrectionSolver with rotational False and an open boundary: the '
@@ -266,6 +287,7 @@ class PressureCorrectionSolver(NavierStokesSolver):
         self._psi       = []
         self._projected = []
         self._applied   = None
+        self._given_before = None
         if p is not None:
             n       = self._spaces[0].size()
             self._U = tf.concat([self._U[:n], p], axis=0)
@@ -284,6 +306,13 @@ class PressureCorrectionSolver(NavierStokesSolver):
     def _step(self, equations: tuple) -> bool:
         """ the step of step(): False, with the present state kept, if a linear solver
             does not converge """
+        if self._given_before is not None and self._applied is not None:
+            # the points given since the last step were open: a given part of 0
+            new     = np.setdiff1d(self._given_nodes(), self._given_before)
+            applied = self._applied.numpy().copy()
+            applied[new] = 0.0
+            self._applied = tf.constant(applied)
+        self._given_before = None
         order = 1 if self._Uold is None else self._time_order
         n     = self._spaces[0].size()
         self._Form.set_time_scheme(self._dt, order)
