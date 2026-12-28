@@ -139,7 +139,9 @@ class ConjGrad:
         """
         set_RHS(RHS) assigns  the righ-hand side of the linear problem to the solver
         """
-        if self._RHS is not None:
+        # a problem of another size or precision needs new variables (assign raised)
+        RHS = tf.convert_to_tensor(RHS)
+        if self._RHS is not None and self._RHS.shape == RHS.shape and self._RHS.dtype == RHS.dtype:
             self._RHS.assign(RHS)
         else:
             self._RHS = tf.Variable(RHS, trainable=False)
@@ -148,7 +150,8 @@ class ConjGrad:
         """
         set_X0(X0) assigns the inital guess X0 to the solver
         """
-        if self._X is not None:
+        X0 = tf.convert_to_tensor(X0)
+        if self._X is not None and self._X.shape == X0.shape and self._X.dtype == X0.dtype:
             self._X.assign(X0)
         else:
             self._X = tf.Variable(X0)

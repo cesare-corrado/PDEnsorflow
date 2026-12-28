@@ -61,7 +61,8 @@ Quadrature rules on every monomial, shape functions, numbering of `FunctionSpace
 Jacobian against finite differences of the residual (two fields, boundary forms,
 imposed values), and orders of convergence to a manufactured solution in 1D, 2D and
 3D, order 1 and 2; `matrix()` keeps the indices of the pattern on the device and gives
-the same matrix; a pattern whose set-up failed is built again (the next assembly failed).
+the same matrix; a pattern whose set-up failed is built again (the next assembly failed); a fixed
+unknown in no element is named (an AttributeError before).
 Meshes and problems shared with the next files are in
 `nonlinear_helpers.py`.
 
@@ -87,7 +88,11 @@ loop stops at `maxiter`, and it skips the preconditioner solve of ||M^-1 b|| whe
 `toll_rel` is 0, in both loops; a Jacobian with a part outside the pattern and `ConjGrad` gives a
 ValueError that names GMRES (an AttributeError before). A zero right-hand side from a guess
 returns zero (it ran to maxiter as a failure), and the graph loop of CG without a preconditioner
-traces once.
+traces once. With `warm_columns`, a column that waits for a set-up of the preconditioner starts
+from zero (no set-up came after: 293 GMRES iterations per solve against 109, 557 against 294
+with AMG); a failed LU or AMG update leaves no factors or levels (they solved with the old ones,
+or with levels of two matrices); Jacobi takes a residual of another precision and CG a problem
+of another size (both raised).
 
 `set_reference_residual` makes the next solve stop at `toll_rel` times the given norm, once.
 

@@ -128,7 +128,12 @@ class BorderedNewton(Newton):
         # does, and an inexact Newton step stays one with both inexact (with a fixed
         # tolerance, toll is linear_toll)
         warm   = self._warm_columns and self._columns is not None and self._columns.shape == B.shape
-        Y      = tf.concat([self._solve_linear(B[:, j:j + 1], toll, self._columns[:, j:j + 1] if warm else None)
+        # a column waiting for a set-up of the preconditioner (the solve of X found a
+        # growth) starts from zero: from a guess it set no reference, and the next one
+        # came from the solve of X of the next Jacobian, with the old preconditioner (19
+        # iterations where the new one needs 1: no more set-ups, 2.9 times the iterations)
+        Y      = tf.concat([self._solve_linear(B[:, j:j + 1], toll,
+                                               self._columns[:, j:j + 1] if warm and self._precond_ready else None)
                             for j in range(B.shape[1])], axis=1)
         if self._warm_columns:
             self._columns = Y

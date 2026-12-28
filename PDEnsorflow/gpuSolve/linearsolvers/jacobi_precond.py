@@ -45,6 +45,10 @@ class JacobiPrecond(AbstractPrecond):
         solving z = M^-1 r.
         For a jacobi preconditioner, N^1 is easily evaluated.
         """
+        if residual.dtype != self._V.dtype:
+            # the default float32 met a float64 problem (the default of NonlinearAssembler)
+            # and the product raised; the residual keeps its precision
+            return(tf.multiply(tf.cast(self._V, residual.dtype), residual))
         Z = tf.multiply(self._V,residual)
         return (Z)
         

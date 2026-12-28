@@ -332,3 +332,16 @@ def test_a_pattern_that_failed_is_built_again(monkeypatch):
     monkeypatch.undo()
     fresh     = NonlinearAssembler([space], NonlinearDiffusion(), {'quad_degree': 3})
     np.testing.assert_array_equal(assembler.jacobian_values(U).numpy(), fresh.jacobian_values(U).numpy())
+
+
+def test_a_fixed_unknown_in_no_element_is_named():
+    """A fixed node in no element left the pattern None in the middle of its set-up, and
+    the assembly failed with an AttributeError."""
+    from gpuSolve.entities.boxmesh import box_mesh
+    mesh       = box_mesh((3, 3))
+    mesh._Pts  = np.vstack([mesh.Pts(), [[5.0, 5.0, 0.0]]])
+    space      = FunctionSpace(mesh, {'order': 1})
+    assembler  = NonlinearAssembler([space], NonlinearDiffusion(), {'quad_degree': 3})
+    assembler.set_fixed_dofs(np.concatenate([space.boundary_nodes(), [space.nnodes() - 1]]))
+    with pytest.raises(ValueError, match='in no element'):
+        assembler.jacobian_values(tf.zeros((assembler.size(), 1), dtype=tf.float64))

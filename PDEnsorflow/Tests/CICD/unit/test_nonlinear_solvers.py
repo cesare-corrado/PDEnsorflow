@@ -712,3 +712,130 @@ def test_a_zero_right_hand_side_from_a_guess_is_zero(kind):
             plain.set_X0(start * tf.ones((n, 1), dtype=tf.float64))
             plain.solve()
         assert plain._graph_solve.experimental_get_tracing_count() == 1
+
+
+@pytest.mark.parametrize('kind', ['lu', 'amg'])
+def test_warm_columns_set_their_preconditioner_up(kind):
+    """With warm_columns a column waiting for a set-up of the preconditioner started from
+    a guess and set no reference: the next came from the solve of the next Jacobian with
+    the old preconditioner (19 GMRES iterations where the new one needs 1), and no set-up
+    came after (293 iterations per solve against 109 from zero; 557 against 294 with AMG)."""
+    import scipy.sparse as sp
+    from gpuSolve.nonlinearsolvers import BorderedNewton
+    n      = 60 if kind == 'lu' else 3000
+    A      = sp.diags([-np.ones(n - 1), 2.5 * np.ones(n), -np.ones(n - 1)], [-1, 0, 1]).tocoo()
+    order  = np.argsort(A.row * n + A.col)
+    rows, cols = A.row[order], A.col[order]
+    rng    = np.random.default_rng(0)
+    bvec, f, w = rng.standard_normal((n, 2)), rng.standard_normal(n), rng.standard_normal((2, n))
+
+    class Border:
+        """ two unknowns joined to the field, as the pressures of two cavities """
+        def __init__(self):
+            self._lam = np.zeros(2)
+
+        def size(self) -> int:
+            return(2)
+
+        def values(self) -> np.ndarray:
+            return(self._lam)
+
+        def set_values(self, values: np.ndarray):
+            self._lam = np.array(values, dtype=np.float64)
+
+        def residual(self, U: tf.Tensor) -> np.ndarray:
+            return(w @ U.numpy()[:, 0] - np.array([0.3, -0.2]) - 0.1 * self._lam**2 + 0.05 * self._lam[::-1])
+
+        def columns(self, U: tf.Tensor) -> np.ndarray:
+            return(-bvec)
+
+        def rows(self, U: tf.Tensor) -> np.ndarray:
+            return(w.copy())
+
+        def diagonal(self, U: tf.Tensor) -> np.ndarray:
+            return(np.diag(-0.2 * self._lam) + 0.05 * np.array([[0.0, 1.0], [1.0, 0.0]]))
+    border = Border()
+
+    class Problem:
+        """ A u + u^3 - B lam = f """
+        def size(self) -> int:
+            return(n)
+
+        def pattern(self) -> tuple:
+            return(rows, cols)
+
+        def residual(self, U: tf.Tensor) -> tf.Tensor:
+            u = U.numpy()[:, 0]
+            return(tf.constant((A @ u + u**3 - bvec @ border.values() - f)[:, None]))
+
+        def jacobian_values(self, U: tf.Tensor) -> tf.Tensor:
+            J = (A + sp.diags(3.0 * U.numpy()[:, 0]**2)).tocsr()
+            return(tf.constant(np.asarray(J[rows, cols]).ravel()))
+
+        def matrix(self, values: tf.Tensor) -> CSRSparseMatrix:
+            return(CSRSparseMatrix(tf.sparse.SparseTensor(np.stack([rows, cols], axis=1).astype(np.int64), values, (n, n))))
+    totals = {}
+    for warm in (False, True):
+        precond = LUPrecond() if kind == 'lu' else AMGPrecond({'dtype': tf.float64})
+        solver  = BorderedNewton(Problem(), GMRES({'maxiter': 200, 'restart': 50, 'precond': precond}),
+                                 {'toll': 1.0e-12, 'toll_rel': 0.0, 'toll_border': 1.0e-12, 'linear_toll': 1.0e-12, 'warm_columns': warm})
+        solver.set_border(border)
+        totals[warm] = []
+        for _ in range(3):
+            border.set_values(np.zeros(2))
+            solver.solve(tf.zeros((n, 1), dtype=tf.float64))
+            assert solver.converged()
+            totals[warm].append(sum(solver.linear_history()))
+    print(kind, 'GMRES iterations per solve, from zero and warm', totals)
+    assert sum(totals[True]) <= 1.05 * sum(totals[False])
+
+
+def test_failed_set_ups_leave_nothing_behind(monkeypatch):
+    """A failed LU kept the factors of the last matrix and solved with them; a failed AMG
+    update left the levels of two matrices (a V-cycle 0.18 away from the old one)."""
+    import scipy.sparse as sp
+    from gpuSolve.linearsolvers.amg_precond import AMGPrecond as AMG
+    n    = 40
+    T    = sp.diags([-np.ones(n - 1), 2.0 * np.ones(n), -np.ones(n - 1)], [-1, 0, 1])
+    A    = (sp.kron(sp.eye(n), T) + sp.kron(T, sp.eye(n))).tocoo()
+    lu   = LUPrecond()
+    lu.build_preconditioner(A.row, A.col, A.data, n * n)
+    with pytest.raises(RuntimeError):
+        lu.build_preconditioner(A.row, A.col, 0.0 * A.data, n * n)
+    with pytest.raises(RuntimeError, match='no factors'):
+        lu.solve_precond_system(tf.ones((n * n, 1), dtype=tf.float64))
+    amg  = AMG({'dtype': tf.float64, 'coarse_size': 50})
+    amg.build_preconditioner(A.row, A.col, A.data, n * n)
+    assert len(amg.sizes()) > 2
+    calls = []
+    set_operator = amg._set_operator
+
+    def fails_at_the_second_level(level, matrix):
+        calls.append(1)
+        if len(calls) == 2:
+            raise FloatingPointError('an error at the second level')
+        return(set_operator(level, matrix))
+    monkeypatch.setattr(amg, '_set_operator', fails_at_the_second_level)
+    with pytest.raises(FloatingPointError):
+        amg.update_preconditioner(A.row, A.col, 3.0 * A.data, n * n)
+    assert amg.sizes() == []
+
+
+def test_jacobi_and_cg_take_another_precision_or_size():
+    """JacobiPrecond (float32 by default) raised on a float64 residual, the default of
+    NonlinearAssembler; ConjGrad raised on a right-hand side of another size."""
+    import scipy.sparse as sp
+    from gpuSolve.linearsolvers import ConjGrad
+    jacobi = JacobiPrecond()
+    jacobi.build_preconditioner(np.arange(3), np.arange(3), np.array([2.0, 4.0, 8.0]), 3)
+    z      = jacobi.solve_precond_system(tf.constant([[1.0], [1.0], [1.0]], dtype=tf.float64))
+    assert z.dtype == tf.float64
+    np.testing.assert_allclose(z.numpy()[:, 0], [0.5, 0.25, 0.125])
+    cg     = ConjGrad({'maxiter': 200, 'toll': 1.0e-24})
+    for n in (20, 40):
+        A  = sp.diags([-np.ones(n - 1), 2.5 * np.ones(n), -np.ones(n - 1)], [-1, 0, 1]).tocoo()
+        cg.set_matrix(tf.sparse.SparseTensor(np.stack([A.row, A.col], axis=1).astype(np.int64), tf.constant(A.data), A.shape))
+        cg.set_RHS(tf.ones((n, 1), dtype=tf.float64))
+        cg.set_X0(tf.zeros((n, 1), dtype=tf.float64))
+        cg.solve()
+        np.testing.assert_allclose(A @ cg.X().numpy()[:, 0], np.ones(n), atol=1.0e-9)
