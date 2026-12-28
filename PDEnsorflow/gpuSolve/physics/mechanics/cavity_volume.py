@@ -217,7 +217,9 @@ class CavityVolume:
     def _surface_loads(self, displacement: np.ndarray) -> tuple:
         """ the positions and the loads of the lining and of the caps, for the
             displacement; the same arrays as the last time for the same displacement """
-        u = np.asarray(displacement, dtype=np.float64)
+        # one shape: the callers give (n,1), (n,) and (nnodes,3), and the arrays of
+        # different shapes were never equal (22 of 34 recomputations were the same)
+        u = np.asarray(displacement, dtype=np.float64).reshape(-1)
         if self._last is None or not np.array_equal(self._last[0], u):
             x          = self._positions(u)
             self._last = (u.copy(), x, self._loads(x, self._lining), self._loads(x, self._cap))

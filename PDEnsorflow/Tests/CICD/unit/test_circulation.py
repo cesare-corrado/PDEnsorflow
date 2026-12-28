@@ -320,3 +320,45 @@ def test_a_failure_after_a_change_of_the_valves_keeps_the_last_step(scheme):
     assert calls == {'find': 2, 'check': 1}
     # equal up to the order of the sums on a GPU (4e-16)
     np.testing.assert_allclose(after, before, rtol=0.0, atol=1.0e-11)
+
+
+@pytest.mark.parametrize('scheme', ['bossak', 'generalized_alpha'])
+def test_an_error_after_the_circulation_took_the_step_keeps_the_last_one(scheme):
+    """An error after the circulation took the step (in settle, an out-of-memory) left the
+    cavity pressures of w and the state of that step: the free residual of the last one
+    went from 1e-13 to 1.34."""
+    model       = Windkessel({'cavities': [dict(WK, atrial_pressure=1.0)]})
+    solver, run = _ventricle(model, lambda t: 0.0, rho=1.0e-3, time_scheme=scheme, toll=1.0e-11, toll_rel=1.0e-12)
+    run(np.arange(0.0, 20.0 + 1.0e-9, 10.0))
+    free        = solver.Assembler().free_mask().numpy()[:, 0]
+    before      = solver._solved_residual().numpy()[:, 0]
+    tension     = solver._Active.Tension()
+
+    def broken(*args, **kwargs):
+        raise MemoryError('out of memory')
+
+    settle, tension.settle = tension.settle, broken
+    with pytest.raises(MemoryError):
+        solver.advance(10.0, load=1.0)
+    tension.settle = settle
+    after       = solver._solved_residual().numpy()[:, 0]
+    print(scheme, 'free residual before', np.abs(before * free).max(), 'after', np.abs(after * free).max())
+    np.testing.assert_allclose(after, before, rtol=0.0, atol=1.0e-11)
+    assert solver.advance(10.0, load=1.0)
+
+
+def test_the_cavity_keeps_its_geometry_for_each_shape_of_the_displacement():
+    """The cavity keeps the geometry of the last displacement, but its callers give it as
+    (n,1), (n,) and (nnodes,3): arrays of different shapes were never equal, and 22 of 34
+    recomputations had the same values."""
+    from gpuSolve.physics.mechanics import CavityVolume
+    model       = Windkessel({'cavities': [dict(WK, atrial_pressure=1.0)]})
+    solver, run = _ventricle(model, lambda t: 0.0, rho=1.0e-3)
+    cavity      = solver._cavities[0]
+    U           = np.linspace(0.0, 1.0e-3, cavity._nreal * 3)
+    cavity._surface_loads(U[:, None])
+    kept        = cavity._last
+    for shape in ((-1,), (-1, 3)):
+        cavity._surface_loads(U.reshape(shape))
+        assert cavity._last is kept
+    assert isinstance(cavity, CavityVolume)
