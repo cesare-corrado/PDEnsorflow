@@ -79,7 +79,7 @@ Stress and tangent against automatic differentiation of the energy, rigid rotati
 a block in closed form, manufactured solutions with one and two fields.
 
 The material `HolzapfelOgden` has terms of C itself, not only of its part without change of
-volume; both volume laws are checked, on the Jacobian and on a block under pressure.
+volume; both volume laws are checked, on the Jacobian and on a block under pressure. Its default switch is the step of the benchmark: the smooth one of before is not convex below I = 1, and a cantilever with it stops at a load of 0.39.
 
 `Guccione` and `NeoHooke` with values per element, and `RegionMaterial`: against the same
 material with the number of each element, and a block of two halves solved both ways.

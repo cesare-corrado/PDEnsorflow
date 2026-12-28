@@ -338,3 +338,19 @@ def test_configuration_errors():
         RegionMaterial({'index': np.zeros(3, dtype=int)})
     with pytest.raises(ValueError, match='between'):
         RegionMaterial({'materials': [NeoHooke()], 'index': np.array([0, 1])})
+
+
+def test_holzapfel_ogden_switch_of_the_benchmark_is_the_default():
+    """A fibre does not resist compression. The smooth switch h = 1/(1 + exp(-100 (I - 1)))
+    that was the default multiplies the energy: h'' e + 2 h' e' is negative just below
+    I = 1, so the material is not convex there (a cantilever with its fibres along it,
+    bent by a pressure, stopped at a load of 0.39). The step of the benchmark (switch
+    None, now the default) keeps the term convex (the cantilever took all of its load)."""
+    fibre  = {'fibres': np.array([[1.0, 0.0, 0.0]]), 'sheets': np.array([[0.0, 1.0, 0.0]])}
+    smooth = HolzapfelOgden(dict(fibre, switch=100.0))
+    step   = HolzapfelOgden(fibre)
+    assert step._switch is None
+    I      = tf.constant(np.linspace(0.9, 1.1, 2001), dtype=tf.float64)
+    curve  = [material._along(I, material._af, material._bf)[2].numpy().min() for material in (smooth, step)]
+    print('least second derivative of the fibre term (kPa): smooth', curve[0], 'step', curve[1])
+    assert curve[0] < -2.0 and curve[1] >= 0.0
