@@ -134,7 +134,10 @@ inflation, the volume gained equal to the integral of the inflow; an isovolumic
 contraction with both time schemes, the volume constant to 1e-9, and with the mid-point rule
 without oscillation of the pressure (1.198 -0.275 1.832 0.336 ... before, and a valve opened),
 its reaction that of the equations of the step; the small ventricle as the
-left ventricle of `CircAdapt`, its volume that of the chamber of the model to 1e-8, with one
+left ventricle of `CircAdapt`, its volume that of the chamber of the model to 1e-8; with the
+mid-point rule the first step from load 0 gives the pressure 0.300 (0.599 before: the solid
+felt the pressure at the load of w); a step that fails after a change of the valves keeps the
+rates and the equations of the last step (a residual of 0.62 before); with one
 flow of the circulation per Newton iteration (21 calls before, 12 now, the same volumes to the
 bit). Loaded by
 `solve` first, the chamber takes the volume of the cavity at the first step and the blood
@@ -180,8 +183,11 @@ against the ODE; free flight; a failed step changes nothing; the acceleration of
 mid-point rule is the one of the equation at the middle of the step, of second order; the
 reactions after a step are those of the equations it solved (both schemes, with and without
 the damping of the stiffness, with an active tension that rises: with that of the end of the
-step the free residual was 0.17 to 0.25), also after a failed step; a new mesh drops the
-displacement, the load and the rest of the springs of the old one (finalize_for_run failed).
+step the free residual was 0.17 to 0.25), also after a failed step, and with a tension that
+changes during the step (`TanhTension`: after a first step of implicit Euler the af of the
+next step was used, 1.6e-2, and a failed step dropped the tension of the last one, 6.0e-2); a
+new mesh drops the displacement, the load and the rest of the springs of the old one
+(finalize_for_run failed), and its cavities take the pressures given to `add_cavity`.
 Damping of Rayleigh: the mass damping in the Jacobian, the stiffness of the volume against
 differences, a free flight slowed as the scalar ODE with the same scheme (a translation is
 not damped by the stiffness term), and the relaxation with the time constant

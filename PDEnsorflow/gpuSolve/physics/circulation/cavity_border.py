@@ -96,11 +96,13 @@ class CavityBorder:
             end (1.198 -0.275 1.832 0.336 2.12 0.336 ... where the steady value is 1.186)
             and opened a valve that stays closed, the oscillation of the multipliers of
             the trapezoidal rule. There the pressures are those of w: first order in dt
-            while they change (0.599 0.45 0.745 1.04 for 0.30 0.60 0.89 1.19 on a ramp in
+            while they change (0.300 0.45 0.745 1.04 for 0.30 0.60 0.89 1.19 on a ramp in
             steps of 3; errors 8.6e-2 2.2e-2 4.5e-3 with dt 3 1.5 0.75 at the end of a
             beat), exact when they stay, and they do not oscillate. A line through the pressures of
             w of two steps instead overshot where the ramp stopped (1.257), and its volumes
-            were 0.76 away where those of this formula were 1e-6. """
+            were 0.76 away where those of this formula were 1e-6. Near 1 the
+            extrapolation stays, and an error decays slowly: 0.99 per step at rho_inf =
+            0.99 (1.186 1.185 1.186 1.185 after a ramp); prefer rho_inf <= 0.9 or 1. """
         if self._af >= 0.5:
             return(self.values())
         return((self.values() - self._af * self._pressures) / (1.0 - self._af))

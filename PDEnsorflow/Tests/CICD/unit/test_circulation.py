@@ -252,6 +252,9 @@ def test_the_mid_point_rule_does_not_make_the_cavity_pressure_oscillate():
     print('pressure of the mid-point rule', np.round(pressure, 3), 'inflow', np.round(history['inflow'][:, 0], 3))
     assert np.all(pressure > 0.0) and np.all(history['inflow'][:, 0] == 0.0)
     np.testing.assert_allclose(pressure[-3:], 1.185, atol=2.0e-3)
+    # the first step goes from load 0 to 1: the solid felt the pressure of w at the load
+    # of w, half of it, and the circulation saw twice the pressure (0.599)
+    np.testing.assert_allclose(pressure[0], 0.300, atol=2.0e-3)
     free = solver.Assembler().free_mask().numpy()[:solver.space().size(), 0]
     R    = solver._solved_residual().numpy()[:solver.space().size(), 0]
     print('free residual of the reactions', np.abs(R * free).max())
@@ -282,3 +285,35 @@ def test_one_flow_for_each_newton_iteration(monkeypatch):
     print('flow() calls with the kept flows', calls, 'without', before)
     np.testing.assert_array_equal(volume, again)
     assert calls < 0.75 * before
+
+
+@pytest.mark.parametrize('scheme', ['bossak', 'generalized_alpha'])
+def test_a_failure_after_a_change_of_the_valves_keeps_the_last_step(scheme):
+    """An attempt that converged, then check() changed the valves and the retry failed:
+    the rates and the equations of the converged attempt stayed, and reaction() was not
+    that of the last step (a residual of 3.7e-5 with Bossak, 0.62 with the
+    generalized-alpha method)."""
+    model       = Windkessel({'cavities': [dict(WK, atrial_pressure=1.0)]})
+    solver, run = _ventricle(model, lambda t: 0.0, rho=1.0e-3, time_scheme=scheme, toll=1.0e-11, toll_rel=1.0e-12)
+    run(np.arange(0.0, 20.0 + 1.0e-9, 10.0))
+    before      = solver._solved_residual().numpy()
+    calls       = {'find': 0, 'check': 0}
+    find, check = solver._find, model.check
+
+    def failing_find(*args, **kwargs):
+        calls['find'] += 1
+        return(False if calls['find'] == 2 else find(*args, **kwargs))
+
+    def changing_check(pressures):
+        calls['check'] += 1
+        check(pressures)
+        return(calls['check'] > 1)
+
+    solver._find, model.check = failing_find, changing_check
+    assert not solver.advance(5.0, load=1.0)
+    solver._find, model.check = find, check
+    after       = solver._solved_residual().numpy()
+    print(scheme, 'attempts', calls, 'residual before', np.abs(before).max(), 'after', np.abs(after).max())
+    assert calls == {'find': 2, 'check': 1}
+    # equal up to the order of the sums on a GPU (4e-16)
+    np.testing.assert_allclose(after, before, rtol=0.0, atol=1.0e-11)

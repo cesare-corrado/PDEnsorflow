@@ -31,8 +31,10 @@ class HolzapfelOgden(AbstractMaterial):
     a fibre jumps from 0 to af at I = 1, so from rest Newton needs short first steps of
     the load (the cantilever failed with a first step of 1/16 or more, and took all of its
     load from a first step of 1/32, in 14 steps). The benchmark (Arostica et al. 2025)
-    defines the switch as a step (its Eq. 3), gives the smooth h as "a suggested
-    approximation", and lists k = 100 in its tables of parameters: switch 100 is its
+    writes the switch of its Eq. 3 as "chi(x) = x if x > 1 and 0 elsewise", gives the
+    smooth h, which goes from 0 to 1, as "a suggested approximation" of it, and lists
+    k = 100 in its tables of parameters. The step here (1 for Ii > 1) is the limit of
+    that approximation for a large k; switch 100 is its
     problem (Tests/FEM/Elasticity/heartbeat.py sets it). On its ventricle the step is 0.98
     mm from the mean of the groups in case 0B, switch 100 0.96 mm (both 0.36 mm in case 0A
     and 0.40 mm in case 1).
