@@ -311,3 +311,31 @@ def test_the_continuation_gives_back_the_viscosity_and_scales_the_slip_penalty()
     print('mu and scale of the penalty at each solve', scales)
     assert scales == [(0.01, 1.0), (0.04, 4.0)]
     assert solver.Form().mu() == 0.01 and solver._SlipForms[0].scale() == 1.0
+
+
+def test_a_steady_solve_that_fails_keeps_the_present_state():
+    """solve_steady returned False with the flow of a larger viscosity in place (1.09
+    away from the state before), and the equations of the steady problem."""
+    from gpuSolve.physics import NavierStokesSolver
+    solver = NavierStokesSolver({'mu': 0.01, 'preconditioner': 'direct'})
+    solver.set_mesh(box_mesh((6, 6)))
+    solver.impose(None)
+    solver.impose(lambda x: x[:, 1] > 1.0 - 1.0e-9, (1.0, 0.0))
+    solver.finalize_for_run()
+    start  = solver.U()
+    newton = solver.NonlinearSolver()
+    solve  = newton.solve
+
+    def only_viscous(U):
+        # converges only at a viscosity 3 times the given one
+        maxiter = newton._maxiter
+        if solver.Form().mu() < 0.03:
+            newton._maxiter = 0
+        try:
+            return(solve(U))
+        finally:
+            newton._maxiter = maxiter
+
+    newton.solve = only_viscous
+    assert not solver.solve_steady()
+    assert solver.U() is start and solver.Form().mu() == 0.01
