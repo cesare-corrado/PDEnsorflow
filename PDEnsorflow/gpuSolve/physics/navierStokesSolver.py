@@ -175,10 +175,24 @@ class NavierStokesSolver(NonlinearPhysics):
         U[self._spaces[0].size() + self._pinned] = 0.0
         return(tf.constant(U))
 
+    def _equations(self) -> tuple:
+        """ the time scheme and the old states of the equations, those of reaction() """
+        return((self._Form.time_coefficients(), self._Assembler.old_states()))
+
+    def _failed(self, equations: tuple) -> bool:
+        """ after a step that failed: the data at the present time and the equations of
+            before it (the given pressures stayed at t + dt, and reaction() mixed the
+            old states of the failed step with the present state); returns False """
+        self._set_time(self._time)
+        self._Form.set_time_coefficients(equations[0])
+        self._Assembler.set_old_states(equations[1])
+        return(False)
+
     def step(self) -> bool:
         """ step() advances the flow by dt; returns False, and keeps the present state,
             if the nonlinear solver does not converge """
         self._require_ready()
+        equations = self._equations()
         order = 1 if self._Uold is None else self._time_order
         self._Form.set_time_scheme(self._dt, order)
         self._set_time(self._time + self._dt)
@@ -186,7 +200,7 @@ class NavierStokesSolver(NonlinearPhysics):
         guess = self._U if self._Uold is None else 2.0 * self._U - self._Uold
         new   = self._NonlinearSolver.solve(self._with_imposed(guess, self._time + self._dt))
         if not self._NonlinearSolver.converged():
-            return(False)
+            return(self._failed(equations))
         self._Uold, self._U = self._U, new
         self._time         += self._dt
         return(True)

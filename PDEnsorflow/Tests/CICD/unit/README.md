@@ -206,7 +206,9 @@ The linear momentum equation is the one of `NavierStokesForm` with the convectin
 velocity frozen; second order in time on an exact moving vortex; the difference from the
 monolithic solver vanishes with the step; exact steady channel flow with an open end;
 Euler flow with both kinds of slip wall; a failed linear solve leaves the state unchanged;
-a fluid at rest stays at rest and its steps succeed (the mass solve of zero failed).
+a fluid at rest stays at rest and its steps succeed (the mass solve of zero failed); after a
+failed step `reaction()` is that of the last one, in both solvers (it moved by 2%: the given
+pressures stayed at t + dt, and the monolithic solver kept the old states of the failed step).
 A channel driven by given pressures, static and total, with the symmetric stress reaches
 the steady flow of the monolithic solver, and a restart from that flow stays on it. The
 rotational term of the symmetric stress is 2 mu div u (a rising pressure drop, against the

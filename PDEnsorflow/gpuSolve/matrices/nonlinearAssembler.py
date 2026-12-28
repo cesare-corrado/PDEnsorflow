@@ -328,6 +328,10 @@ class NonlinearAssembler:
             (size,1); None without fixed unknowns """
         return(self._free_mask)
 
+    def old_states(self) -> list:
+        """ old_states() returns the vectors given to set_old_states """
+        return(list(self._old))
+
     def set_old_states(self, states: list):
         """ set_old_states(states) assigns the global vectors that the form
             receives as `old`, e.g. the solution at the previous time step """
