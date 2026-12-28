@@ -141,6 +141,8 @@ once per batch shape: one function for all would be traced again at each group, 
 TensorFlow would warn of the retracing. The function of a group is a `functools.partial`, not a closure:
 TensorFlow counts the traces of all the functions with the same Python code together.
 
+`matrix(values)` keeps the indices of the pattern on the device from its first call (16 bytes per entry): from the host they were copied at every Newton iteration, 0.048 s of the 0.05 s of a CSR matrix of 5.9 million entries on the GPU (0.0027 s now, the same matrix to the bit).
+
 `device_arrays` keeps the arrays with a row per element on the device, cut into batches once, instead
 of sending each batch at every assembly. They are small next to the local matrices (76 MiB for the
 four-chamber heart); `update_element_data` sends again only the element data that changed (the
