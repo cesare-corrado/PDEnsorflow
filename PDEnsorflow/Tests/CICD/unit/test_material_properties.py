@@ -243,3 +243,50 @@ def test_the_scatter_positions_are_those_of_the_search_in_each_row():
     empty.remove_ud_function('stiffness')
     empty.remove_element_property('sigma_l')
     empty.remove_nodal_property('beta')
+
+
+@pytest.mark.parametrize('kind', ['uniform', 'elem'])
+@pytest.mark.parametrize('dtype', [np.float64, np.float32])
+def test_the_batch_takes_uniform_and_per_element_properties(kind, dtype):
+    """A uniform or per-element conductivity, beta or beta_ref called the functions on
+    every element (0.53 s against 0.13 s on 48k tetrahedra, 3.2 s with beta_ref). The
+    batch takes them when their values are float64: it gives the same matrices to the
+    bit. Those of float32 stay with the functions, which compute in float32 (2e-7 away)."""
+    from gpuSolve.entities.boxmesh import box_mesh
+    from gpuSolve.matrices.globalMatrices import _batch_local_matrices, _try_batch_sigma
+    from gpuSolve.matrices.localMass import localMass
+    from gpuSolve.matrices.localStiffness import localStiffness
+    from gpuSolve.physics.diffusion_tensor import mass_beta_weight
+    mesh   = box_mesh((3, 2, 2))
+    E      = mesh.Elems()['Tetras']
+    count  = E.shape[0]
+    rng    = np.random.default_rng(0)
+    fibre  = rng.normal(size=(count, 3))
+    mesh._Fibres = fibre / np.linalg.norm(fibre, axis=1, keepdims=True)
+
+    def values(base):
+        if kind == 'uniform':
+            return(dtype(base))
+        return({'Tetras': (base * (1.0 + 0.3 * rng.random(count))).astype(dtype)})
+
+    def each_tensor(elemtype, iElem, domain, matprop):
+        return(conductivity_tensor(elemtype, iElem, domain, matprop))
+
+    def each_weight(elemtype, iElem, domain, matprop):
+        return(mass_beta_weight(elemtype, iElem, domain, matprop))
+    for beta in (None, 'beta', 'beta_ref'):
+        props = MaterialProperties()
+        for name, base in (('sigma_l', 0.3), ('sigma_t', 0.1)) + ((('beta', 0.14),) if beta else ()):
+            props.add_element_property(name, kind, values(base))
+        if beta == 'beta_ref':
+            props.add_element_property('beta_ref', 'uniform', dtype(0.14))
+        matrices = []
+        for tensor, weight in ((conductivity_tensor, mass_beta_weight), (each_tensor, each_weight)):
+            props.add_ud_function('stiffness', tensor)
+            props.add_ud_function('mass', weight)
+            batch, _ = _batch_local_matrices('Tetras', E, mesh, {'mass': localMass, 'stiffness': localStiffness}, props)
+            matrices.append(batch)
+        props.add_ud_function('stiffness', conductivity_tensor)
+        assert _try_batch_sigma('stiffness', 'Tetras', E, mesh, props)[1] == (dtype is np.float64)
+        for name in ('mass', 'stiffness'):
+            np.testing.assert_array_equal(matrices[0][name], matrices[1][name])
