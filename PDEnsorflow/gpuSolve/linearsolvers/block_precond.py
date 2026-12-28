@@ -82,6 +82,10 @@ class BlockPrecond(AbstractPrecond):
         """ update_preconditioner(I,J,V,msize): adapts them to new values """
         self._setup(I, J, V, msize, 'update_preconditioner')
 
+    def update_is_build(self) -> bool:
+        """ update_is_build() returns True when both preconditioners build again """
+        return(self._Primal.update_is_build() and self._Schur.update_is_build())
+
     def solve_precond_system(self, residual: tf.constant) -> tf.constant:
         """ solve_precond_system(residual): the block triangular solve """
         r = tf.cast(residual, self._dtype)

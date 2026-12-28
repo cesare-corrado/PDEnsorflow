@@ -230,8 +230,10 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
                 failed = count >= self._LinearSolver.maxiter()
             if not failed:
                 break
-            if rebuilt or precond is None:
-                # without a preconditioner a second solve would be the same one
+            if rebuilt or precond is None or (fresh and precond.update_is_build()):
+                # without a preconditioner a second solve would be the same one; so it
+                # would after a set-up for this matrix whose update is a build (LU,
+                # Jacobi): 6 LU factorisations for 3 failed solves, each repeated
                 self._nlinear_failed += 1
                 break
             # an outdated preconditioner, or one updated with old aggregates, is the
@@ -241,22 +243,25 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
             # the count of a failed solve (maxiter, or a stagnation) is not one of the
             # preconditioner: as the reference it would hide every later growth
             return(tf.identity(self._LinearSolver.X()))
-        if x0 is not None or count == 0:
+        if x0 is not None or count == 0 or float(tf.reduce_max(tf.abs(rhs))) == 0.0:
             # a solve from a guess needs fewer iterations for a reason that is not the
             # preconditioner (a column started from the last one may need 1): as the
             # reference it would make every solve from zero look like a growth and
             # rebuild the preconditioner at every iteration. Only solves from zero
             # set and test the reference. So does a solve of a zero right-hand side
-            # (0 iterations): as the reference every later solve was a growth.
+            # (0 iterations, 5 for the batched test of ConjGrad): as the reference
+            # every later solve was a growth.
             return(tf.identity(self._LinearSolver.X()))
         decades = max(1.0, -np.log10(max(toll, 1.0e-300)))
         if self._precond_reference is None:
             self._precond_reference = count
             self._precond_decades   = decades
-        elif count > self._precond_growth * self._precond_reference * decades / self._precond_decades + 2:
+        elif self._precond_growth > 0.0 and count > self._precond_growth * self._precond_reference * decades / self._precond_decades + 2:
+            # with growth 0 _set_jacobian refreshes the preconditioner of each Jacobian:
+            # the test here (a threshold of 2 iterations) set it up again at every
+            # solve of the same Jacobian (Broyden: 12 set-ups for 2 Jacobians)
             self._precond_ready   = False
-            # with growth 0 the refresh of every Jacobian is an update, as documented
-            self._precond_rebuild = self._precond_growth > 0.0
+            self._precond_rebuild = True
         # a copy: the solver overwrites its variable at the next solve
         return(tf.identity(self._LinearSolver.X()))
 

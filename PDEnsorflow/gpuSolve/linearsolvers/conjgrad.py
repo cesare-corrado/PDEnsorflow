@@ -228,7 +228,7 @@ class ConjGrad:
         """
         summary() prints info on the solver convergence.
         """
-        if(self._niters<self._maxiter):
+        if(self._converged):
             tf.print('CG converged in {} iterations (residual: {:4.3f})'.format(self._niters,self._residual))
         else:
             tf.print('WARNING: max nb of iteration reached (residual: {:4.3f})'.format(self._residual))
@@ -452,7 +452,9 @@ class ConjGrad:
                 elapsed = time() - t0
                 print('done in {:3.2f} s'.format(elapsed),flush=True)
                 self.summary()
-            if(self._niters>=self._maxiter):
+            # the warning of a solve that did not converge: one that met its tolerance
+            # at the last iteration has converged
+            if(self._niters>=self._maxiter and not self._converged):
                 tf.print('WARNING: max nb of iteration reached (residual: {:4.3f})'.format(self._residual))
 
         except Exception as err:

@@ -328,11 +328,6 @@ class NonlinearAssembler:
         self._free_mask = tf.constant(mask, dtype=self._dtype)
         self.__setup_fixed_entries()
 
-    def free_mask(self) -> tf.Tensor:
-        """ free_mask() returns 1 on the free unknowns and 0 on the fixed ones, shape
-            (size,1); None without fixed unknowns """
-        return(self._free_mask)
-
     def old_states(self) -> list:
         """ old_states() returns the vectors given to set_old_states """
         return(list(self._old))
