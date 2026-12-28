@@ -632,10 +632,12 @@ def test_the_counts_of_cg_are_not_a_growth(graph):
     assert stuck.niters() == 7
 
 
-def test_cg_skips_the_norm_of_the_right_hand_side_when_it_can():
+@pytest.mark.parametrize('graph', [False, True])
+def test_cg_skips_the_norm_of_the_right_hand_side_when_it_can(graph):
     """||M^-1 b|| of the relative test cost one more preconditioner solve (a V-cycle with
     AMG) in every solve: with X0 = 0 it is ||z0|| (r0 = b exactly), and with toll_rel 0
-    nothing reads it. The solutions are the same to the bit."""
+    nothing reads it. The solutions are the same to the bit. The graph loop is traced
+    once: its body counts one solve."""
     import scipy.sparse as sp
     from gpuSolve.linearsolvers import ConjGrad
     n     = 100
@@ -648,15 +650,38 @@ def test_cg_skips_the_norm_of_the_right_hand_side_when_it_can():
         apply   = precond.solve_precond_system
         precond.solve_precond_system = lambda r, apply=apply: calls.append(1) or apply(r)
         linear  = ConjGrad({'precond': precond, 'maxiter': 500, 'toll': 1.0e-12 if rel == 0.0 else 0.0, 'toll_rel': rel, 'check_every': 1})
+        linear.set_use_graph_loop(graph)
         linear.set_matrix(tf.sparse.SparseTensor(np.stack([A.row, A.col], axis=1).astype(np.int64), tf.constant(A.data), A.shape))
         b       = tf.constant(np.linspace(1.0, 2.0, n)[:, None])
         linear.set_RHS(b)
         linear.set_X0(start * b)
         calls.clear()
         linear.solve()
-        found[(rel, start)] = (len(calls) - linear.niters(), linear.X().numpy())
+        found[(rel, start)] = (len(calls) - (1 if graph else linear.niters()), linear.X().numpy())
         z0 = b.numpy() / A.diagonal()[:, None]
-        if rel > 0.0 and start == 0.0:
+        if rel > 0.0 and start == 0.0 and not graph:
             assert np.isclose(float(linear._b_norm), np.linalg.norm(z0), rtol=1.0e-14)
     print('preconditioner solves besides the iterations', {key: value[0] for key, value in found.items()})
     assert found[(1.0e-10, 0.0)][0] == 1 and found[(1.0e-10, 0.1)][0] == 2 and found[(0.0, 0.0)][0] == 1
+
+
+def test_a_part_of_the_jacobian_outside_the_pattern_needs_gmres():
+    """A global term with a Jacobian (a cavity cap) and ConjGrad raised an AttributeError
+    (it has no set_extra_matrix): now a ValueError that says what is needed."""
+    import scipy.sparse as sp
+    from gpuSolve.linearsolvers import ConjGrad
+
+    class WithExtra(_Pattern):
+        def jacobian_values(self, U):
+            return(tf.constant(self._A.data, dtype=tf.float64))
+
+        def matrix(self, values):
+            return(tf.sparse.SparseTensor(np.stack([self._A.row, self._A.col], axis=1).astype(np.int64), values, self._A.shape))
+
+        def extra_jacobian(self, U):
+            return(('a column', 'a row'))
+
+    A      = sp.identity(4, format='coo')
+    newton = Newton(WithExtra(A), ConjGrad({'maxiter': 10}), {})
+    with pytest.raises(ValueError, match='GMRES'):
+        newton._set_jacobian(tf.zeros((4, 1), dtype=tf.float64))

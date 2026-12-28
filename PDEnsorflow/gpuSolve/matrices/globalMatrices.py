@@ -488,8 +488,14 @@ def _scatter_positions(connectivity: dict, k0: np.ndarray, elements: np.ndarray)
     # one row of the element matrix at a time: all of them at once held 3.5 times the
     # output in temporaries. The place in the row of i is the one the search in that
     # row gave
+    # The search goes through the keys in order: with the needles in the order of the
+    # elements it took 8.0 s on 1.3M tetrahedra, sorted 3.8 s, the same integers
     for i in range(E.shape[0]):
-        out[i] = k0[E[i]] + np.searchsorted(keys, E[i] * npt + E) - start[E[i]]
+        needles        = (E[i] * npt + E).reshape(-1)
+        order          = np.argsort(needles, kind='stable')
+        found          = np.empty_like(needles)
+        found[order]   = np.searchsorted(keys, needles[order])
+        out[i]         = k0[E[i]] + found.reshape(E.shape) - start[E[i]]
     return(out)
 
 

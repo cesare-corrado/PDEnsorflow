@@ -82,7 +82,8 @@ failed solve with an LU just factorised for its matrix is not repeated with the 
 and a zero right-hand side of CG (5 iterations of its batched test) is not the reference. The
 counts of CG, multiples of 5, are not a growth (4 and 6 iterations counted 5 and 10), its graph
 loop stops at `maxiter`, and it skips the preconditioner solve of ||M^-1 b|| when X0 is zero or
-`toll_rel` is 0.
+`toll_rel` is 0, in both loops; a Jacobian with a part outside the pattern and `ConjGrad` gives a
+ValueError that names GMRES (an AttributeError before).
 
 `set_reference_residual` makes the next solve stop at `toll_rel` times the given norm, once.
 
