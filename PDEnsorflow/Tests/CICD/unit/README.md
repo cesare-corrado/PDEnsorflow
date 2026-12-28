@@ -151,7 +151,11 @@ flow of the circulation per Newton iteration (21 calls before, 12 now, the same 
 the threaded CPU kernels of TensorFlow); an error after the circulation took the step keeps the
 last one (a free residual of 1.34 before); the cavity keeps its geometry for the three shapes
 of the displacement its callers give (34 computations, 18 now); a try of a load that fails
-gives back the cavity pressures (the next try started from those of its last iterate). Loaded by
+gives back the cavity pressures (the next try started from those of its last iterate), also
+after a try from the linear prediction (0.880 where the step began at 0.705); a second
+`finalize_for_run` leaves the circulation where the step left it (the rest volumes were put in
+its chambers, 187 mm3 off) and a failed step after it keeps the pressures of w (a free residual
+of 0.65). Loaded by
 `solve` first, the chamber takes the volume of the cavity at the first step and the blood
 of the model gains the inflation.
 With AMG and `adaptive_toll`, the isovolumic contraction gives the same pressures (1e-6)
@@ -207,8 +211,8 @@ last one (the tension stayed 2 ms ahead of the solid), also an interruption (Ctr
 Bossak or without inertia a failed step after a `set_tension` keeps the reaction of the last
 step (a free residual of 3.0 before); an error in a solve in steps of the load gives back the
 loads. A second `finalize_for_run` keeps the reaction of the step (it lost the inertia, a free
-residual of 1.3e-2), and a new active stress, or none, does not take the tension of the last
-step (reaction() failed); a state given with `set_U` has no linear prediction (5 Newton
+residual of 1.3e-2), and after a new active stress, or none, the reaction stays that of the
+step (reaction() failed, then it mixed the rates of the step with the new tension); a state given with `set_U` has no linear prediction (5 Newton
 iterations instead of 4); a step given back leaves no interpolation of the tension in the
 assembler (a tip -0.026487 where it is -0.026312).
 Damping of Rayleigh: the mass damping in the Jacobian, the stiffness of the volume against
