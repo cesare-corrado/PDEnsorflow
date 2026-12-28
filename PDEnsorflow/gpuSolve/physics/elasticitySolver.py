@@ -151,13 +151,19 @@ class ElasticitySolver(NonlinearPhysics):
         self._last_step : tuple           = None
         # the start of the next Newton method, when it is not the last solution
         self._prediction : tf.Tensor      = None
+        # the cavity pressures before those of the prediction, given back by a failed try
+        self._unpredicted : np.ndarray    = None
+        # (_solved, the reactions of its equations) computed before a setter changed them
+        self._kept_reactions : tuple      = None
 
     def Material(self) -> AbstractMaterial:
         """ Material() returns the material """
         return(self._Material)
 
     def set_material(self, material: AbstractMaterial):
-        """ set_material(material) assigns the material """
+        """ set_material(material) assigns the material; reaction() stays that of the
+            last step, with the old material, until the next one """
+        self._keep_reactions()
         self._Material      = material
         self._ready_for_run = False
 
@@ -168,7 +174,11 @@ class ElasticitySolver(NonlinearPhysics):
         self._last_step = None
 
     def set_active_stress(self, active: ActiveStress):
-        """ set_active_stress(active) adds the stress of the contracting fibres """
+        """ set_active_stress(active) adds the stress of the contracting fibres; reaction()
+            stays that of the last step, with the old model, until the next one """
+        # with the rates of the last step and the new tension, reaction() was neither the
+        # step nor the new state (a free residual of 0.11)
+        self._keep_reactions()
         self._Active        = active
         self._settled       = None
         # the tension of the last step was of the old model: reaction() gave it to the
@@ -393,7 +403,7 @@ class ElasticitySolver(NonlinearPhysics):
         """ finalize_for_run() builds the spaces, the assembler and the solvers; a second
             one keeps the equations of the last step (rates, pressures of w) """
         # the pressures stay in the cavities; those of w of the last step were in the border
-        last_w       = None if self._Border is None else self._Border.last_w()
+        old          = self._Border
         super().finalize_for_run()
         # the new form has no rates: reaction() lost the inertia and the damping of the
         # last step (a free residual of 1.3e-2)
@@ -404,10 +414,17 @@ class ElasticitySolver(NonlinearPhysics):
                 raise ValueError('ElasticitySolver: a circulation needs the Newton solver')
             self._Border = CavityBorder(self._cavities, self._Circulation, self._Assembler.free_mask())
             self._Border.setup(self._spaces[0].size(), np.zeros(self._spaces[0].size()))
-            if last_w is not None and len(last_w) == len(self._cavities):
-                self._Border.commit(last_w)
-            self._Circulation.set_cavity_volumes(self._Border.rest())
-            self._circulation_U = None
+            if old is not None and old.Circulation() is self._Circulation and old.size() == len(self._cavities):
+                # a second set-up of the same circulation: the solid and the circulation are
+                # where the last step left them. The rest volumes put in the chambers were
+                # 187 mm3 off until the next step; and with _circulation_U dropped, that
+                # step forgot the pressures of w, which a failure did not give back (a
+                # free residual of 0.65)
+                if old.last_w() is not None:
+                    self._Border.commit(old.last_w())
+            else:
+                self._Circulation.set_cavity_volumes(self._Border.rest())
+                self._circulation_U = None
             solver = BorderedNewton(self._Assembler, self._LinearSolver,
                                     {'toll': self._toll, 'toll_rel': self._toll_rel, 'linear_toll': self._linear_toll,
                                      'adaptive_toll': self._adaptive_toll, 'warm_columns': self._warm_columns,
@@ -530,6 +547,10 @@ class ElasticitySolver(NonlinearPhysics):
                 target = load
             self._set_load(target)
             pressures = None if self._Border is None else self._Border.values()
+            if self._prediction is not None and self._unpredicted is not None:
+                # the try from the prediction: the next one starts from the last solution,
+                # with the pressures of before the prediction (it took the predicted ones)
+                pressures = self._unpredicted
             new    = solver.solve(self._guess(*self._imposed_values(target if time is None else time, target)))
             if self._verbose:
                 print('load {:.5f}: {} in {} iterations'.format(target, 'converged' if solver.converged() else 'failed',
@@ -787,15 +808,25 @@ class ElasticitySolver(NonlinearPhysics):
             generalized-alpha method (at u_new, with the rates and the pressure of w, the
             force had the wrong sign with rho_inf = 1), with the damping of the stiffness
             (left out before) """
+        # after a setter, the forms of the new set-up (the old assembler had the old model)
+        self._require_ready()
         nodes = self._spaces[0].boundary_nodes(select)
         R     = self._solved_residual()[:self._spaces[0].size()].numpy()
         return(np.sum(R.reshape(-1, self._spaces[0].ncomp())[nodes], axis=0))
+
+    def _keep_reactions(self):
+        """ keeps the reactions of the equations of the last step before a setter changes
+            them; a later step drops them (another _solved) """
+        if self._solved is not None and self._solved[3] is self._U and self._Assembler is not None:
+            self._kept_reactions = (self._solved, self._solved_residual())
 
     def _solved_residual(self) -> tf.Tensor:
         """ the residual without the imposed values of the equations last solved: zero on
             the free unknowns, the reactions on the fixed ones """
         if self._solved is None or self._solved[3] is not self._U:
             return(self._Assembler.reactions(self._U))
+        if self._kept_reactions is not None and self._kept_reactions[0] is self._solved:
+            return(self._kept_reactions[1])
         w, damping, load, _, cavity_loads = self._solved
         kept, self._damping = self._damping, damping
         self._set_load(load)
@@ -862,12 +893,14 @@ class ElasticitySolver(NonlinearPhysics):
                 self._NonlinearSolver.set_reference_residual(float(tf.norm(self._Assembler.residual(self._U))))
                 if pressures is not None:
                     # the pressures of the beginning are kept by begin_step already
+                    self._unpredicted = self._Border.values()
                     self._Border.set_values(pressures)
             self._prediction = guess
             try:
                 found = self._find(load, self._time + dt)
             finally:
-                self._prediction = None
+                self._prediction  = None
+                self._unpredicted = None
             if not found:
                 return(False)
             self._Scheme.finish(self._U)

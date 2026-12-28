@@ -676,7 +676,8 @@ def test_an_error_in_a_solve_gives_back_the_loads():
 def test_a_new_set_up_keeps_the_reaction_and_a_new_active_stress_has_its_own(scheme):
     """A second finalize_for_run built a form without the rates of the step: its reaction
     lost the inertia (a free residual of 1.3e-2). A new active stress, or none, was given
-    the state of the tension of the last step, and reaction() failed."""
+    the state of the tension of the last step, and reaction() failed; then it had the rates
+    of the step with the new tension (0.081 became -0.251). It stays that of the step."""
     from gpuSolve.physics.mechanics import ActiveStress, LandTension, PrescribedTension
     clamp           = lambda x: x[:, 0] < 1.0e-9
     solver, tension = _tensed_beam(lambda nelem: PrescribedTension(1.0, nelem), scheme)
@@ -686,10 +687,17 @@ def test_a_new_set_up_keeps_the_reaction_and_a_new_active_stress_has_its_own(sch
     solver.finalize_for_run()
     np.testing.assert_allclose(solver.reaction(clamp), reaction, rtol=1.0e-12, atol=1.0e-12)
     nelem           = box_mesh((4, 1, 1), (4.0, 1.0, 1.0)).Elems()['Tetras'].shape[0]
-    for active in (None, ActiveStress(LandTension(), {'fibres': np.tile([1.0, 0.0, 0.0], (nelem, 1))})):
+    for active in (None, ActiveStress(LandTension(), {'fibres': np.tile([1.0, 0.0, 0.0], (nelem, 1))}),
+                   ActiveStress(PrescribedTension(1.0, nelem), {'fibres': np.tile([1.0, 0.0, 0.0], (nelem, 1))})):
         solver.set_active_stress(active)
+        np.testing.assert_allclose(solver.reaction(clamp), reaction, rtol=1.0e-12, atol=1.0e-12)
         solver.finalize_for_run()
-        assert np.all(np.isfinite(solver.reaction(clamp)))
+        np.testing.assert_allclose(solver.reaction(clamp), reaction, rtol=1.0e-12, atol=1.0e-12)
+    # the next step has its own equations, those of the new model: the kept reactions go
+    assert solver.advance(2.0, load=1.0)
+    after           = solver.reaction(clamp)
+    solver._kept_reactions = None
+    np.testing.assert_allclose(after, solver.reaction(clamp), rtol=0.0, atol=1.0e-11)
 
 
 def test_a_given_state_has_no_prediction():

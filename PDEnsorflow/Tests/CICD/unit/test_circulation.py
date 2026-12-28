@@ -388,3 +388,59 @@ def test_a_failed_try_gives_back_the_cavity_pressures():
     assert solver.advance(10.0, load=1.5)
     print('cavity pressure at the start of the tries', starts)
     np.testing.assert_array_equal(starts[1], starts[0])
+
+
+def _free_residual(solver) -> float:
+    """ the largest residual of the equations of the last step on the free unknowns """
+    residual = solver._solved_residual().numpy()[:, 0] * solver.Assembler().free_mask().numpy()[:, 0]
+    return(float(np.abs(residual).max()))
+
+
+@pytest.mark.parametrize('scheme', ['generalized_alpha', 'bossak'])
+def test_a_second_set_up_keeps_the_circulation_where_the_step_left_it(scheme):
+    """A second finalize_for_run put the rest volumes in the chambers of the circulation
+    (187 mm3 off until the next step), and dropped the record that the circulation had
+    taken the last step: a failed step after it forgot the pressures of w (a free residual
+    of 0.65 with the generalized-alpha method)."""
+    circulation = CircAdapt({'cavities': ['LV']})
+    solver, run = _ventricle(circulation, lambda t: 0.0, rho=1.0e-3, time_scheme=scheme, rho_inf=0.5)
+    run(np.arange(0.0, 20.0 + 1.0e-9, 10.0))
+    volume      = circulation.volumes()[0]
+    before      = _free_residual(solver)
+    solver.finalize_for_run()
+    assert circulation.volumes()[0] == volume and _free_residual(solver) <= before + 1.0e-12
+    newton      = solver.NonlinearSolver()
+    newton._maxiter, newton._max_halvings = 1, 0
+    solver._min_load_step = 0.6
+    assert not solver.advance(10.0, load=1.0)
+    print(scheme, 'free residual of the last step after a failed one', before, _free_residual(solver))
+    assert _free_residual(solver) <= before + 1.0e-12
+
+
+def test_a_failed_try_from_the_prediction_gives_back_the_pressures_of_before_it():
+    """With the linear predictor the cavities took the predicted pressures, and a failed
+    try gave those back: the next try started from the last solution with them (0.880
+    where the step began at 0.705)."""
+    circulation    = Windkessel({'cavities': [dict(WK, atrial_pressure=1.0)]})
+    solver, run    = _ventricle(circulation, lambda t: 0.0, rho=1.0e-3, load_step=1.0, predictor='linear')
+    run(np.arange(0.0, 30.0 + 1.0e-9, 10.0))
+    begin          = solver.cavity_pressures().copy()
+    newton, starts = solver.NonlinearSolver(), []
+    solve          = newton.solve
+
+    def first_fails(U0):
+        starts.append(solver.cavity_pressures().copy())
+        if len(starts) > 1:
+            return(solve(U0))
+        keep = (newton._max_halvings, newton._maxiter)
+        newton._max_halvings, newton._maxiter = 0, 1
+        try:
+            return(solve(U0))
+        finally:
+            newton._max_halvings, newton._maxiter = keep
+
+    newton.solve   = first_fails
+    assert solver.advance(10.0, load=1.5)
+    print('pressures at the start, of the predicted try and of the next one', begin, starts[:2])
+    assert not np.array_equal(starts[0], begin)
+    np.testing.assert_array_equal(starts[1], begin)
