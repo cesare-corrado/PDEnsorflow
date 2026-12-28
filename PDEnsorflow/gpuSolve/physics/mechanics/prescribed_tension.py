@@ -26,6 +26,17 @@ class PrescribedTension(AbstractTension):
         """ set_tension(value) assigns the tension, one value or one per element """
         self._tension = np.broadcast_to(np.asarray(value, dtype=np.float64).reshape(-1, 1), (self._nelem, 1))
 
+    def state(self) -> tuple:
+        """ state() returns the tension: reaction() after a step of the generalized-alpha
+            method evaluates the tension of the step, also after a set_tension (a reaction
+            4.47 away, a free residual of 1.55) """
+        return((self._tension,))
+
+    def set_state(self, state: tuple):
+        """ set_state(state) gives back a tension saved with state() """
+        if len(state) > 0:
+            self._tension = state[0]
+
     def point_data(self) -> dict:
         return({'active_T': self._tension})
 

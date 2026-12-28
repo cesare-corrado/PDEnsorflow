@@ -191,6 +191,10 @@ changes during the step (`TanhTension`: after a first step of implicit Euler the
 next step was used, 1.6e-2, and a failed step dropped the tension of the last one, 6.0e-2); a
 new mesh drops the displacement, the load and the rest of the springs of the old one
 (finalize_for_run failed), and its cavities take the pressures given to `add_cavity`.
+`solve` sees a tension changed since the last step (a tip 0.26 where it is 0.70) and, with no
+Newton iteration, its reaction is the static one; the reaction of a step keeps its
+`PrescribedTension` after a `set_tension` (4.47 away before); an error in a step gives back the
+last one (the tension stayed 2 ms ahead of the solid).
 Damping of Rayleigh: the mass damping in the Jacobian, the stiffness of the volume against
 differences, a free flight slowed as the scalar ODE with the same scheme (a translation is
 not damped by the stiffness term), and the relaxation with the time constant
