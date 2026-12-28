@@ -238,3 +238,8 @@ def test_the_scatter_positions_are_those_of_the_search_in_each_row():
                           for j in range(E.shape[1])] for i in range(E.shape[1])])
     np.testing.assert_array_equal(_scatter_positions(conn, k0, E), expected)
     assert MaterialProperties().execute_ud_func('stiffness') is None
+    # nor does removing from nothing
+    empty = MaterialProperties()
+    empty.remove_ud_function('stiffness')
+    empty.remove_element_property('sigma_l')
+    empty.remove_nodal_property('beta')

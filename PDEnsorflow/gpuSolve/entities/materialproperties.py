@@ -23,6 +23,8 @@ class MaterialProperties:
         remove_ud_function(fname) if function fname exists, it removes 
         it from the the _ud_functions dict 
         """
+        if self._ud_functions is None:
+            return
         self._ud_functions.pop(fname,None)
         if not self._ud_functions:
             self._ud_functions = None
@@ -79,6 +81,8 @@ class MaterialProperties:
         remove_element_property(pname) if property pname exists, it removes 
         it from the the element_properties dict 
         """
+        if self._element_properties is None:
+            return
         self._element_properties.pop(pname,None)
         if not self._element_properties:
             self._element_properties = None
@@ -88,6 +92,8 @@ class MaterialProperties:
         remove_nodal_property(pname) if property pname exists, it removes 
         it from the the nodal_properties dict 
         """
+        if self._nodal_properties is None:
+            return
         self._nodal_properties.pop(pname,None)
         if not self._nodal_properties:
             self._nodal_properties = None        

@@ -158,6 +158,11 @@ class ConjGrad:
         """
         return(self._Precond)
 
+    def check_every(self) -> int:
+        """ check_every() returns how many iterations pass between two tests of the
+            residual: the counts of niters() are multiples of it, except at maxiter """
+        return(self._check_every if self._check_every > 0 else 1)
+
     def maxiter(self) -> int:
         """
         maxiter() returns the maximum number of iterations
@@ -288,9 +293,17 @@ class ConjGrad:
             residual  = tf.reduce_sum(tf.multiply(z, z))
             # reference norm for the relative test: ||M^-1 b||, computed
             # once per solve before the loop, since b does not change during
-            # it (one extra preconditioner solve per solve() call).
-            zb        = self._Precond.solve_precond_system(self._RHS)
-            b_norm    = tf.sqrt(tf.reduce_sum(tf.multiply(zb, zb)))
+            # it. It costs one more preconditioner solve (a V-cycle with AMG),
+            # which is skipped when nothing reads it (toll_rel 0) and when X is
+            # zero: then r = b - A 0 = b exactly and M^-1 b is z. The results
+            # are the same to the bit.
+            if self._toll_rel <= 0.0:
+                b_norm = tf.constant(0.0, dtype=r.dtype)
+            elif float(tf.reduce_max(tf.abs(self._X))) == 0.0:
+                b_norm = tf.sqrt(tf.reduce_sum(tf.multiply(z, z)))
+            else:
+                zb     = self._Precond.solve_precond_system(self._RHS)
+                b_norm = tf.sqrt(tf.reduce_sum(tf.multiply(zb, zb)))
         else:
             p         = r
             residual  = tf.reduce_sum(tf.multiply(r, r))
@@ -357,6 +370,10 @@ class ConjGrad:
             for _k in range(check_every):
                 Ap      = self._spmv(p)
                 alpha   = tf.math.divide_no_nan(rzold, tf.reduce_sum(tf.multiply(p, Ap)))
+                # no iteration after maxiter: a pass ran up to check_every - 1 more
+                # (maxiter 7 gave 10), unlike the eager loop. X and r stay; p, which
+                # changes, is not used after the last pass
+                alpha   = tf.where(i + _k < maxit, alpha, tf.zeros_like(alpha))
                 X       = X + alpha * p
                 r       = r - alpha * Ap
                 if self._Precond is not None:
@@ -370,7 +387,7 @@ class ConjGrad:
                 beta  = tf.math.divide_no_nan(rznew, rzold)
                 p     = z + beta * p
                 rzold = rznew
-            return i + check_every, X, r, p, rzold, zsq
+            return tf.minimum(i + check_every, maxit), X, r, p, rzold, zsq
 
         i0 = tf.constant(0, dtype=tf.int32)
         i, Xf, _rf, _pf, _rzf, zsqf = tf.while_loop(

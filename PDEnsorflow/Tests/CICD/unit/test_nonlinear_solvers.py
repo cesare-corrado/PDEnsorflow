@@ -590,3 +590,73 @@ def test_a_zero_right_hand_side_of_cg_is_not_the_reference():
         newton._solve_linear(tf.constant(np.ones((n, 1))), 1.0e-8)
     print('CG, zero right-hand side first', newton.linear_history(), newton.nprecond())
     assert newton.nprecond() == 1 and newton.nlinear_failed() == 0
+
+
+@pytest.mark.parametrize('graph', [False, True])
+def test_the_counts_of_cg_are_not_a_growth(graph):
+    """ConjGrad tests its residual every check_every (5) iterations: solves exact in 4 and
+    6 iterations counted 5 and 10, a growth past 1.5 x 5 + 2, and set the preconditioner up
+    again. Its graph loop ran up to check_every - 1 iterations past maxiter (7 gave 10)."""
+    import scipy.sparse as sp
+    from gpuSolve.linearsolvers import ConjGrad
+    from gpuSolve.linearsolvers.abstract_precond import AbstractPrecond
+
+    class Identity(AbstractPrecond):
+        def build_preconditioner(self, I, J, V, n):
+            pass
+
+        def solve_precond_system(self, r):
+            return(r)
+
+    n      = 40
+    rng    = np.random.default_rng(0)
+    Q, _   = np.linalg.qr(rng.standard_normal((n, n)))
+    lam    = np.repeat([1.0, 2.0, 3.0, 5.0, 8.0, 13.0, 21.0, 34.0], n // 8)
+    A      = sp.coo_matrix(Q @ np.diag(lam) @ Q.T)
+    linear = ConjGrad({'maxiter': 200, 'precond': Identity()})
+    linear.set_use_graph_loop(graph)
+    newton = Newton(_Pattern(A), linear, {'precond_growth': 1.5})
+    _give(newton, linear, A)
+    for k in (4, 6, 6, 6):
+        # a right-hand side in k eigenvectors: CG is exact in k iterations
+        idx = [np.flatnonzero(lam == v)[0] for v in np.unique(lam)[:k]]
+        newton._solve_linear(tf.constant(Q[:, idx] @ np.ones((k, 1))), 1.0e-10)
+    print('graph', graph, 'counts', newton.linear_history(), 'set-ups', newton.nprecond())
+    assert newton.nprecond() == 1
+    stuck = ConjGrad({'maxiter': 7, 'toll': 0.0, 'toll_rel': 1.0e-300})
+    stuck.set_use_graph_loop(graph)
+    stuck.set_matrix(tf.sparse.SparseTensor(np.stack([A.row, A.col], axis=1).astype(np.int64), tf.constant(A.data), A.shape))
+    stuck.set_RHS(tf.constant(rng.standard_normal((n, 1))))
+    stuck.set_X0(tf.zeros((n, 1), dtype=tf.float64))
+    stuck.solve()
+    assert stuck.niters() == 7
+
+
+def test_cg_skips_the_norm_of_the_right_hand_side_when_it_can():
+    """||M^-1 b|| of the relative test cost one more preconditioner solve (a V-cycle with
+    AMG) in every solve: with X0 = 0 it is ||z0|| (r0 = b exactly), and with toll_rel 0
+    nothing reads it. The solutions are the same to the bit."""
+    import scipy.sparse as sp
+    from gpuSolve.linearsolvers import ConjGrad
+    n     = 100
+    A     = sp.diags([-np.ones(n - 1), 2.0 + np.linspace(0.0, 1.0, n), -np.ones(n - 1)], [-1, 0, 1]).tocoo()
+    calls = []
+    found = {}
+    for rel, start in ((1.0e-10, 0.0), (1.0e-10, 0.1), (0.0, 0.0)):
+        precond = JacobiPrecond({'dtype': tf.float64})
+        precond.build_preconditioner(A.row, A.col, A.data, n)
+        apply   = precond.solve_precond_system
+        precond.solve_precond_system = lambda r, apply=apply: calls.append(1) or apply(r)
+        linear  = ConjGrad({'precond': precond, 'maxiter': 500, 'toll': 1.0e-12 if rel == 0.0 else 0.0, 'toll_rel': rel, 'check_every': 1})
+        linear.set_matrix(tf.sparse.SparseTensor(np.stack([A.row, A.col], axis=1).astype(np.int64), tf.constant(A.data), A.shape))
+        b       = tf.constant(np.linspace(1.0, 2.0, n)[:, None])
+        linear.set_RHS(b)
+        linear.set_X0(start * b)
+        calls.clear()
+        linear.solve()
+        found[(rel, start)] = (len(calls) - linear.niters(), linear.X().numpy())
+        z0 = b.numpy() / A.diagonal()[:, None]
+        if rel > 0.0 and start == 0.0:
+            assert np.isclose(float(linear._b_norm), np.linalg.norm(z0), rtol=1.0e-14)
+    print('preconditioner solves besides the iterations', {key: value[0] for key, value in found.items()})
+    assert found[(1.0e-10, 0.0)][0] == 1 and found[(1.0e-10, 0.1)][0] == 2 and found[(0.0, 0.0)][0] == 1
