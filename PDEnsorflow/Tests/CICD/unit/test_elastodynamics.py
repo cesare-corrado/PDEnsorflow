@@ -766,3 +766,61 @@ def test_every_setter_keeps_the_reaction_of_the_step(scheme):
             solver.set_material(NeoHooke({'mu': 10.0}))
         print(scheme, setter, 'change of the reaction', np.abs(solver.reaction(clamp) - before).max())
         np.testing.assert_allclose(solver.reaction(clamp), before, rtol=0.0, atol=1.0e-11)
+
+
+@pytest.mark.parametrize('scheme', ['bossak', 'generalized_alpha'])
+def test_a_solve_then_a_failed_step_keeps_the_reaction(scheme):
+    """After a solve, a new tension and a step that fails (or is interrupted) left the
+    equations of the new tension: reaction() moved from 1e-15 to 1.0 at the clamp (a free
+    residual of 0.33)."""
+    import contextlib
+    import io
+    from gpuSolve.physics.mechanics import PrescribedTension
+    clamp = lambda x: x[:, 0] < 1.0e-9
+    for mode in ('fail', 'interrupt'):
+        solver, tension = _tensed_beam(lambda nelem: PrescribedTension(1.0, nelem), scheme)
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert solver.solve()
+        before  = solver.reaction(clamp)
+        tension.set_tension(2.0)
+        newton  = solver.NonlinearSolver()
+        solve   = newton.solve
+        if mode == 'fail':
+            newton._maxiter = 0
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert not solver.advance(1.0, load=1.0)
+        else:
+            def interrupt(U0):
+                raise KeyboardInterrupt
+            newton.solve = interrupt
+            with pytest.raises(KeyboardInterrupt):
+                solver.advance(1.0, load=1.0)
+            newton.solve = solve
+        print(scheme, mode, 'change of the reaction', np.abs(solver.reaction(clamp) - before).max())
+        np.testing.assert_allclose(solver.reaction(clamp), before, rtol=0.0, atol=1.0e-11)
+
+
+def test_a_new_mesh_with_a_given_state_has_no_old_reactions():
+    """set_mesh, then set_U before the set-up: the set-up kept the reactions of the old mesh
+    (0.005 at the clamp, where a new solver gives 0)."""
+    import contextlib
+    import io
+    from gpuSolve.physics.mechanics import NeoHooke
+
+    def beam(length):
+        solver = ElasticitySolver({'kappa': 50.0, 'mixed': False, 'order': 1, 'preconditioner': 'lu'})
+        solver.impose(lambda x: x[:, 0] < 1.0e-9)
+        solver.set_material(NeoHooke({'mu': 5.0}))
+        solver.add_pressure(lambda x: x[:, 2] < 1.0e-9, 0.01)
+        solver.set_mesh(box_mesh((5, 1, 1), (length, 1.0, 1.0)))
+        return(solver)
+    clamp  = lambda x: x[:, 0] < 1.0e-9
+    solver = beam(5.0)
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert solver.solve()
+    rest   = tf.zeros_like(solver.U())
+    solver.set_mesh(box_mesh((5, 1, 1), (10.0, 1.0, 1.0)))
+    solver.set_U(rest)
+    fresh  = beam(10.0)
+    print('reaction at rest on the new mesh', solver.reaction(clamp), 'new solver', fresh.reaction(clamp))
+    np.testing.assert_allclose(solver.reaction(clamp), fresh.reaction(clamp), rtol=0.0, atol=1.0e-11)

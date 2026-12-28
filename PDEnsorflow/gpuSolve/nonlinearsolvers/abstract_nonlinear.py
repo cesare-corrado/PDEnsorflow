@@ -95,6 +95,11 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
         """ converged() returns True if the last solve met one of the tolerances """
         return(self._converged)
 
+    def line_search_on(self) -> str:
+        """ line_search_on() returns what the line search measures: 'residual', 'energy'
+            or 'none' """
+        return(self._line_search_on)
+
     def niters(self) -> int:
         """ niters() returns the number of nonlinear iterations of the last solve """
         return(self._niters)

@@ -489,3 +489,10 @@ def test_a_failed_try_from_the_prediction_at_a_constant_load_is_tried_again():
     newton.solve = first_fails
     assert solver.advance(10.0, load=1.0)
     assert len(calls) == 2
+
+
+def test_the_solve_of_a_solid_with_a_circulation_measures_the_energy():
+    """With a circulation joined, solve() (no border) measured the residual in its line
+    search, not the energy of the solid: four load steps of a bending cantilever failed."""
+    solver, _ = _ventricle(Windkessel({'cavities': [WK]}), lambda t: 0.0, rho=1.0e-3)
+    assert solver.NonlinearSolver().line_search_on() == 'energy'
