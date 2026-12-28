@@ -30,7 +30,8 @@ relative one (`toll = 0`, `toll_rel = 1e-6`), on both the eager per-iteration pa
 execution. Also covers the **zero system**: a zero right-hand side from a zero
 guess must leave X exactly 0 on both paths. That system has a residual of exactly 0, and an unguarded
 step length `r.z / p.Ap` would be 0/0 and write NaN, which is what a
-pure-diffusion run meets on its first step.
+pure-diffusion run meets on its first step. With `toll = 0` too, that solve converges
+in at most 5 iterations on both paths (the eager loop ran to `maxiter` and reported a failure).
 
 ### `test_gmres.py` &mdash; `gpuSolve.linearsolvers.GMRES`
 Non-symmetric (convection-diffusion) and indefinite (saddle point) systems in
@@ -65,7 +66,11 @@ imposed values), and orders of convergence to a manufactured solution in 1D, 2D 
 Order of convergence, `Broyden` against its textbook formula with a dense matrix,
 line searches, reported failures, inexact solves and reuse of the preconditioner.
 A solve from a guess that needs no iteration, first after a build of the preconditioner,
-does not make the solves from zero that follow rebuild it.
+does not make the solves from zero that follow rebuild it, nor does a solve of a zero
+right-hand side. A refresh for a growth of the iterations builds a new hierarchy (an update
+kept the aggregates of the first matrix: 95 iterations against 13); with `precond_growth` 0
+a solve that fails with the updated one is repeated with a new one. The linear tolerance
+stays above 100 eps of the dtype.
 A GMRES solve that stagnates before `maxiter` (an LU of another matrix with the same pattern)
 is a failure: the preconditioner is rebuilt and the solve repeated. The retry builds a new
 multigrid hierarchy (two anisotropic matrices of one pattern), is not made without a
@@ -196,7 +201,8 @@ Poiseuille flow between two static pressures.
 The linear momentum equation is the one of `NavierStokesForm` with the convecting
 velocity frozen; second order in time on an exact moving vortex; the difference from the
 monolithic solver vanishes with the step; exact steady channel flow with an open end;
-Euler flow with both kinds of slip wall; a failed linear solve leaves the state unchanged.
+Euler flow with both kinds of slip wall; a failed linear solve leaves the state unchanged;
+a fluid at rest stays at rest and its steps succeed (the mass solve of zero failed).
 A channel driven by given pressures, static and total, with the symmetric stress reaches
 the steady flow of the monolithic solver, and a restart from that flow stays on it. The
 rotational term of the symmetric stress is 2 mu div u (a rising pressure drop, against the

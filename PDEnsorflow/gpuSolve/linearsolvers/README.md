@@ -43,7 +43,7 @@ The interface is the one of `ConjGrad` (`set_matrix`, `set_RHS`, `set_X0`, `set_
 * `set_extra_matrix(E)`: a second sparse matrix in the products, not in the preconditioner (the Newton solvers give it `extra_jacobian` of the problem);
 * `set_flexible(True)`: flexible GMRES, required when the preconditioner changes between
   iterations (for instance when it contains an iterative solver);
-* `converged()`, `niters()`, `residual()`, `residual_history()`: outcome of the last solve.
+* `converged()`, `niters()`, `residual()`, `residual_history()`: outcome of the last solve. A zero right-hand side with no absolute tolerance converges: `ConjGrad` tests residual <= tolerance (with < its eager loop ran to `maxiter` and reported a failure, and a fluid at rest failed its steps).
   A solve that does not converge prints a warning and returns the best solution found.
 
 The precision is the one of the matrix, the right-hand side and the initial guess, which
