@@ -126,3 +126,98 @@ def test_the_batch_stiffness_follows_the_registered_function():
         error    = np.abs(batch['stiffness'] - single).max() / np.abs(single).max()
         print(function.__name__, 'batch against the registered function', error)
         assert error < 1.0e-12
+
+
+def _regions(mesh):
+    """ region 2 in the middle of the box, away from the first, middle and last element """
+    E       = mesh.Elems()['Tetras']
+    centre  = mesh.Pts()[E[:, :4]].mean(axis=1)
+    inside  = np.all(np.abs(centre - centre.mean(axis=0)) < 0.2 * np.ptp(centre, axis=0), axis=1)
+    E[:, -1] = np.where(inside, 2, 1)
+    count   = E.shape[0]
+    assert inside.sum() > 0 and not inside[[0, count // 2, count - 1]].any()
+    return(E)
+
+
+def test_a_function_different_in_one_region_is_not_replaced():
+    """A function equal to the standard law except in a region (a scar) passed a check on
+    three elements, none of them in that region, and its tensors were replaced by the law
+    (0.95 of the largest entry away); float32 fibres hid it, they failed the check. Only
+    conductivity_tensor itself is vectorised now, in float64 for both."""
+    from gpuSolve.entities.boxmesh import box_mesh
+    from gpuSolve.matrices.globalMatrices import _batch_contrabasis_dispatch, _batch_local_matrices, _batch_local_stiffness_vectorized
+    from gpuSolve.matrices.localStiffness import localStiffness
+    mesh  = box_mesh((6, 6, 6))
+    E     = _regions(mesh)
+    count = E.shape[0]
+    rng   = np.random.default_rng(1)
+    fibre = rng.normal(size=(count, 3))
+    fibre = fibre / np.linalg.norm(fibre, axis=1, keepdims=True)
+    props = MaterialProperties()
+    props.add_element_property('sigma_l', 'region', {1: 0.3, 2: 0.3})
+    props.add_element_property('sigma_t', 'region', {1: 0.1, 2: 0.1})
+
+    def scar(elemtype, iElem, domain, matprop):
+        if domain.Elems()[elemtype][iElem, -1] == 2:
+            return(0.05 * np.eye(3))
+        return(conductivity_tensor(elemtype, iElem, domain, matprop))
+    basis = _batch_contrabasis_dispatch['Tetras'](mesh.Pts(), E[:, :-1])
+    for dtype in (np.float64, np.float32):
+        mesh._Fibres = fibre.astype(dtype)
+        for function in (conductivity_tensor, scar):
+            props.add_ud_function('stiffness', function)
+            batch, _ = _batch_local_matrices('Tetras', E, mesh, {'stiffness': localStiffness}, props)
+            sigma    = np.stack([function('Tetras', i, mesh, props) for i in range(count)])
+            single   = _batch_local_stiffness_vectorized('Tetras', basis, basis['meas'], sigma)
+            error    = np.abs(batch['stiffness'] - single).max() / np.abs(single).max()
+            print(function.__name__, np.dtype(dtype).name, 'batch against the registered function', error)
+            assert error < 1.0e-12
+
+
+def test_a_mass_coefficient_different_in_one_region_is_not_replaced():
+    """The mass coefficient was checked on the first element only: a function giving 7 in a
+    region where beta/beta_ref is 3 got 3, and one with no coefficient in its first region
+    left the whole mass unweighted."""
+    from gpuSolve.entities.boxmesh import box_mesh
+    from gpuSolve.matrices.globalMatrices import _batch_local_matrices
+    from gpuSolve.matrices.localMass import localMass
+    from gpuSolve.physics import mass_beta_weight
+    mesh  = box_mesh((6, 6, 6))
+    E     = _regions(mesh)
+    props = MaterialProperties()
+    props.add_element_property('beta', 'region', {1: 1.0, 2: 3.0})
+    props.add_element_property('beta_ref', 'uniform', 1.0)
+
+    def seven(elemtype, iElem, domain, matprop):
+        return(7.0 if domain.Elems()[elemtype][iElem, -1] == 2 else 1.0)
+
+    def none_first(elemtype, iElem, domain, matprop):
+        return(None if domain.Elems()[elemtype][iElem, -1] == 1 else 3.0)
+    geometric = None
+    for function in (None, mass_beta_weight, seven, none_first):
+        if function is not None:
+            props.add_ud_function('mass', function)
+        batch, _ = _batch_local_matrices('Tetras', E, mesh, {'mass': localMass}, props)
+        if function is None:
+            geometric = batch['mass']
+            continue
+        weight = np.array([function('Tetras', i, mesh, props) or 1.0 for i in range(E.shape[0])])
+        error  = np.abs(batch['mass'] - weight[:, None, None] * geometric).max() / np.abs(geometric).max()
+        print(function.__name__, 'mass against the registered function', error)
+        assert error < 1.0e-12
+
+
+def test_an_empty_element_type_assembles():
+    """The check of the function on its elements asked for element -1 of an empty type."""
+    from gpuSolve.entities.boxmesh import box_mesh
+    from gpuSolve.matrices.globalMatrices import _batch_local_matrices
+    from gpuSolve.matrices.localStiffness import localStiffness
+    mesh  = box_mesh((2, 2, 2))
+    mesh._Fibres = np.tile([1.0, 0.0, 0.0], (mesh.Elems()['Tetras'].shape[0], 1))
+    props = MaterialProperties()
+    props.add_element_property('sigma_l', 'region', {1: 0.3})
+    props.add_element_property('sigma_t', 'region', {1: 0.1})
+    props.add_ud_function('stiffness', conductivity_tensor)
+    empty    = np.zeros((0, 5), dtype=mesh.Elems()['Tetras'].dtype)
+    batch, _ = _batch_local_matrices('Tetras', empty, mesh, {'stiffness': localStiffness}, props)
+    assert batch['stiffness'].shape == (0, 4, 4)

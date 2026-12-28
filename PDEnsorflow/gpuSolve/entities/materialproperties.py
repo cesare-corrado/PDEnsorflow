@@ -27,6 +27,12 @@ class MaterialProperties:
         if not self._ud_functions:
             self._ud_functions = None
 
+    def ud_function(self, fname: str):
+        """ ud_function(fname) returns the function registered as fname, or None """
+        if self._ud_functions is None:
+            return(None)
+        return(self._ud_functions.get(fname, None))
+
     def execute_ud_func(self,fname : str,*kwargs):
         """ executes the function with key fname, passing the arguments *kwargs
         If the function does not exists, it returns None

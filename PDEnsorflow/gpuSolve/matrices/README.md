@@ -105,6 +105,8 @@ Given a python dict of functions to compute local matrices, this function comput
 * connectivity:   the domain connectivity (if None, it is computed and kept in memory)
 * renumbering:    the node renumbering to reduce breadwidth (default = None)
 
+The local mass and stiffness matrices of edges, triangles and tetrahedra are built for all the elements at once. The material functions decide their coefficients: `conductivity_tensor` and `mass_beta_weight` (`gpuSolve.physics`) are computed in arrays from their properties, region-based; any other function is called on every element, which is exact and costs about 8 us per element for a tensor (0.37 s for 48000 tetrahedra, against 0.10 s with `conductivity_tensor`). A function that returns the standard tensor should therefore be `conductivity_tensor` itself. Before 28 December 2026 the arrays stood in for any function that agreed with them on three elements: one that differed only in a region (a scar) was replaced without a word.
+
 **Change Log**
 19 April 2026: switch to CSR matrices
 
