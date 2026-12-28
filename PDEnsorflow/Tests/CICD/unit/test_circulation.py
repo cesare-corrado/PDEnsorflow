@@ -265,7 +265,10 @@ def test_one_flow_for_each_newton_iteration(monkeypatch):
     """residual() and diagonal() of a Newton iteration ask the circulation for the flows
     of the same pressures; CircAdapt computed them twice (an integration for each cavity
     and one more). The flows are kept until the pressures or the step change, and the
-    results are the same to the bit."""
+    results are the same. Not to the bit: two runs of the same code differ by one unit
+    in the last place (4.5e-13 of 2399) in some processes, from the threaded kernels of
+    TensorFlow on the CPU (with enable_op_determinism 24 runs were identical), and the
+    comparison to the bit failed in 40% of the processes."""
     from gpuSolve.physics.circulation.cavity_border import CavityBorder
 
     def beat(cached):
@@ -283,7 +286,7 @@ def test_one_flow_for_each_newton_iteration(monkeypatch):
     volume, calls = beat(True)
     again, before = beat(False)
     print('flow() calls with the kept flows', calls, 'without', before)
-    np.testing.assert_array_equal(volume, again)
+    np.testing.assert_allclose(volume, again, rtol=1.0e-13, atol=0.0)
     assert calls < 0.75 * before
 
 

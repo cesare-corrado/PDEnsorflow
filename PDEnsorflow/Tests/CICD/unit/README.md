@@ -141,8 +141,9 @@ left ventricle of `CircAdapt`, its volume that of the chamber of the model to 1e
 mid-point rule the first step from load 0 gives the pressure 0.300 (0.599 before: the solid
 felt the pressure at the load of w); a step that fails after a change of the valves keeps the
 rates and the equations of the last step (a residual of 0.62 before); with one
-flow of the circulation per Newton iteration (21 calls before, 12 now, the same volumes to the
-bit). Loaded by
+flow of the circulation per Newton iteration (21 calls before, 12 now, the same volumes to
+1e-13: two runs of the same code differ by one unit in the last place in some processes, from
+the threaded CPU kernels of TensorFlow). Loaded by
 `solve` first, the chamber takes the volume of the cavity at the first step and the blood
 of the model gains the inflation.
 With AMG and `adaptive_toll`, the isovolumic contraction gives the same pressures (1e-6)
