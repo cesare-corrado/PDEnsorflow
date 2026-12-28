@@ -325,7 +325,7 @@ class ConjGrad:
     # solve() traces it, see _graph_solve in __init__.
     def _solve_graph(self, X0: tf.Tensor, RHS: tf.Tensor,
                      toll_sq: tf.Tensor, toll_rel_sq: tf.Tensor,
-                     maxit: tf.Tensor):
+                     maxit: tf.Tensor, b_norm_from: int = 2):
         r0 = RHS - self._spmv(X0)
         # Same convergence bookkeeping as the eager path (_iterate /
         # _initialize): the tested quantity zsq is the *preconditioned*
@@ -337,8 +337,16 @@ class ConjGrad:
             z0       = self._Precond.solve_precond_system(r0)
             rzold0   = tf.reduce_sum(tf.multiply(r0, z0))
             zsq0     = tf.reduce_sum(tf.multiply(z0, z0))
-            zb       = self._Precond.solve_precond_system(RHS)
-            bnorm_sq = tf.reduce_sum(tf.multiply(zb, zb))
+            # b_norm_from (a Python number, one trace each): 0 with toll_rel 0, which
+            # needs no norm, 1 with X0 = 0, where z0 is M^-1 b; as in _initialize, the
+            # solve of M^-1 b is one V-cycle with AMG
+            if b_norm_from == 0:
+                bnorm_sq = tf.zeros_like(zsq0)
+            elif b_norm_from == 1:
+                bnorm_sq = zsq0
+            else:
+                zb       = self._Precond.solve_precond_system(RHS)
+                bnorm_sq = tf.reduce_sum(tf.multiply(zb, zb))
         else:
             z0       = r0
             rzold0   = tf.reduce_sum(tf.multiply(r0, r0))
@@ -421,9 +429,15 @@ class ConjGrad:
                 maxit       = tf.constant(self._maxiter, dtype=tf.int32)
                 if self._graph_solve is None:
                     self._graph_solve = tf.function(self._solve_graph)
+                if self._toll_rel <= 0.0:
+                    b_norm_from = 0
+                elif float(tf.reduce_max(tf.abs(self._X))) == 0.0:
+                    b_norm_from = 1
+                else:
+                    b_norm_from = 2
                 Xf, niters, zsq, met = self._graph_solve(
                     self._X.read_value(), self._RHS.read_value(),
-                    toll_sq, toll_rel_sq, maxit)
+                    toll_sq, toll_rel_sq, maxit, b_norm_from)
                 self._X.assign(Xf)
                 self._niters    = int(niters.numpy())
                 self._residual  = float(zsq.numpy())
