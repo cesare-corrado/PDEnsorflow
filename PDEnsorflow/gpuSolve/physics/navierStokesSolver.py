@@ -190,9 +190,19 @@ class NavierStokesSolver(NonlinearPhysics):
 
     def step(self) -> bool:
         """ step() advances the flow by dt; returns False, and keeps the present state,
-            if the nonlinear solver does not converge """
+            if the nonlinear solver does not converge. An error (e.g. a singular factor)
+            puts back the data and the equations of the last step too, then is raised """
         self._require_ready()
         equations = self._equations()
+        try:
+            return(self._step(equations))
+        except Exception as err:
+            self._failed(equations)
+            print(f"Unexpected {err=}, {type(err)=}")
+            raise
+
+    def _step(self, equations: tuple) -> bool:
+        """ the step of step(), from the equations of the last one """
         order = 1 if self._Uold is None else self._time_order
         self._Form.set_time_scheme(self._dt, order)
         self._set_time(self._time + self._dt)

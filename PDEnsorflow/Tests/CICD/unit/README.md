@@ -206,7 +206,9 @@ reset in the same place changes nothing, one after a further dilation adds the n
 Jacobian, conservation of the kinetic energy (skew form) and of the momentum
 (conservative form) by the convection, Poiseuille flow,
 orders of convergence in space and in time, and a Stokes flow along a slip wall, exact
-in the space, found to round-off with both viscous terms.
+in the space, found to round-off with both viscous terms. That flow is found with any
+penalty; the penalty of the advice of `SlipWall`, 15 c mu/h, keeps the viscous block of a
+channel positive (its smallest eigenvalue), 3 c mu/h does not.
 
 ### `test_pressure_boundary.py` &mdash; `PressureBoundary`, `DynamicPressure`, `impose_pressure`
 With both flow solvers: the tangents against finite differences, the start of a
@@ -220,7 +222,9 @@ monolithic solver vanishes with the step; exact steady channel flow with an open
 Euler flow with both kinds of slip wall; a failed linear solve leaves the state unchanged;
 a fluid at rest stays at rest and its steps succeed (the mass solve of zero failed); after a
 failed step `reaction()` is that of the last one, in both solvers (it moved by 2%: the given
-pressures stayed at t + dt, and the monolithic solver kept the old states of the failed step).
+pressures stayed at t + dt, and the monolithic solver kept the old states of the failed step),
+also after an error raised in a step; the pressure correction refuses rho = 0 (each step
+failed with no reason).
 A channel driven by given pressures, static and total, with the symmetric stress reaches
 the steady flow of the monolithic solver, and a restart from that flow stays on it. The
 rotational term of the symmetric stress is 2 mu div u (a rising pressure drop, against the
