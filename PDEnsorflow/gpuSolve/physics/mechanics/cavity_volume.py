@@ -4,7 +4,7 @@
 
     J.C. Simo, R.L. Taylor, "Quasi-incompressible finite elasticity in principal stretches.
     Continuum basis and numerical algorithms", CMAME 85 (1991), for V = 1/3 int x.n da.
-    T. Augustin et al., "A computationally efficient physiologically comprehensive 3D-0D
+    C.M. Augustin et al., "A computationally efficient physiologically comprehensive 3D-0D
     closed-loop model of the heart and circulation", CMAME 386 (2021), for the volume of a
     cavity open at its valves.
 

@@ -271,10 +271,11 @@ class ElasticitySolver(NonlinearPhysics):
             then held about as before but not exactly: p_e is one value per element, the
             spring varies along the facet. Called again, it adds the pressure of the
             stretch of the springs since their last rest (u - rest in p_e). Order 1,
-            3D. """
+            3D. reaction() keeps the equations of the last step or solve. """
         self._require_ready()
         if len(self._resettable) == 0:
             return
+        self._keep_reactions()
         space = self._spaces[0]
         if self._order != 1 or space.space_dim() != 3:
             raise ValueError('ElasticitySolver: reset_supports needs order 1 in 3D')
@@ -437,7 +438,10 @@ class ElasticitySolver(NonlinearPhysics):
             solver = BorderedNewton(self._Assembler, self._LinearSolver,
                                     {'toll': self._toll, 'toll_rel': self._toll_rel, 'linear_toll': self._linear_toll,
                                      'adaptive_toll': self._adaptive_toll, 'warm_columns': self._warm_columns,
-                                     'maxiter': self._maxiter, 'line_search_on': 'residual', 'verbose': self._verbose})
+                                     'maxiter': self._maxiter, 'line_search_on': self._LINE_SEARCH, 'verbose': self._verbose})
+            # the energy of the solid: solve(), with no border, is Newton's with it (the
+            # residual search failed four load steps of a bending cantilever); the bordered
+            # step uses its own merit search for any choice but 'none'
             self._NonlinearSolver = solver
 
     def _new_preconditioner(self, fixed: np.ndarray) -> AbstractPrecond:
@@ -601,6 +605,10 @@ class ElasticitySolver(NonlinearPhysics):
             the step, if there is no solution: try a smaller dt.
         """
         self._require_ready()
+        if self._solved is None:
+            # the reactions of a solve, before the step changes the tension: a step that
+            # failed left those of the new tension (a free residual of 0.33)
+            self._keep_reactions()
         kept = self._step_state()
         try:
             return(self._advance(dt, calcium, load))
@@ -802,6 +810,8 @@ class ElasticitySolver(NonlinearPhysics):
         for cavity, pressure in zip(self._cavities, self._given_pressures):
             cavity.set_pressure(pressure)
         self._U             = None
+        # those of the old mesh (a set_U before the set-up kept them, 0.005 away)
+        self._kept_reactions = None
         self._Scheme        = None
         self._solved        = None
         self._solved_tension = None
@@ -836,7 +846,9 @@ class ElasticitySolver(NonlinearPhysics):
         """ keeps the reactions of the equations of the last step, or of the last solve
             (keyed on U), before a set-up or a setter changes them; a later step or solve
             drops them (another _solved, another U) """
-        if self._Assembler is None or self._U is None:
+        if self._Assembler is None or self._U is None or self._spaces[0].Domain() is not self._Domain:
+            # nothing solved yet, or a new mesh with the assembler of the old one (a state
+            # given before its set-up took the reactions of the old mesh, 0.005 away)
             return
         if self._solved is not None and self._solved[3] is self._U:
             self._kept_reactions = (self._solved, self._solved_residual())
