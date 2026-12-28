@@ -58,17 +58,38 @@ def face_selector(points: np.ndarray, faces: np.ndarray):
     return(select)
 
 
-def faces_inside(tetrahedra: np.ndarray, faces: np.ndarray) -> int:
-    """ faces_inside(tetrahedra,faces) returns how many of the faces (n,3) are not
-        boundary facets of the tetrahedra (n,4): face_selector finds only those, so the
-        others would be dropped without a word (a pressure or a spring on fewer faces, an
-        extra cap on a lining) """
-    tets    = np.asarray(tetrahedra, dtype=np.int64)[:, :4]
-    facets  = np.sort(np.concatenate([tets[:, [0, 1, 2]], tets[:, [0, 1, 3]], tets[:, [0, 2, 3]], tets[:, [1, 2, 3]]]), axis=1)
-    n       = int(tets.max()) + 1
-    keys, count = np.unique((facets[:, 0] * n + facets[:, 1]) * n + facets[:, 2], return_counts=True)
-    given   = np.sort(np.asarray(faces, dtype=np.int64), axis=1)
-    return(int(np.count_nonzero(~np.isin((given[:, 0] * n + given[:, 1]) * n + given[:, 2], keys[count == 1]))))
+def _rows(triangles: np.ndarray, n: int) -> np.ndarray:
+    """ the triangles (m,3) of a mesh of n nodes, their nodes sorted, as one item each:
+        the number (a n + b) n + c while n^3 fits in int64, else the bytes of the three
+        nodes (the number overflowed past 2.1 million nodes, and two faces could then be
+        taken for one; the bytes take 3.5 times as long to sort) """
+    nodes = np.sort(np.asarray(triangles, dtype=np.int64), axis=1)
+    if n ** 3 < 2 ** 63:
+        return((nodes[:, 0] * n + nodes[:, 1]) * n + nodes[:, 2])
+    nodes = np.ascontiguousarray(nodes)
+    return(nodes.view(np.dtype((np.void, 3 * nodes.dtype.itemsize))).ravel())
+
+
+def boundary_facets(tetrahedra: np.ndarray) -> tuple:
+    """ boundary_facets(tetrahedra) returns the facets of one tetrahedron only (the
+        boundary of the mesh) of the tetrahedra (m,4), in the form faces_inside takes: build
+        it once for all the surfaces of a mesh (13 s for 4 million tetrahedra) """
+    tets        = np.asarray(tetrahedra, dtype=np.int64)[:, :4]
+    n           = int(tets.max()) + 1
+    facets      = np.concatenate([tets[:, [0, 1, 2]], tets[:, [0, 1, 3]], tets[:, [0, 2, 3]], tets[:, [1, 2, 3]]])
+    keys, count = np.unique(_rows(facets, n), return_counts=True)
+    return((keys[count == 1], n))
+
+
+def faces_inside(tetrahedra: np.ndarray, faces: np.ndarray, boundary: tuple = None) -> int:
+    """ faces_inside(tetrahedra,faces,boundary=None) returns how many of the faces (m,3)
+        are not boundary facets of the tetrahedra (m,4), given by boundary_facets (built
+        when None): face_selector finds only those, so the others would be dropped without
+        a word (a pressure or a spring on fewer faces, an extra cap on a lining) """
+    if boundary is None:
+        boundary = boundary_facets(tetrahedra)
+    keys, n = boundary
+    return(int(np.count_nonzero(~np.isin(_rows(faces, n), keys))))
 
 
 def is_closed(faces: np.ndarray) -> bool:

@@ -28,7 +28,7 @@ import time
 
 import numpy as np
 
-from gpuSolve.carp_compatibility.mechanicsmapper import UM_TO_MM, MechanicsMapper, face_selector, faces_inside
+from gpuSolve.carp_compatibility.mechanicsmapper import UM_TO_MM, MechanicsMapper, boundary_facets, face_selector, faces_inside
 from gpuSolve.entities.triangulation import Triangulation
 from gpuSolve.IO.readers import LatReader, VtxReader
 from gpuSolve.IO.writers import IGBWriter
@@ -118,8 +118,14 @@ class MechanicsRunner:
                 solver.impose(nodes, values, comps)
             circulation = mm.circulation()
             tetrahedra  = mesh.Elems()['Tetras']
-            for load in mm.boundary_loads():
-                self.__check_faces(tetrahedra, load['faces'], load['name'] or 'a mechanic_nbc')
+            loads       = mm.boundary_loads()
+            cavities    = mm.cavities()
+            # every surface before the activation run, which may take long: a lining was
+            # refused only after it. The boundary is built once for all of them
+            boundary    = boundary_facets(tetrahedra)
+            for surface in loads + cavities:
+                self.__check_faces(tetrahedra, surface['faces'], surface['name'] or 'a mechanic_nbc', boundary)
+            for load in loads:
                 select = face_selector(points, load['faces'])
                 if load['pressure'] != 0.0:
                     solver.add_pressure(select, load['pressure'])
@@ -133,8 +139,7 @@ class MechanicsRunner:
                         m.add_note('the normal springs of {} rest at the loaded shape after the loading, their force '
                                    'kept as a pressure per element (nspring_update 1)'.format(load['name'] or 'a mechanic_nbc'))
             self.__set_active_stress(solver, fibres, micrometres)
-            for cavity in mm.cavities():
-                self.__check_faces(tetrahedra, cavity['faces'], cavity['name'])
+            for cavity in cavities:
                 # a lining with openings is closed by caps for its volume; one without (the
                 # valve planes and the caps of the veins are tissue) needs none
                 solver.add_cavity(face_selector(points, cavity['faces']), cavity['pressure'], {'caps': not cavity['closed']})
@@ -304,9 +309,9 @@ class MechanicsRunner:
                 np.savetxt(flon, fibres, fmt='%.8f')
 
     @staticmethod
-    def __check_faces(tetrahedra: np.ndarray, faces: np.ndarray, name: str):
+    def __check_faces(tetrahedra: np.ndarray, faces: np.ndarray, name: str, boundary: tuple):
         """ refuses a surface with faces that are not on the boundary of the mesh """
-        inside = faces_inside(tetrahedra, faces)
+        inside = faces_inside(tetrahedra, faces, boundary)
         if inside > 0:
             raise ValueError('{}: {} of its {} faces are not on the boundary of the mesh'.format(name, inside, len(faces)))
 

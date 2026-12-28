@@ -669,7 +669,8 @@ inflated by its `p0_cav`, with the `cvs_*` keys in CircAdapt; the normal springs
 the frames the file holds when `spacedt` is not a multiple of `mechDT`; `cvs_sarc_v_max`
 reaches the atria doubled, and the keys of the circulation that gpuSolve does not follow
 are noted when the file keeps the reference defaults; a surface with a face inside the mesh
-is refused.
+is refused, a lining before the activation run (it was after it), and the faces of a mesh of
+more than 2.1 million nodes are not confused (their number overflowed int64).
 
 ### `test_ttp_per_node.py` &mdash; per-node ten Tusscher-Panfilov parameters
 * **per-node conductances** &mdash; `GNa`, `GKr`, `GKs` set as `(n, 1)` columns
