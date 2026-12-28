@@ -670,3 +670,67 @@ def test_an_error_in_a_solve_gives_back_the_loads():
     print('load factor after the error', solver.load())
     R = solver.Assembler().residual(solver.U()).numpy()[:, 0] * solver.Assembler().free_mask().numpy()[:, 0]
     assert 0.0 < solver.load() < 1.0 and np.abs(R).max() < 1.0e-8
+
+
+@pytest.mark.parametrize('scheme', ['bossak', 'generalized_alpha'])
+def test_a_new_set_up_keeps_the_reaction_and_a_new_active_stress_has_its_own(scheme):
+    """A second finalize_for_run built a form without the rates of the step: its reaction
+    lost the inertia (a free residual of 1.3e-2). A new active stress, or none, was given
+    the state of the tension of the last step, and reaction() failed."""
+    from gpuSolve.physics.mechanics import ActiveStress, LandTension, PrescribedTension
+    clamp           = lambda x: x[:, 0] < 1.0e-9
+    solver, tension = _tensed_beam(lambda nelem: PrescribedTension(1.0, nelem), scheme)
+    for _ in range(2):
+        assert solver.advance(2.0, load=1.0)
+    reaction        = solver.reaction(clamp)
+    solver.finalize_for_run()
+    np.testing.assert_allclose(solver.reaction(clamp), reaction, rtol=1.0e-12, atol=1.0e-12)
+    nelem           = box_mesh((4, 1, 1), (4.0, 1.0, 1.0)).Elems()['Tetras'].shape[0]
+    for active in (None, ActiveStress(LandTension(), {'fibres': np.tile([1.0, 0.0, 0.0], (nelem, 1))})):
+        solver.set_active_stress(active)
+        solver.finalize_for_run()
+        assert np.all(np.isfinite(solver.reaction(clamp)))
+
+
+def test_a_given_state_has_no_prediction():
+    """set_U kept the last step: the linear predictor extrapolated from a step that had
+    nothing to do with the given state (5 Newton iterations instead of 4)."""
+    from gpuSolve.physics.mechanics import PrescribedTension
+    iterations = {}
+    for predictor in ('constant', 'linear'):
+        solver, tension = _tensed_beam(lambda nelem: PrescribedTension(1.0, nelem), 'bossak', predictor=predictor,
+                                       toll=1.0e-14, toll_rel=1.0e-6)
+        for k in range(4):
+            tension.set_tension(1.0 + k)
+            assert solver.advance(2.0, load=1.0)
+        solver.set_U(0.5 * solver.U())
+        assert solver.advance(2.0, load=1.0)
+        iterations[predictor] = solver.NonlinearSolver().niters()
+    print('Newton iterations after set_U', iterations)
+    assert iterations['linear'] == iterations['constant']
+
+
+def test_a_step_given_back_leaves_no_interpolation_of_the_tension():
+    """An interrupted first step of the generalized-alpha method gave back the
+    interpolation of the tension, but its element data stayed in the assembler and a
+    later solve used it (a tip -0.026487 where it is -0.026312)."""
+    from gpuSolve.physics.mechanics import TanhTension
+    config = {'ldOn': 1, 'Tpeak': 20.0, 'tau_c0': 5.0, 't_emd': 0.0, 'lambda_0': 0.9, 'ld': 5.0}
+    tips   = []
+    for interrupted in (False, True):
+        solver, tension = _tensed_beam(lambda nelem: TanhTension(nelem, config), 'generalized_alpha', rho_inf=1.0)
+        tension.set_time(50.0)
+        if interrupted:
+            find = solver._find
+
+            def broken(*args, **kwargs):
+                raise KeyboardInterrupt()
+
+            solver._find = broken
+            with pytest.raises(KeyboardInterrupt):
+                solver.advance(2.0, load=1.0)
+            solver._find = find
+        assert solver.solve()
+        tips.append(solver.displacement()[:, 0].min())
+    print('tip of a new solver and after an interrupted step', tips)
+    assert abs(tips[1] - tips[0]) < 1.0e-12

@@ -161,10 +161,20 @@ class ElasticitySolver(NonlinearPhysics):
         self._Material      = material
         self._ready_for_run = False
 
+    def set_U(self, U: tf.Tensor):
+        """ set_U(U) assigns the vector of all the unknowns; the next step has no
+            prediction (the linear one extrapolated from the last step to this U) """
+        super().set_U(U)
+        self._last_step = None
+
     def set_active_stress(self, active: ActiveStress):
         """ set_active_stress(active) adds the stress of the contracting fibres """
         self._Active        = active
         self._settled       = None
+        # the tension of the last step was of the old model: reaction() gave it to the
+        # new one (to None, or a state of another model) and failed
+        self._solved_tension = None
+        self._tension_start  = None
         self._ready_for_run = False
 
     def predictor(self) -> str:
@@ -380,14 +390,22 @@ class ElasticitySolver(NonlinearPhysics):
         self._Assembler.set_jacobian_addition(None)
 
     def finalize_for_run(self):
-        """ finalize_for_run() builds the spaces, the assembler and the solvers """
+        """ finalize_for_run() builds the spaces, the assembler and the solvers; a second
+            one keeps the equations of the last step (rates, pressures of w) """
+        # the pressures stay in the cavities; those of w of the last step were in the border
+        last_w       = None if self._Border is None else self._Border.last_w()
         super().finalize_for_run()
+        # the new form has no rates: reaction() lost the inertia and the damping of the
+        # last step (a free residual of 1.3e-2)
+        self._set_rates(*self._rates)
         self._Border = None
         if self._Circulation is not None:
             if self._nonlinear_solver != 'newton':
                 raise ValueError('ElasticitySolver: a circulation needs the Newton solver')
             self._Border = CavityBorder(self._cavities, self._Circulation, self._Assembler.free_mask())
             self._Border.setup(self._spaces[0].size(), np.zeros(self._spaces[0].size()))
+            if last_w is not None and len(last_w) == len(self._cavities):
+                self._Border.commit(last_w)
             self._Circulation.set_cavity_volumes(self._Border.rest())
             self._circulation_U = None
             solver = BorderedNewton(self._Assembler, self._LinearSolver,
@@ -511,6 +529,7 @@ class ElasticitySolver(NonlinearPhysics):
             if abs(load - target) < 1.0e-9 * max(abs(load), 1.0) or (load - target) * step < 0.0:
                 target = load
             self._set_load(target)
+            pressures = None if self._Border is None else self._Border.values()
             new    = solver.solve(self._guess(*self._imposed_values(target if time is None else time, target)))
             if self._verbose:
                 print('load {:.5f}: {} in {} iterations'.format(target, 'converged' if solver.converged() else 'failed',
@@ -523,6 +542,10 @@ class ElasticitySolver(NonlinearPhysics):
                     step *= 1.5
             else:
                 self._set_load(self._load)
+                if pressures is not None:
+                    # the next try starts from the last solution, its pressures too (they
+                    # stayed at the last iterate of the failed one)
+                    self._Border.set_values(pressures)
                 step *= 0.5
                 if abs(step) < self._min_load_step:
                     print('WARNING: ElasticitySolver stopped at load {:.5f} of {:.5f}'.format(self._load, load))
@@ -589,6 +612,7 @@ class ElasticitySolver(NonlinearPhysics):
             if (self._rho == 0.0 and self._viscosity == 0.0 and self._stiffness_damping == 0.0
                     and not any(form.viscous() for _, form in self._supports)):
                 raise ValueError('ElasticitySolver: no active stress, density or viscosity: nothing depends on the time; use solve')
+            self._solved_tension = None
             before = (self._U, self._load)
             begin  = self._step_beginning(dt)
             if self._advance_solid(dt, load):
@@ -746,6 +770,8 @@ class ElasticitySolver(NonlinearPhysics):
         self._rest_force    = None
         self._rest_u        = None
         self._circulation_U = None
+        # the cavity pressures of the old run stay with it
+        self._Border        = None
         self._settled       = None
         self._tension_start = None
         self._last_step     = None
