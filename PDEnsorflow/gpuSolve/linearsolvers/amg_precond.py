@@ -331,6 +331,18 @@ class AMGPrecond(AbstractPrecond):
     def build_preconditioner(self, I: np.ndarray, J: np.ndarray, V: np.ndarray, msize: int):
         """ build_preconditioner(I,J,V,msize): builds the multigrid hierarchy
             from the matrix in sparse coo form """
+        try:
+            self._build(I, J, V, msize)
+        except BaseException as err:
+            # a hierarchy half built (a zero on the diagonal) kept the size of the matrix:
+            # the next update took the fine matrix for the coarsest one and inverted it,
+            # dense (80 GB at 100k unknowns), instead of the same error
+            self._levels, self._sizes, self._nnz, self._coarse_inverse = [], [], [], None
+            print(f"Unexpected {err=}, {type(err)=}")
+            raise
+
+    def _build(self, I: np.ndarray, J: np.ndarray, V: np.ndarray, msize: int):
+        """ the hierarchy of build_preconditioner """
         A = self._fine_matrix(I, J, V, msize)
         self._choose_smoother(A)
         if self._near_nullspace is None:

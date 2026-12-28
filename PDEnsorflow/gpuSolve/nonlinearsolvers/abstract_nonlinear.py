@@ -215,6 +215,13 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
         # float32, against a tolerance of 1e-6), which looks like a failure of the
         # preconditioner and rebuilt it for nothing
         toll    = max(toll, 100.0 * float(np.finfo(rhs.dtype.as_numpy_dtype).eps))
+        zero    = float(tf.reduce_max(tf.abs(rhs))) == 0.0
+        if zero:
+            # the solution of J x = 0 is 0: from a guess that is not zero (a column of the
+            # bordered solve started from the last one) the relative target 0 was never
+            # met, and the solve ran to maxiter and counted as a failure
+            self._linear_history.append(0)
+            return(tf.zeros_like(rhs))
         rebuilt = False
         for attempt in range(2):
             fresh = not self._precond_ready
@@ -254,14 +261,14 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
             # the count of a failed solve (maxiter, or a stagnation) is not one of the
             # preconditioner: as the reference it would hide every later growth
             return(tf.identity(self._LinearSolver.X()))
-        if x0 is not None or count == 0 or float(tf.reduce_max(tf.abs(rhs))) == 0.0:
+        if x0 is not None or count == 0:
             # a solve from a guess needs fewer iterations for a reason that is not the
             # preconditioner (a column started from the last one may need 1): as the
             # reference it would make every solve from zero look like a growth and
             # rebuild the preconditioner at every iteration. Only solves from zero
-            # set and test the reference. So does a solve of a zero right-hand side
-            # (0 iterations, 5 for the batched test of ConjGrad): as the reference
-            # every later solve was a growth.
+            # set and test the reference. A zero right-hand side (returned above) is
+            # not one either: 0 iterations, 5 for the batched test of ConjGrad, made
+            # every later solve a growth.
             return(tf.identity(self._LinearSolver.X()))
         decades = max(1.0, -np.log10(max(toll, 1.0e-300)))
         # the counts of ConjGrad are multiples of its check_every: 4 and 6 iterations

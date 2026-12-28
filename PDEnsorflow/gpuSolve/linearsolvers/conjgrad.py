@@ -429,7 +429,10 @@ class ConjGrad:
                 maxit       = tf.constant(self._maxiter, dtype=tf.int32)
                 if self._graph_solve is None:
                     self._graph_solve = tf.function(self._solve_graph)
-                if self._toll_rel <= 0.0:
+                if self._Precond is None:
+                    # the norm is that of b: one trace, and no read of X on the host
+                    b_norm_from = 2
+                elif self._toll_rel <= 0.0:
                     b_norm_from = 0
                 elif float(tf.reduce_max(tf.abs(self._X))) == 0.0:
                     b_norm_from = 1

@@ -685,3 +685,30 @@ def test_a_part_of_the_jacobian_outside_the_pattern_needs_gmres():
     newton = Newton(WithExtra(A), ConjGrad({'maxiter': 10}), {})
     with pytest.raises(ValueError, match='GMRES'):
         newton._set_jacobian(tf.zeros((4, 1), dtype=tf.float64))
+
+
+@pytest.mark.parametrize('kind', ['gmres', 'cg'])
+def test_a_zero_right_hand_side_from_a_guess_is_zero(kind):
+    """J x = 0 from a guess that is not zero (a column of the bordered solve started from
+    the last one): the relative target 0 was never met, and the solve ran to maxiter as a
+    failure. Without a preconditioner the graph loop of CG traced twice for X0 = 0 and not."""
+    import scipy.sparse as sp
+    from gpuSolve.linearsolvers import GMRES, ConjGrad
+    n      = 50
+    A      = sp.diags([-np.ones(n - 1), 2.0 + np.linspace(0.0, 1.0, n), -np.ones(n - 1)], [-1, 0, 1]).tocoo()
+    linear = (GMRES({'maxiter': 100, 'restart': 20, 'precond': JacobiPrecond({'dtype': tf.float64})}) if kind == 'gmres'
+              else ConjGrad({'maxiter': 100, 'precond': JacobiPrecond({'dtype': tf.float64})}))
+    newton = Newton(_Pattern(A), linear, {})
+    _give(newton, linear, A)
+    guess  = tf.constant(np.random.default_rng(0).standard_normal((n, 1)))
+    X      = newton._solve_linear(tf.zeros((n, 1), dtype=tf.float64), 1.0e-8, guess)
+    assert float(tf.reduce_max(tf.abs(X))) == 0.0 and newton.nlinear_failed() == 0 and newton.linear_history() == [0]
+    if kind == 'cg':
+        plain = ConjGrad({'maxiter': 200, 'toll_rel': 1.0e-8})
+        plain.set_use_graph_loop(True)
+        plain.set_matrix(tf.sparse.SparseTensor(np.stack([A.row, A.col], axis=1).astype(np.int64), tf.constant(A.data), A.shape))
+        plain.set_RHS(tf.ones((n, 1), dtype=tf.float64))
+        for start in (0.0, 1.0, 0.0):
+            plain.set_X0(start * tf.ones((n, 1), dtype=tf.float64))
+            plain.solve()
+        assert plain._graph_solve.experimental_get_tracing_count() == 1
