@@ -160,7 +160,10 @@ gives back the cavity pressures (the next try started from those of its last ite
 after a try from the linear prediction (0.880 where the step began at 0.705); a second
 `finalize_for_run` leaves the circulation where the step left it (the rest volumes were put in
 its chambers, 187 mm3 off) and a failed step after it keeps the pressures of w (a free residual
-of 0.65). Loaded by
+of 0.65). A set-up of a circulation that fails (cavities and circulation of different sizes,
+Broyden) leaves the solver not ready (the next advance ran without the circulation); with a
+constant load a failed try from the prediction is tried again from the last solution (the
+step failed). Loaded by
 `solve` first, the chamber takes the volume of the cavity at the first step and the blood
 of the model gains the inflation.
 With AMG and `adaptive_toll`, the isovolumic contraction gives the same pressures (1e-6)
@@ -217,7 +220,8 @@ Bossak or without inertia a failed step after a `set_tension` keeps the reaction
 step (a free residual of 3.0 before); an error in a solve in steps of the load gives back the
 loads. A second `finalize_for_run` keeps the reaction of the step (it lost the inertia, a free
 residual of 1.3e-2), and after a new active stress, or none, the reaction stays that of the
-step (reaction() failed, then it mixed the rates of the step with the new tension); a state given with `set_U` has no linear prediction (5 Newton
+step (reaction() failed, then it mixed the rates of the step with the new tension), and so
+after a pressure, a support or a new material after a solve (0.24 at the clamp); a state given with `set_U` has no linear prediction (5 Newton
 iterations instead of 4); a step given back leaves no interpolation of the tension in the
 assembler (a tip -0.026487 where it is -0.026312).
 Damping of Rayleigh: the mass damping in the Jacobian, the stiffness of the volume against

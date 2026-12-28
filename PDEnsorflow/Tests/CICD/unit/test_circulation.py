@@ -444,3 +444,48 @@ def test_a_failed_try_from_the_prediction_gives_back_the_pressures_of_before_it(
     print('pressures at the start, of the predicted try and of the next one', begin, starts[:2])
     assert not np.array_equal(starts[0], begin)
     np.testing.assert_array_equal(starts[1], begin)
+
+
+def test_a_failed_set_up_of_the_circulation_is_not_ready():
+    """A circulation for two cavities joined to one, or with Broyden: the set-up failed
+    after it had marked the solver ready, and the next advance ran without the
+    circulation (a cavity pressure of 0, no step in its history)."""
+    for circulation, config in ((Windkessel({'cavities': [WK, WK]}), {}), (Windkessel({'cavities': [WK]}), {'nonlinear_solver': 'broyden'})):
+        with pytest.raises(ValueError):
+            _ventricle(circulation, lambda t: 0.0, rho=1.0e-3, **config)
+    shape  = EllipsoidVentricle()
+    solver = ElasticitySolver({'kappa': None, 'preconditioner': 'lu', 'rho': 1.0e-3})
+    solver.set_mesh(shape.mesh((4, 6, 2)))
+    solver.set_material(NeoHooke({'mu': 10.0}))
+    solver.add_support(shape.base, {'stiffness': 1.0})
+    solver.add_cavity(shape.endocardium)
+    solver.set_circulation(Windkessel({'cavities': [WK, WK]}))
+    for _ in range(2):
+        with pytest.raises(ValueError, match='circulation for 2'):
+            solver.advance(10.0, load=1.0)
+
+
+def test_a_failed_try_from_the_prediction_at_a_constant_load_is_tried_again():
+    """With a constant load a failed try from the linear prediction failed the step: the
+    step of the load is 0, and halving it ended the steps. The try from the last
+    solution comes next."""
+    circulation = Windkessel({'cavities': [dict(WK, atrial_pressure=1.0)]})
+    solver, run = _ventricle(circulation, lambda t: 0.0, rho=1.0e-3, load_step=1.0, predictor='linear')
+    run(np.arange(0.0, 30.0 + 1.0e-9, 10.0))
+    newton, calls = solver.NonlinearSolver(), []
+    solve       = newton.solve
+
+    def first_fails(U0):
+        calls.append(1)
+        if len(calls) > 1:
+            return(solve(U0))
+        keep = (newton._max_halvings, newton._maxiter)
+        newton._max_halvings, newton._maxiter = 0, 1
+        try:
+            return(solve(U0))
+        finally:
+            newton._max_halvings, newton._maxiter = keep
+
+    newton.solve = first_fails
+    assert solver.advance(10.0, load=1.0)
+    assert len(calls) == 2
