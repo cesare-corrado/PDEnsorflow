@@ -345,3 +345,58 @@ def test_an_error_in_a_step_keeps_the_equations_of_the_last_one(kind):
         solver.step()
     np.testing.assert_allclose(solver.reaction(_walls), before, rtol=1.0e-12, atol=1.0e-14)
     assert np.isclose(solver.ctime(), 0.4)
+
+
+@pytest.mark.parametrize('kind', [NavierStokesSolver, PressureCorrectionSolver])
+def test_an_interruption_of_a_step_keeps_the_equations_of_the_last_one(kind):
+    """Only an Exception gave back the equations of the last step: after a
+    KeyboardInterrupt in a step reaction() moved by 2e-2."""
+    solver = kind({'mu': 0.5, 'dt': 0.2, 'linear_toll': 1.0e-8, **({'preconditioner': 'direct'} if kind is NavierStokesSolver else {})})
+    solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+    solver.impose(_walls)
+    solver.impose_pressure(_left, lambda t: 1.0 + t, False)
+    solver.impose_pressure(lambda x: x[:, 0] > 2.0 - 1.0e-9, 0.0, False)
+    for _ in range(2):
+        assert solver.step()
+    before = solver.reaction(_walls)
+
+    def stopped(*args, **kwargs):
+        raise KeyboardInterrupt()
+
+    if kind is NavierStokesSolver:
+        solver.NonlinearSolver().solve = stopped
+    else:
+        solver._sweep = stopped
+    with pytest.raises(KeyboardInterrupt):
+        solver.step()
+    np.testing.assert_allclose(solver.reaction(_walls), before, rtol=1.0e-12, atol=1.0e-14)
+    assert np.isclose(solver.ctime(), 0.4)
+
+
+@pytest.mark.parametrize('kind', [NavierStokesSolver, PressureCorrectionSolver])
+def test_a_second_set_up_keeps_the_flow_and_its_history(kind):
+    """A second finalize_for_run (an impose, a slip wall) dropped the history of
+    PressureCorrectionSolver: its next step took the velocities that are not projected,
+    a flow 3e-2 away. A new mesh of another size made the next step fail on the old
+    state of both solvers."""
+    def build():
+        solver = kind({'mu': 0.05, 'dt': 0.05, 'linear_toll': 1.0e-11, 'toll': 1.0e-12,
+                       **({'preconditioner': 'direct'} if kind is NavierStokesSolver else {'sweeps': 2, 'poisson_toll': 1.0e-11})})
+        solver.set_mesh(box_mesh((8, 4), (2.0, 1.0)))
+        solver.impose(_walls)
+        solver.impose_pressure(_left, lambda t: 1.0 + 0.5 * np.sin(3.0 * t), True)
+        solver.impose_pressure(lambda x: x[:, 0] > 2.0 - 1.0e-9, 0.0, False)
+        return(solver)
+
+    first, again = build(), build()
+    for _ in range(3):
+        assert first.step() and again.step()
+    again.finalize_for_run()
+    for _ in range(3):
+        assert first.step() and again.step()
+    gap = np.abs(first.velocity() - again.velocity()).max() / np.abs(first.velocity()).max()
+    print(kind.__name__, 'after a second set-up', gap)
+    assert gap < 1.0e-10
+    again.set_mesh(box_mesh((10, 5), (2.0, 1.0)))
+    again.finalize_for_run()
+    assert again.step()

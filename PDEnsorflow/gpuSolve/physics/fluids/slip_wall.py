@@ -41,6 +41,9 @@ class SlipWall(AbstractForm):
     a flow that the elements represent exactly was of first order in h (3e-2 to 8e-3
     from 4 to 16 cells, penalty 10 mu/h) and the pressure did not converge. They need
     form, the equations (NavierStokesForm), for mu; None leaves them out.
+    The penalty is one number: on a graded mesh take h, the smallest size across the
+    wall. set_scale(factor) multiplies it, as the viscosity of a continuation
+    (NavierStokesSolver.solve_steady) does.
     To give to NonlinearAssembler.add_boundary_form.
     """
 
@@ -51,9 +54,19 @@ class SlipWall(AbstractForm):
         # the equations, read for mu at every assembly (a continuation changes it)
         self._form            = form
         self._c : float       = 0.0 if form is None else (2.0 if form.symmetric_stress() else 1.0)
+        # 1 leaves the penalty as it is given
+        self._scale : float   = 1.0
+
+    def set_scale(self, factor: float):
+        """ set_scale(factor) multiplies the penalty by factor (1 to give it back) """
+        self._scale = float(factor)
+
+    def scale(self) -> float:
+        """ scale() returns the factor of the penalty """
+        return(self._scale)
 
     def parameters(self) -> dict:
-        return({'penalty': self._penalty, 'mu': 0.0 if self._form is None else self._form.mu()})
+        return({'penalty': self._scale * self._penalty, 'mu': 0.0 if self._form is None else self._form.mu()})
 
     def residual(self, fields: list, old: list, x: tf.Tensor, data: dict, params: dict) -> dict:
         u, p = fields[0][0], fields[1][0]

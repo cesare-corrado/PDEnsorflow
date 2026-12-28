@@ -102,6 +102,10 @@ class PressureCorrectionSolver(NavierStokesSolver):
             # the correction is grad(phi)/(rho a0) and the Poisson problem has rho a0 div u:
             # without density every step failed, with no reason given
             raise ValueError('PressureCorrectionSolver: rho = {} must be positive; use NavierStokesSolver for a flow without inertia'.format(self._rho))
+        # the state that a new set-up keeps (the same sizes): its history too. A second
+        # finalize_for_run (impose, add_slip_wall) dropped it, and the next step took the
+        # velocities that are not projected, a flow 3e-2 away
+        kept = (self._U, self._psi, self._projected, self._applied)
         super().finalize_for_run()
         try:
             self._ready_for_run = False
@@ -123,9 +127,10 @@ class PressureCorrectionSolver(NavierStokesSolver):
             self._build_poisson(pressure)
             self._Mass          = MassSchur(pressure, 1.0, {'degree': 8})
             self._build_velocity_mass()
-            self._psi           = []
-            self._projected     = []
-            self._applied       = None
+            if kept[0] is not None and self._U is kept[0]:
+                self._psi, self._projected, self._applied = kept[1], kept[2], kept[3]
+            else:
+                self._psi, self._projected, self._applied = [], [], None
             # without viscosity the rotational term is zero, and the two forms are one
             if not self._rotational and self._mu > 0.0 and self._open_nodes.shape[0] > 0:
                 print('WARNING: PressureCorrectionSolver with rotational False and an open boundary: the '

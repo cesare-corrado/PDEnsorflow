@@ -276,3 +276,38 @@ def test_the_slip_penalty_keeps_the_viscous_block_positive(symmetric):
         lowest.append(np.linalg.eigvalsh(0.5 * (K + K.T))[0])
     print('symmetric stress', symmetric, 'smallest eigenvalue at 3 and 15 c mu/h', lowest)
     assert lowest[0] < 0.0 < lowest[1]
+
+
+def test_the_continuation_gives_back_the_viscosity_and_scales_the_slip_penalty():
+    """The continuation of solve_steady raises mu: an error in it left the raised mu in
+    the form (0.04 for 0.01), and the penalty of a slip wall stayed that of the given mu
+    (15 c mu/h was 3.75 c mu/h at 4 mu, below the limit)."""
+    from gpuSolve.physics import NavierStokesSolver
+    solver = NavierStokesSolver({'mu': 0.01, 'preconditioner': 'direct'})
+    solver.set_mesh(box_mesh((4, 4)))
+    solver.impose(lambda x: np.minimum(x[:, 0], 1.0 - x[:, 0]) < 1.0e-9)
+    solver.impose(lambda x: x[:, 1] < 1.0e-9)
+    solver.impose(lambda x: x[:, 1] > 1.0 - 1.0e-9, (1.0, 0.0))
+    solver.add_slip_wall(lambda x: np.minimum(x[:, 0], 1.0 - x[:, 0]) < 1.0e-9, 1.2)
+    solver.finalize_for_run()
+    newton  = solver.NonlinearSolver()
+    solve   = newton.solve
+    scales  = []
+
+    def failing(U):
+        scales.append((solver.Form().mu(), solver._SlipForms[0].scale()))
+        if len(scales) == 1:
+            # the first one does not converge: the continuation raises mu
+            maxiter, newton._maxiter = newton._maxiter, 0
+            try:
+                return(solve(U))
+            finally:
+                newton._maxiter = maxiter
+        raise FloatingPointError('a singular factor')
+
+    newton.solve = failing
+    with pytest.raises(FloatingPointError):
+        solver.solve_steady()
+    print('mu and scale of the penalty at each solve', scales)
+    assert scales == [(0.01, 1.0), (0.04, 4.0)]
+    assert solver.Form().mu() == 0.01 and solver._SlipForms[0].scale() == 1.0

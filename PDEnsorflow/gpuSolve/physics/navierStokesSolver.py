@@ -66,6 +66,8 @@ class NavierStokesSolver(NonlinearPhysics):
 
         self._Form : NavierStokesForm = None
         self._slip : list             = []
+        # the SlipWall forms of the assembler, for the continuation of solve_steady
+        self._SlipForms : list        = []
         self._pressures : list        = []
         self._PressureForms : list    = []
         self._open_nodes : np.ndarray = None
@@ -114,8 +116,9 @@ class NavierStokesSolver(NonlinearPhysics):
         volume       = np.abs(np.linalg.det(x[:, 1:] - x[:, :1])) / (2.0 if dim == 2 else 6.0)
         self._Form.set_element_size(volume**(1.0 / dim))
         self._Assembler = NonlinearAssembler(self._spaces, self._Form, {'quad_degree': self._quad_degree, 'batch_mb': self._batch_mb})
-        for select, penalty in self._slip:
-            self._Assembler.add_boundary_form(SlipWall(penalty, self._rho, self._Form.divergence_factor(), self._Form), select)
+        self._SlipForms = [SlipWall(penalty, self._rho, self._Form.divergence_factor(), self._Form) for _, penalty in self._slip]
+        for form, (select, _) in zip(self._SlipForms, self._slip):
+            self._Assembler.add_boundary_form(form, select)
         self._PressureForms = [PressureBoundary(value, total, self._rho) for _, value, total in self._pressures]
         for form, (select, _, _) in zip(self._PressureForms, self._pressures):
             self._Assembler.add_boundary_form(form, select)
@@ -138,6 +141,16 @@ class NavierStokesSolver(NonlinearPhysics):
         mask[fixed] = True
         held    = mask[:field.size()].reshape(-1, dim)[field.facet_nodes()]
         return(facets[np.logical_and(is_open, ~np.all(np.logical_or(held, ~matters[:, None, :]), axis=(1, 2)))])
+
+    def finalize_for_run(self):
+        """ finalize_for_run() builds the spaces, the matrices and the solvers: see
+            NonlinearPhysics. A flow of a new size (set_mesh) starts at rest, at the time
+            it had, without the state before the last one """
+        kept = self._U
+        super().finalize_for_run()
+        if self._U is not kept:
+            # the old state of the other mesh made the next step fail (incompatible shapes)
+            self._Uold = None
 
     def _complete_conditions(self, fixed: np.ndarray) -> np.ndarray:
         self._open_nodes = np.unique(self._find_open_facets(fixed))
@@ -196,7 +209,9 @@ class NavierStokesSolver(NonlinearPhysics):
         equations = self._equations()
         try:
             return(self._step(equations))
-        except Exception as err:
+        except BaseException as err:
+            # also an interruption (KeyboardInterrupt): the coefficients of the step it
+            # stopped were left, and reaction() moved by 2e-2
             self._failed(equations)
             print(f"Unexpected {err=}, {type(err)=}")
             raise
@@ -230,6 +245,11 @@ class NavierStokesSolver(NonlinearPhysics):
         try:
             return(self._continuation())
         finally:
+            # also after an error: the raised viscosity of a continuation stayed in the
+            # form, for the steps and the reactions after it
+            self._Form.set_mu(self._mu)
+            for form in self._SlipForms:
+                form.set_scale(1.0)
             self._NonlinearSolver.set_precond_growth(growth)
 
     def _continuation(self) -> bool:
@@ -239,6 +259,10 @@ class NavierStokesSolver(NonlinearPhysics):
         ratio      = 4.0
         for _ in range(30):
             self._Form.set_mu(mu)
+            # the penalty of a slip wall must grow with mu (see SlipWall): at 4 times mu
+            # the advised 15 c mu/h was 3.75 c mu/h, below the limit
+            for form in self._SlipForms:
+                form.set_scale(max(1.0, mu / target) if target > 0.0 else 1.0)
             new = self._NonlinearSolver.solve(self._with_imposed(self._U, self._time))
             if self._NonlinearSolver.converged():
                 self._U = new
