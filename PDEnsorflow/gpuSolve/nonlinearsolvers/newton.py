@@ -7,6 +7,7 @@
 
     Copyright 2022-2023 Cesare Corrado (c.corrado@imperial.ac.uk)
 """
+import numpy as np
 import tensorflow as tf
 from gpuSolve.nonlinearsolvers.abstract_nonlinear import AbstractNonlinearSolver
 
@@ -36,15 +37,23 @@ class Newton(AbstractNonlinearSolver):
         """ the tolerance of the next linear solve """
         if not self._adaptive_toll:
             return(self._linear_toll)
-        history = self._residual_history
+        return(self._forcing(self._residual_history, self._target))
+
+    def _forcing(self, history: list, target: float) -> float:
+        """ the tolerance of Eisenstat and Walker (choice 2) from the norms of the
+            residual and the target of the method """
+        if history[-1] <= 0.0:
+            # a residual of exactly zero (a solid at rest, under no load): no scale
+            self._eta = self._linear_toll
+            return(self._eta)
         if self._eta is None:
             eta = self._max_linear_toll
         else:
-            eta = 0.9 * (history[-1] / history[-2])**2
+            eta = 0.9 * (history[-1] / max(history[-2], np.finfo(np.float64).tiny))**2
             if 0.9 * self._eta**2 > 0.1:
                 eta = max(eta, 0.9 * self._eta**2)
         # no more accurate than what the last iteration needs
-        eta       = max(eta, 0.5 * self._target / history[-1])
+        eta       = max(eta, 0.5 * target / history[-1])
         self._eta = min(max(eta, self._linear_toll), self._max_linear_toll)
         return(self._eta)
 

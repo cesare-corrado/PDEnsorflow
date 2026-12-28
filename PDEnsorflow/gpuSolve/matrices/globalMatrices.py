@@ -231,18 +231,30 @@ def _mass_weight_of_each_element(function, elemtype, nElems, domain, matprops):
     return (weights if given else None), True
 
 
-def _gathers(matprops, pname: str, elemtype: str, Elements: np.ndarray) -> bool:
+def _gathers(matprops, pname: str, elemtype: str, Elements: np.ndarray, strict: bool = False) -> bool:
     """ True when MaterialProperties.element_array gives the values of the property
         pname that the per-element functions compute with: a property per region, and a
         uniform or per-element one of float64 or integer values. Those of float32 the
-        per-element functions use in float32 (2e-7 away from the float64 of the array) """
+        per-element functions use in float32 (2e-7 away from the float64 of the array).
+        strict applies the check of the values to a property per region too: with the
+        others in the batch it was computed in float64 (2e-8 away) where it ran per
+        element before """
     ptype = matprops.element_property_type(pname)
-    if ptype == 'region':
+    if ptype == 'region' and not strict:
         return(True)
-    if ptype not in ('uniform', 'elem') or Elements.shape[0] == 0:
+    if ptype not in ('region', 'uniform', 'elem') or Elements.shape[0] == 0:
         return(False)
     value = matprops.ElementProperty(pname, elemtype, 0, Elements[0, -1])
-    return(isinstance(value, (float, int, np.integer)) and not isinstance(value, bool))
+    if not isinstance(value, (float, int, np.integer)) or isinstance(value, bool):
+        return(False)
+    if ptype == 'elem':
+        # a map of the elements that is not an array (a dictionary) ElementProperty reads
+        # and element_array does not (it raised)
+        try:
+            matprops.element_array(pname, elemtype, Elements[:, -1])
+        except (TypeError, ValueError):
+            return(False)
+    return(True)
 
 
 def _try_batch_mass_weight(matr_name, elemtype, Elements, domain, matprops):
@@ -285,6 +297,9 @@ def _try_batch_mass_weight(matr_name, elemtype, Elements, domain, matprops):
     if not _gathers(matprops, 'beta', elemtype, Elements):
         return None, False
     if matprops.element_property_type('beta_ref') != 'uniform':
+        return None, False
+    if matprops.element_property_type('beta') != 'region' and not _gathers(matprops, 'beta_ref', elemtype, Elements):
+        # mass_beta_weight divides by a float32 beta_ref in float32 (4e-9 away)
         return None, False
     beta_ref  = float(matprops.ElementProperty('beta_ref', elemtype, 0, None))
     if beta_ref <= 0.0:
@@ -363,7 +378,8 @@ def _try_batch_sigma(matr_name, elemtype, Elements, domain, matprops):
     # element_array gives the values of ElementProperty, element by element, for the
     # three types: a uniform or per-element conductivity called the function on every
     # element (1.73 s against 0.49 s on 162k tetrahedra, the same matrix to the bit)
-    if not _gathers(matprops, 'sigma_l', elemtype, Elements) or not _gathers(matprops, 'sigma_t', elemtype, Elements):
+    mixed = any(matprops.element_property_type(name) not in (None, 'region') for name in ('sigma_l', 'sigma_t', 'beta'))
+    if not _gathers(matprops, 'sigma_l', elemtype, Elements, mixed) or not _gathers(matprops, 'sigma_t', elemtype, Elements, mixed):
         return None, False
     # The membrane surface-to-volume ratio beta divides the conductivity (see
     # gpuSolve.physics.diffusion_tensor for the derivation). It is optional, so
@@ -374,7 +390,7 @@ def _try_batch_sigma(matr_name, elemtype, Elements, domain, matprops):
     with_beta = False
     beta_ref  = None
     if 'beta' in prop_names:
-        if not _gathers(matprops, 'beta', elemtype, Elements):
+        if not _gathers(matprops, 'beta', elemtype, Elements, mixed):
             return None, False
         with_beta = True
         # beta_ref, when it is registered, is the ONLY thing the conductivity is

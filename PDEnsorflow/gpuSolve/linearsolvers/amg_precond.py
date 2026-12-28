@@ -113,7 +113,14 @@ class AMGPrecond(AbstractPrecond):
     def operator_complexity(self) -> float:
         """ operator_complexity() returns the stored entries of all the levels
             divided by those of the matrix: the memory and the cost of a cycle """
+        self._require_hierarchy()
         return(float(sum(self._nnz)) / self._nnz[0])
+
+    def _require_hierarchy(self):
+        """ raises when no hierarchy is built (none yet, or the last set-up failed): an
+            IndexError of an empty list before """
+        if len(self._sizes) == 0:
+            raise RuntimeError('AMGPrecond: no hierarchy (the last set-up failed, or none was made)')
 
     # ---- set-up (host) ------------------------------------------------------
     @staticmethod
@@ -439,6 +446,7 @@ class AMGPrecond(AbstractPrecond):
             is converted on the way in and the result on the way out. """
         if residual.dtype != self._dtype:
             return(tf.cast(self.solve_precond_system(tf.cast(residual, self._dtype)), residual.dtype))
+        self._require_hierarchy()
         rhs = []
         sol = []
         b   = residual
