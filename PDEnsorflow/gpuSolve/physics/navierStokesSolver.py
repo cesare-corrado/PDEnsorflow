@@ -7,6 +7,7 @@
 import numpy as np
 import tensorflow as tf
 from gpuSolve.entities.functionspace import FunctionSpace
+from gpuSolve.entities.triangulation import Triangulation
 from gpuSolve.linearsolvers import AbstractPrecond, AMGPrecond, BlockPrecond, LUPrecond
 from gpuSolve.matrices.nonlinearAssembler import NonlinearAssembler
 from gpuSolve.physics.fluids import NavierStokesForm, PCDSchur, PressureBoundary, SlipWall
@@ -74,6 +75,14 @@ class NavierStokesSolver(NonlinearPhysics):
         self._pinned : np.ndarray     = None
         self._time : float            = 0.0
         self._Uold : tf.Tensor        = None
+
+    def set_mesh(self, mesh: Triangulation):
+        """ set_mesh(mesh) assigns the mesh; the flow starts again at rest, at the time it
+            had: the state of the old mesh is dropped with it, also for a mesh with as many
+            unknowns (it was kept, and read on the new nodes) """
+        super().set_mesh(mesh)
+        self._U    = None
+        self._Uold = None
 
     def impose(self, select, value=0.0, components=None):
         """ impose(select,value,components) imposes the velocity, see
@@ -144,13 +153,18 @@ class NavierStokesSolver(NonlinearPhysics):
 
     def finalize_for_run(self):
         """ finalize_for_run() builds the spaces, the matrices and the solvers: see
-            NonlinearPhysics. A flow of a new size (set_mesh) starts at rest, at the time
-            it had, without the state before the last one """
-        kept = self._U
+            NonlinearPhysics. A new mesh (set_mesh) starts at rest, at the time it had;
+            otherwise the flow and the equations of the last step are kept """
+        kept      = self._U
+        equations = None if self._Form is None or self._Assembler is None else self._equations()
         super().finalize_for_run()
         if self._U is not kept:
             # the old state of the other mesh made the next step fail (incompatible shapes)
             self._Uold = None
+        elif equations is not None:
+            # the new form and assembler start at time 0, with no old states: reaction()
+            # moved by 3.9% after a second set-up (an impose, a slip wall)
+            self._set_equations(equations)
 
     def _complete_conditions(self, fixed: np.ndarray) -> np.ndarray:
         self._open_nodes = np.unique(self._find_open_facets(fixed))
@@ -196,10 +210,14 @@ class NavierStokesSolver(NonlinearPhysics):
         """ after a step that failed: the data at the present time and the equations of
             before it (the given pressures stayed at t + dt, and reaction() mixed the
             old states of the failed step with the present state); returns False """
+        self._set_equations(equations)
+        return(False)
+
+    def _set_equations(self, equations: tuple):
+        """ the data at the present time and the equations of an _equations() """
         self._set_time(self._time)
         self._Form.set_time_coefficients(equations[0])
         self._Assembler.set_old_states(equations[1])
-        return(False)
 
     def step(self) -> bool:
         """ step() advances the flow by dt; returns False, and keeps the present state,
@@ -233,8 +251,12 @@ class NavierStokesSolver(NonlinearPhysics):
     def solve_steady(self) -> bool:
         """ solve_steady() finds the steady flow from the present state. Newton
             converges only near the solution when the Reynolds number is high: after
-            a failure the problem is solved with a larger viscosity first. """
+            a failure the problem is solved with a larger viscosity first. Returns False,
+            and keeps the present state and equations, if it finds no steady flow (as
+            step(); the flow of a larger viscosity stayed, 1.09 away) """
         self._require_ready()
+        kept = (self._U, self._Uold, self._equations())
+        done = False
         self._Form.set_time_scheme(1.0, 0)
         self._set_time(self._time)
         self._Assembler.set_old_states([])
@@ -243,11 +265,15 @@ class NavierStokesSolver(NonlinearPhysics):
         growth = self._NonlinearSolver.precond_growth()
         self._NonlinearSolver.set_precond_growth(0.0)
         try:
-            return(self._continuation())
+            done = self._continuation()
+            return(done)
         finally:
             # also after an error: the raised viscosity of a continuation stayed in the
             # form, for the steps and the reactions after it
             self._Form.set_mu(self._mu)
+            if not done:
+                self._U, self._Uold = kept[0], kept[1]
+                self._set_equations(kept[2])
             for form in self._SlipForms:
                 form.set_scale(1.0)
             self._NonlinearSolver.set_precond_growth(growth)

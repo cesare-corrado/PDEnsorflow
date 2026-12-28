@@ -41,6 +41,9 @@ class SlipWall(AbstractForm):
     a flow that the elements represent exactly was of first order in h (3e-2 to 8e-3
     from 4 to 16 cells, penalty 10 mu/h) and the pressure did not converge. They need
     form, the equations (NavierStokesForm), for mu; None leaves them out.
+    The viscous terms have the molecular mu only, not the eddy viscosity of a
+    Smagorinsky model (cs > 0): its normal stress on the wall is left out, an error of
+    order nu_t s(u) / penalty in u . n, which goes down as h^2.
     The penalty is one number: on a graded mesh take h, the smallest size across the
     wall. set_scale(factor) multiplies it, as the viscosity of a continuation
     (NavierStokesSolver.solve_steady) does.

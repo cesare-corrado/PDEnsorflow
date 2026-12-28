@@ -391,12 +391,30 @@ def test_a_second_set_up_keeps_the_flow_and_its_history(kind):
     first, again = build(), build()
     for _ in range(3):
         assert first.step() and again.step()
+    reaction     = again.reaction(_walls)
     again.finalize_for_run()
+    # and the equations of the last step: the new form started at time 0 (3.9% away)
+    np.testing.assert_allclose(again.reaction(_walls), reaction, rtol=1.0e-12, atol=1.0e-14)
     for _ in range(3):
         assert first.step() and again.step()
     gap = np.abs(first.velocity() - again.velocity()).max() / np.abs(first.velocity()).max()
     print(kind.__name__, 'after a second set-up', gap)
     assert gap < 1.0e-10
     again.set_mesh(box_mesh((10, 5), (2.0, 1.0)))
+    if kind is PressureCorrectionSolver:
+        # a set-up that fails once after the new mesh kept the history of the old one
+        build = again._build_poisson
+
+        def once(*args):
+            again._build_poisson = build
+            raise RuntimeError('an error in the set-up')
+
+        again._build_poisson = once
+        with pytest.raises(RuntimeError):
+            again.finalize_for_run()
     again.finalize_for_run()
     assert again.step()
+    # a mesh with as many unknowns starts at rest too (the old flow was read on its nodes)
+    again.set_mesh(box_mesh((10, 5), (4.0, 0.5)))
+    again.finalize_for_run()
+    assert np.abs(again.U().numpy()).max() == 0.0

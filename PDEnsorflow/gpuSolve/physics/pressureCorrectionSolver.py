@@ -127,7 +127,10 @@ class PressureCorrectionSolver(NavierStokesSolver):
             self._build_poisson(pressure)
             self._Mass          = MassSchur(pressure, 1.0, {'degree': 8})
             self._build_velocity_mass()
-            if kept[0] is not None and self._U is kept[0]:
+            # and of the sizes of the spaces: a set-up that failed after a new mesh kept a
+            # history of the old one (incompatible shapes in the next step)
+            sizes = all(psi.shape[0] == pressure.size() for psi in kept[1]) and all(w.shape[0] == velocity.size() for w in kept[2])
+            if kept[0] is not None and self._U is kept[0] and sizes:
                 self._psi, self._projected, self._applied = kept[1], kept[2], kept[3]
             else:
                 self._psi, self._projected, self._applied = [], [], None
