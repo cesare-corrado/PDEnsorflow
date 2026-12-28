@@ -488,3 +488,36 @@ def test_faces_that_are_not_on_the_boundary_are_refused(tmp_path, monkeypatch, c
         f.write(STATIC)
     assert main(['+F', 'run.par']) == 1
     assert '1 of its {} faces are not on the boundary of the mesh'.format(faces.shape[0]) in capsys.readouterr().err
+
+
+def test_the_faces_of_a_lining_are_checked_before_the_activation(tmp_path, monkeypatch):
+    """A lining with a face inside the mesh was refused only after the activation run,
+    which may take long; it is refused before it now."""
+    monkeypatch.chdir(tmp_path)
+    _write_ventricle(str(tmp_path))
+    endo  = np.loadtxt('lv_endo.surf', skiprows=1, usecols=(1, 2, 3), dtype=np.int64)
+    tets  = np.loadtxt('lv.elem', skiprows=1, usecols=(1, 2, 3, 4), dtype=np.int64)
+    every = np.sort(np.concatenate([tets[:, [0, 1, 2]], tets[:, [0, 1, 3]], tets[:, [0, 2, 3]], tets[:, [1, 2, 3]]]), axis=1)
+    keys, count = np.unique(every, axis=0, return_counts=True)
+    with open('lv_cavity.surf', 'w') as f:
+        faces = np.vstack([endo, keys[count == 2][:1]])
+        f.write('{}\n'.format(faces.shape[0]))
+        np.savetxt(f, faces, fmt='Tr %d %d %d')
+
+    def activation(*args):
+        raise RuntimeError('the activation ran first')
+    monkeypatch.setattr(MechanicsRunner, '_MechanicsRunner__set_active_stress', activation)
+    runner = _runner(str(tmp_path), VENTRICLE.format(0.0).replace('surf_file = lv_endo', 'surf_file = lv_cavity'))
+    with pytest.raises(ValueError, match='1 of its {} faces are not on the boundary'.format(faces.shape[0])):
+        runner.build()
+
+
+def test_the_faces_of_a_large_mesh_are_not_confused():
+    """The number (a n + b) n + c of a face overflowed int64 past 2.1 million nodes: with
+    n = 2^22 a face and another 2^20 away in its first node had the same number, and a
+    face inside the mesh passed for one on its boundary."""
+    big   = 2 ** 21
+    tets  = np.array([[1, big, big + 1, 2 * big - 1]], dtype=np.int64)
+    other = np.array([[1 + 2 ** 20, big, big + 1]], dtype=np.int64)
+    assert faces_inside(tets, np.array([[1, big, big + 1]])) == 0
+    assert faces_inside(tets, other) == 1
