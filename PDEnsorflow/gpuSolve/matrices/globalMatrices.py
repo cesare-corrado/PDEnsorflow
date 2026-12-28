@@ -214,6 +214,23 @@ def _batch_local_mass_vectorized(elemtype, measures, weights = None):
 # Vectorized coefficient of the mass integral for all elements.
 # The monodomain case is beta/beta_ref (see physics.diffusion_tensor), which is
 # region-based like the conductivities, so it is gathered the same way.
+def _mass_weight_of_each_element(function, elemtype, nElems, domain, matprops):
+    """ _mass_weight_of_each_element(function, elemtype, nElems, domain, matprops) returns
+        (weights, success): the coefficients the function gives, None meaning 1.0 (None
+        for all when it gives none), or success False when one is not a scalar """
+    weights = np.ones(nElems, dtype=np.float64)
+    given   = False
+    for iElem in range(nElems):
+        value = function(elemtype, iElem, domain, matprops)
+        if value is None:
+            continue
+        if np.ndim(value) != 0:
+            return None, False
+        weights[iElem] = float(value)
+        given          = True
+    return (weights if given else None), True
+
+
 def _try_batch_mass_weight(matr_name, elemtype, Elements, domain, matprops):
     """Try to vectorize the mass coefficient. Returns (weights, success).
     Input:
@@ -227,23 +244,27 @@ def _try_batch_mass_weight(matr_name, elemtype, Elements, domain, matprops):
         success: True when this path may build the mass matrix, False when the
                  per-element function must be called instead
     """
+    # the laws are in gpuSolve.physics, which imports this module
+    from gpuSolve.physics.diffusion_tensor import mass_beta_weight, no_mass_property
+    # The REGISTERED FUNCTION decides the coefficient, as it does for the stiffness:
+    # this path gathers the law of mass_beta_weight, so it stands in for that function
+    # alone (and for no_mass_property, and for no function, which give none). Any other
+    # function gives the coefficient of every element (asked on the first element only,
+    # a function with 7 in a region where beta/beta_ref is 3 got 3, and one with no
+    # coefficient in its first region left the whole mass unweighted); the local
+    # matrices stay vectorised, as the coefficient is a factor on them (localMass).
+    function = matprops.ud_function(matr_name)
+    if function is None or function is no_mass_property:
+        return None, True
     if Elements.shape[0] == 0:
         return None, True
-    # The REGISTERED FUNCTION decides whether the mass carries a coefficient,
-    # exactly as it does for the stiffness. Deciding from the property names
-    # instead would let this path invent a coefficient that the function
-    # declines to supply (a problem that registers beta and beta_ref but asks
-    # for the geometric mass would silently get a weighted one), so the
-    # function is asked, on the first element, and its answer is what this path
-    # has to reproduce.
-    probe = matprops.execute_ud_func(matr_name, elemtype, 0, domain, matprops)
-    if probe is None:
+    if function is not mass_beta_weight:
+        return _mass_weight_of_each_element(function, elemtype, Elements.shape[0], domain, matprops)
+    if matprops.element_property_type('beta_ref') is None:
+        # mass_beta_weight gives no coefficient without the reference
         return None, True
-    prop_names = matprops.element_property_names()
-    if prop_names is None or 'beta' not in prop_names or 'beta_ref' not in prop_names:
-        # the function returned a coefficient but the properties this path
-        # gathers are not the ones it used: it is somebody else's function, so
-        # it runs per element and stays the only thing that decides the value
+    if matprops.element_property_type('beta') is None:
+        # the function says what is missing
         return None, False
     # a property that is not region-based is left to the per-element function,
     # so that both paths apply the coefficient identically rather than this one
@@ -259,11 +280,6 @@ def _try_batch_mass_weight(matr_name, elemtype, Elements, domain, matprops):
     if np.any(weights <= 0.0):
         raise ValueError('beta must be positive, got {} in the region map'.format(
             float(np.min(weights)) * beta_ref))
-    # the gather must reproduce what the function returned, or the two assembly
-    # paths would give different matrices for the same problem: a function that
-    # computes its coefficient some other way belongs on the per-element path
-    if not np.isclose(weights[0], float(probe), rtol=0.0, atol=0.0):
-        return None, False
     return weights, True
 
 
@@ -295,7 +311,7 @@ def _batch_local_stiffness_vectorized(elemtype, contrabasis, measures, Sigma_bat
 # Bypasses the per-element execute_ud_func call when material properties follow
 # the standard region-based pattern with sigma_l, sigma_t and fibre directions:
 #   Sigma = sigma_t * I + (sigma_l - sigma_t) * fib ⊗ fib
-# and the registered function gives the same tensors (checked on three elements).
+# when the registered function is conductivity_tensor, the law it computes.
 # Falls back to per-element computation when this pattern does not apply.
 def _try_batch_sigma(matr_name, elemtype, Elements, domain, matprops):
     """Try to vectorize Sigma computation. Returns (Sigma_batch, success).
@@ -309,7 +325,20 @@ def _try_batch_sigma(matr_name, elemtype, Elements, domain, matprops):
         Sigma_batch: (nElems, 3, 3) array of diffusion tensors, or None
         success:     True if vectorized, False if fallback needed
     """
+    # the tensor is a law of the monodomain: it lives with the per-element one, and is
+    # imported here, at assembly, because gpuSolve.physics imports this module
+    from gpuSolve.physics.diffusion_tensor import conductivity_tensor, conductivity_tensors
+    # The REGISTERED FUNCTION decides the tensor: the properties sigma_l and sigma_t do
+    # not say that it is the transversely isotropic law. This path computes the law of
+    # conductivity_tensor, so it stands in for that function alone; any other one is
+    # called on every element. An orthotropic function was replaced without a word (a
+    # stiffness 0.235 away, relative to its largest entry), and so was, after a check
+    # on three elements, a function different only in a region they were not in (0.95)
+    if matprops.ud_function(matr_name) is not conductivity_tensor:
+        return None, False
     nElems = Elements.shape[0]
+    if nElems == 0:
+        return np.zeros((0, 3, 3), dtype=np.float64), True
     # Check if the standard sigma_l, sigma_t properties exist
     prop_names = matprops.element_property_names()
     if prop_names is None or 'sigma_l' not in prop_names or 'sigma_t' not in prop_names:
@@ -346,9 +375,6 @@ def _try_batch_sigma(matr_name, elemtype, Elements, domain, matprops):
             if beta_ref <= 0.0:
                 raise ValueError('beta_ref must be positive, got {}'.format(beta_ref))
 
-    # the tensor is a law of the monodomain: it lives with the per-element one, and is
-    # imported here, at assembly, because gpuSolve.physics imports this module
-    from gpuSolve.physics.diffusion_tensor import conductivity_tensors
     # Vectorized: gather region IDs and fibre directions for all elements
     regionIDs = Elements[:, -1]                                # (nElems,)
     fib_batch = fibs[:nElems, :]                               # (nElems, 3)
@@ -364,20 +390,7 @@ def _try_batch_sigma(matr_name, elemtype, Elements, domain, matprops):
                     float(np.min(divisor))))
         sigma_l_arr = sigma_l_arr / divisor
         sigma_t_arr = sigma_t_arr / divisor
-    tensors = conductivity_tensors(sigma_l_arr, sigma_t_arr, fib_batch)
-    # The REGISTERED FUNCTION decides the tensor, as it does for the mass (see
-    # _try_batch_mass_weight): the properties sigma_l and sigma_t do not say that it is
-    # the transversely isotropic law. An orthotropic function, with the sheets, was
-    # replaced without a word (a stiffness 0.235 away, relative to its largest entry).
-    # It is asked on three elements spread over the mesh; a different answer, or none,
-    # leaves the tensors to the per-element path
-    for iElem in sorted({0, nElems // 2, nElems - 1}):
-        probe = matprops.execute_ud_func(matr_name, elemtype, iElem, domain, matprops)
-        # to round-off: the two group the products differently
-        scale = np.abs(tensors[iElem]).max()
-        if probe is None or not np.allclose(np.asarray(probe, dtype=np.float64), tensors[iElem], rtol=1.0e-12, atol=1.0e-12 * scale):
-            return None, False
-    return tensors, True
+    return conductivity_tensors(sigma_l_arr, sigma_t_arr, fib_batch), True
 
 
 # Batched local matrix computation for all elements of one type.
@@ -617,7 +630,9 @@ def assemble_mass_matrix(matrix_pattern : dict,domain,connectivity: dict = None,
     t0 = time()
     from gpuSolve.entities.materialproperties import MaterialProperties
     dummy_matprops = MaterialProperties()
-    dummy_matprops.add_ud_function('mass', lambda *args: None)
+    # the geometric mass: no_mass_property keeps the vectorised path
+    from gpuSolve.physics.diffusion_tensor import no_mass_property
+    dummy_matprops.add_ud_function('mass', no_mass_property)
     local_matrices_dict = {'mass': localMass}
     for elemtype, Elements in domain.Elems().items():
         batch_lmat, Elems_noids = _batch_local_matrices(

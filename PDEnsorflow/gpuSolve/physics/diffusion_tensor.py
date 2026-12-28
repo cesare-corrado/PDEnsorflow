@@ -86,7 +86,8 @@ def conductivity_tensor(elemtype: str, iElem: int, domain: Triangulation,
             # no fibre field: there is no distinguished direction, so the
             # longitudinal value describes the whole element
             return(sigma_l * np.eye(3))
-        fib   = fibres[iElem, :]
+        # in float64 also for float32 fibres, as conductivity_tensors computes it
+        fib   = np.asarray(fibres[iElem, :], dtype=np.float64)
         Sigma = sigma_t * np.eye(3)
         for ii in range(3):
             for jj in range(3):
@@ -106,7 +107,8 @@ def conductivity_tensors(sigma_l: np.ndarray, sigma_t: np.ndarray, fibres: np.nd
     """
     # the fibre alone: a .lon file with the sheets has 6 columns, and their outer
     # product made the assembly of a mesh with sheets fail
-    fibres     = np.asarray(fibres)[:, :3]
+    # in float64, as conductivity_tensor computes it, also for float32 fibres
+    fibres     = np.asarray(fibres, dtype=np.float64)[:, :3]
     eye3       = np.eye(3, dtype=np.float64)
     diff_sigma = sigma_l - sigma_t
     fib_outer  = fibres[:, :, np.newaxis] * fibres[:, np.newaxis, :]
