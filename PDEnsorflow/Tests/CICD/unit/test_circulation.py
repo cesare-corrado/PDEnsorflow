@@ -362,3 +362,29 @@ def test_the_cavity_keeps_its_geometry_for_each_shape_of_the_displacement():
         cavity._surface_loads(U.reshape(shape))
         assert cavity._last is kept
     assert isinstance(cavity, CavityVolume)
+
+
+def test_a_failed_try_gives_back_the_cavity_pressures():
+    """When a try of a load did not converge, the next one started from the last
+    solution but from the cavity pressure of the last iterate of the failed one."""
+    circulation    = Windkessel({'cavities': [dict(WK, atrial_pressure=1.0)]})
+    solver, run    = _ventricle(circulation, lambda t: 0.0, rho=1.0e-3, load_step=1.0)
+    run(np.arange(0.0, 20.0 + 1.0e-9, 10.0))
+    newton, starts = solver.NonlinearSolver(), []
+    solve          = newton.solve
+
+    def first_fails(U0):
+        starts.append(solver.cavity_pressures().copy())
+        if len(starts) > 1:
+            return(solve(U0))
+        keep = (newton._max_halvings, newton._maxiter)
+        newton._max_halvings, newton._maxiter = 0, 1
+        try:
+            return(solve(U0))
+        finally:
+            newton._max_halvings, newton._maxiter = keep
+
+    newton.solve   = first_fails
+    assert solver.advance(10.0, load=1.5)
+    print('cavity pressure at the start of the tries', starts)
+    np.testing.assert_array_equal(starts[1], starts[0])

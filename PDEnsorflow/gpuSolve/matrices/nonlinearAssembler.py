@@ -147,6 +147,8 @@ class NonlinearAssembler:
         host   = lambda value: np.asarray(value, dtype=self._dtype.as_numpy_dtype)
         return({'form':     form,
                 'elements': elements,
+                # the names of the data of the form (data also holds those of the facets)
+                'form_keys': list(self.__element_data(form, elements).keys()) if extra is not None else list(data.keys()),
                 'shapes':   [(real(N), real(dN)) for N, dN in shapes],
                 'Nvert':    real(shape_functions(elemtype, 1, points)[0]),
                 'slots':    {},
@@ -174,8 +176,16 @@ class NonlinearAssembler:
             new     = self.__element_data(group['form'], group['elements'])
             changed = [name for name, value in new.items()
                        if name not in data or not np.array_equal(data[name], value)]
+            # data that the form no longer gives (the interpolation of the tension of a
+            # step that was given back) stayed, and was still used
+            gone    = [name for name in group['form_keys'] if name not in new]
+            for name in gone:
+                data.pop(name, None)
+            group['form_keys'] = list(new.keys())
             data.update(new)
             for part, piece in self._device_batches.get(g, []):
+                for name in gone:
+                    part['data'].pop(name, None)
                 for name in changed:
                     part['data'][name] = tf.constant(data[name][piece])
 
