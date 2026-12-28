@@ -340,12 +340,13 @@ def test_configuration_errors():
         RegionMaterial({'materials': [NeoHooke()], 'index': np.array([0, 1])})
 
 
-def test_holzapfel_ogden_switch_of_the_benchmark_is_the_default():
+def test_holzapfel_ogden_default_switch_is_the_step():
     """A fibre does not resist compression. The smooth switch h = 1/(1 + exp(-100 (I - 1)))
-    that was the default multiplies the energy: h'' e + 2 h' e' is negative just below
-    I = 1, so the material is not convex there (a cantilever with its fibres along it,
-    bent by a pressure, stopped at a load of 0.39). The step of the benchmark (switch
-    None, now the default) keeps the term convex (the cantilever took all of its load)."""
+    that was the default (and that of the tables of the benchmark) multiplies the energy:
+    h'' e + 2 h' e' is negative just below I = 1, so the material is not convex there (a
+    cantilever with its fibres along it, bent by a pressure, stopped at a load of 0.39).
+    The step (switch None, now the default) keeps the term convex (the cantilever took
+    all of its load)."""
     fibre  = {'fibres': np.array([[1.0, 0.0, 0.0]]), 'sheets': np.array([[0.0, 1.0, 0.0]])}
     smooth = HolzapfelOgden(dict(fibre, switch=100.0))
     step   = HolzapfelOgden(fibre)
