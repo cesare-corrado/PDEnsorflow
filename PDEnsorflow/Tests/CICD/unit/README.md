@@ -97,7 +97,8 @@ converges, with and without `adaptive_toll` (a division by zero, and a target of
 never met, also with a field in balance to round-off); an AMG with no hierarchy says so (an
 IndexError); a float32 Jacobi on a float64 system works in the graph loop of CG for the next
 matrices (its cast was a tensor of the first trace); GMRES drops the extra matrix of the last
-system with a new matrix (it was added to the next one).
+system with a new matrix (it was added to the next one); Jacobi refuses a zero on the diagonal
+(an infinite inverse, and GMRES stopped at once).
 
 `set_reference_residual` makes the next solve stop at `toll_rel` times the given norm, once.
 

@@ -281,3 +281,14 @@ def test_a_new_matrix_drops_the_extra_one():
     solver.solve()
     print('residual against the new matrix', np.abs(A.tocsr() @ solver.X().numpy()[:, 0] - 1.0).max())
     assert np.abs(A.tocsr() @ solver.X().numpy()[:, 0] - 1.0).max() < 1.0e-9
+
+
+def test_jacobi_refuses_a_zero_on_the_diagonal():
+    """An explicit zero on the diagonal (a pressure block) gave an infinite inverse, and
+    GMRES stopped at once with no word (residual = ||b||)."""
+    rows = np.array([0, 0, 1, 1])
+    cols = np.array([0, 1, 0, 1])
+    vals = np.array([2.0, 1.0, 1.0, 0.0])
+    precond = JacobiPrecond({'dtype': tf.float64})
+    with pytest.raises(ValueError, match='zero on the diagonal'):
+        precond.build_preconditioner(rows, cols, vals, 2)
