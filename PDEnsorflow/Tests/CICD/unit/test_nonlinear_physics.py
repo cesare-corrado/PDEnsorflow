@@ -334,3 +334,29 @@ def test_conditions_per_component_in_time_wrong_arguments_and_not_finite():
         inflow = solver.velocity()[on & ~walls(solver.space().coordinates())]
         assert inflow.shape[0] > 0
         np.testing.assert_allclose(inflow, np.tile([1.05, 0.0], (inflow.shape[0], 1)), rtol=0.0, atol=1.0e-12)
+
+
+def test_one_value_per_component_on_as_many_nodes_and_a_moved_mesh():
+    """With as many nodes as components, one value per component went to the nodes. After
+    set_Pts and set_mesh of the same object, the pressure space kept the old nodes."""
+    from gpuSolve.physics import PressureCorrectionSolver
+    for kind in (NavierStokesSolver, PressureCorrectionSolver):
+        mesh   = box_mesh((3, 3))
+        solver = kind({'mu': 0.5, 'dt': 0.05})
+        solver.set_mesh(mesh)
+        for value in ((1.0, 2.0), lambda x, t: np.array([1.0, 2.0])):
+            np.testing.assert_array_equal(solver._condition_values(value, np.array([[0.0, 1.0], [1.0, 1.0]]), 0.0, 2),
+                                          [[1.0, 2.0], [1.0, 2.0]])
+        solver.impose(lambda x: x[:, 1] < 1.0e-9)
+        assert solver.step()
+        mesh.set_Pts(mesh.Pts() * 2.0)
+        solver.set_mesh(mesh)
+        solver.impose(lambda x: x[:, 1] > 2.0 - 1.0e-9, (1.0, 0.0))
+        assert solver.step()
+        np.testing.assert_allclose(solver.space().coordinates().max(), 2.0)
+        np.testing.assert_allclose(solver.spaces()[1].coordinates().max(), 2.0)
+
+    table = np.array([[1.0, 2.0], [3.0, 4.0]])
+    np.testing.assert_array_equal(solver._condition_values(lambda x, t: table, np.array([[0.0, 1.0], [1.0, 1.0]]), 0.0, 2), table)
+    with pytest.raises(ValueError, match='a condition of shape'):
+        solver._condition_values(lambda x, t: x[:, 0], np.array([[0.0, 1.0], [1.0, 1.0]]), 0.0, 2)

@@ -235,8 +235,9 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
             if ncomp > 1 and n == ncomp and v.shape in ((ncomp,), (n, ncomp)):
                 # as many nodes as components: (n,) per node or (ncomp,n) turned went to
                 # the wrong place. On n+1 nodes the three shapes differ
+                # (a fixed table (n,ncomp) does not grow, and is per node)
                 probe = np.asarray(value(np.concatenate([x, x[:1]]), time)).shape
-                if probe != {(ncomp,): (ncomp,), (n, ncomp): (n + 1, ncomp)}[v.shape]:
+                if probe in ((n + 1,), (ncomp, n + 1)):
                     allowed = []
         else:
             v       = np.asarray(value, dtype=np.float64)
@@ -246,7 +247,9 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
                 type(self).__name__, v.shape, n, ncomp))
         if not np.all(np.isfinite(v)):
             raise ValueError('{}: a condition that is not finite'.format(type(self).__name__))
-        return(np.broadcast_to(v.reshape(n, 1) if v.shape == (n,) else v, (n, ncomp)))
+        # a column only for one component: with as many nodes as components, one value
+        # per component went to the nodes
+        return(np.broadcast_to(v.reshape(n, 1) if ncomp == 1 and v.shape == (n,) else v, (n, ncomp)))
 
     def _imposed_values(self, time: float, factor: float) -> tuple:
         """ the imposed unknowns and their values """

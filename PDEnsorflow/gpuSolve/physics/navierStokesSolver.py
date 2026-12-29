@@ -114,6 +114,8 @@ class NavierStokesSolver(NonlinearPhysics):
         # a state given with set_U goes with the old mesh (the flag stayed, and a failed
         # initial condition gave back None: its error hid the real one)
         self._given_state    = False
+        # also for the same object: set_Pts moved its nodes, the spaces kept the old ones
+        self._facet_space    = None
         self._drop_empty_selections()
 
     def impose(self, select, value=0.0, components=None):
@@ -225,7 +227,8 @@ class NavierStokesSolver(NonlinearPhysics):
     def _facets_of_mesh(self) -> FunctionSpace:
         """ a space of order 1 of the present mesh: its facets and their centres are
             those of the spaces of the solver """
-        if self._spaces is not None and len(self._spaces) > 1 and self._spaces[1].Domain() is self._Domain:
+        if (not self._new_mesh and self._spaces is not None and len(self._spaces) > 1
+                and self._spaces[1].Domain() is self._Domain):
             return(self._spaces[1])
         if self._facet_space is None or self._facet_space.Domain() is not self._Domain:
             self._facet_space = FunctionSpace(self._Domain, {'order': 1})
