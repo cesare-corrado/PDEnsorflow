@@ -866,3 +866,100 @@ def test_a_solve_that_does_not_move_the_solid_keeps_its_motion(mode):
     print(mode, 'velocity', np.abs(solver.velocity()).max(), 'change of the reaction', np.abs(solver.reaction(clamp) - before).max())
     np.testing.assert_array_equal(solver.velocity(), velocity)
     np.testing.assert_allclose(solver.reaction(clamp), before, rtol=0.0, atol=1.0e-11)
+
+
+def _pressed_beam(scheme: str, pressure: float):
+    """ a clamped beam with a pressure on its bottom """
+    from gpuSolve.physics.mechanics import NeoHooke
+    solver = ElasticitySolver({'kappa': 50.0, 'mixed': False, 'order': 1, 'rho': 1.0, 'time_scheme': scheme,
+                               'rho_inf': 0.5, 'preconditioner': 'lu', 'toll': 1.0e-12, 'toll_rel': 1.0e-12})
+    solver.set_mesh(box_mesh((4, 1, 1), (4.0, 1.0, 1.0)))
+    solver.set_material(NeoHooke({'mu': 5.0}))
+    solver.impose(lambda x: x[:, 0] < 1.0e-9)
+    form   = solver.add_pressure(lambda x: x[:, 2] < 1.0e-9, pressure)
+    solver.finalize_for_run()
+    return(solver, form)
+
+
+@pytest.mark.parametrize('scheme', ['generalized_alpha', 'bossak'])
+def test_a_pressure_given_at_each_step_is_a_load_that_changes(scheme):
+    """A pressure given with set_pressure at each step is the load p(t) = L(t) p0: w of the
+    generalized-alpha method took the value of the end of the step, a first-order method
+    (1.05e-3 from the solution at dt 0.05, 1.00e-4 with the load)."""
+    import contextlib
+    import io
+    tips = []
+    for route in ('load', 'set_pressure'):
+        solver, form = _pressed_beam(scheme, 0.05 if route == 'load' else 0.0)
+        with contextlib.redirect_stdout(io.StringIO()):
+            for i in range(1, 5):
+                if route == 'load':
+                    assert solver.advance(0.5, load=i / 4.0)
+                else:
+                    form.set_pressure(0.05 * i / 4.0)
+                    assert solver.advance(0.5, load=1.0)
+        deflection = solver.displacement()[:, 2]
+        tips.append(deflection[np.argmax(np.abs(deflection))])
+    print(scheme, 'tips', tips)
+    assert abs(tips[0]) > 1.0e-3
+    np.testing.assert_allclose(tips[1], tips[0], rtol=1.0e-9, atol=0.0)
+
+
+@pytest.mark.parametrize('scheme', ['generalized_alpha', 'bossak'])
+def test_the_reaction_of_a_step_keeps_its_pressure_its_activation_and_its_state(scheme):
+    """After a step, set_pressure (5.0e-3), set_activation (0.68) and the same state given
+    with set_U (0.20 with the generalized-alpha method) changed reaction(), and a failed
+    step kept the change."""
+    import contextlib
+    import io
+    from gpuSolve.physics.mechanics import TanhTension
+    clamp = lambda x: x[:, 0] < 1.0e-9
+    solver, form = _pressed_beam(scheme, 0.02)
+    with contextlib.redirect_stdout(io.StringIO()):
+        for _ in range(3):
+            assert solver.advance(0.1, load=1.0)
+    before = solver.reaction(clamp)
+    form.set_pressure(0.04)
+    np.testing.assert_allclose(solver.reaction(clamp), before, rtol=0.0, atol=1.0e-12)
+    solver.set_U(tf.identity(solver.U()))
+    np.testing.assert_allclose(solver.reaction(clamp), before, rtol=0.0, atol=1.0e-12)
+    solver.NonlinearSolver()._maxiter = 0
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert not solver.advance(0.1, load=1.0)
+    np.testing.assert_allclose(solver.reaction(clamp), before, rtol=0.0, atol=1.0e-12)
+    config = {'Tpeak': 5.0, 'tau_c0': 10.0, 't_emd': 0.0, 'tau_r': 50.0, 't_dur': 200.0}
+    solver, tension = _tensed_beam(lambda nelem: TanhTension(nelem, config), scheme)
+    with contextlib.redirect_stdout(io.StringIO()):
+        for _ in range(3):
+            assert solver.advance(2.0, load=1.0)
+    before = solver.reaction(clamp)
+    tension.set_activation(3.0)
+    np.testing.assert_allclose(solver.reaction(clamp), before, rtol=0.0, atol=1.0e-12)
+
+
+def test_an_interrupted_reaction_gives_back_the_tension():
+    """An error in reaction() left the tension of w of the last step: the next solve gave a
+    tip of -0.26 where it is -0.88."""
+    import contextlib
+    import io
+    from gpuSolve.physics.mechanics import PrescribedTension
+    tips = []
+    for interrupted in (False, True):
+        solver, tension = _tensed_beam(lambda nelem: PrescribedTension(1.0, nelem))
+        with contextlib.redirect_stdout(io.StringIO()):
+            for _ in range(2):
+                assert solver.advance(1.0, load=1.0)
+        tension.set_tension(4.0)
+        if interrupted:
+            assembler = solver.Assembler()
+            update    = assembler.update_element_data
+            def broken():
+                raise KeyboardInterrupt
+            assembler.update_element_data = broken
+            with pytest.raises(KeyboardInterrupt):
+                solver.reaction(lambda x: x[:, 0] < 1.0e-9)
+            assembler.update_element_data = update
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert solver.solve()
+        tips.append(solver.displacement()[:, 0].min())
+    np.testing.assert_allclose(tips[1], tips[0], rtol=0.0, atol=1.0e-12)
