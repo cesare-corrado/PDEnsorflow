@@ -79,6 +79,10 @@ class PCDSchur(AbstractPrecond):
 
     def build_preconditioner(self, I: np.ndarray, J: np.ndarray, V: np.ndarray, msize: int):
         """ build_preconditioner(I,J,V,msize): assembles the convection matrix """
+        self._count_setup()
+        # a build that fails keeps no convection matrix of the last state (it stayed, and
+        # the preconditioner said it was ready)
+        self._N = None
         if msize != self._npre:
             raise ValueError('PCDSchur: {} pressure unknowns, {} in the space'.format(msize, self._npre))
         if self._velocity is None:
@@ -87,6 +91,11 @@ class PCDSchur(AbstractPrecond):
         values  = self._Convection.jacobian_values(state)
         N       = np.stack(self._Convection.pattern(), axis=1).astype(np.int64)
         self._N = CSRSparseMatrix(tf.sparse.SparseTensor(N, values, (self._npre, self._npre)))._matrix
+
+    def ready(self) -> bool:
+        """ ready() returns False with no convection matrix (none yet, or the last build
+            failed) """
+        return(self._N is not None)
 
     def solve_precond_system(self, residual: tf.constant) -> tf.constant:
         """ solve_precond_system(residual) returns S^-1 residual """

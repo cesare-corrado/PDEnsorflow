@@ -71,6 +71,8 @@ class ConjGrad:
         # dropped whenever one of the two is assigned and traced again by the
         # next solve: otherwise the solver goes on with the old system.
         self._graph_solve = None
+        # the set-ups of the preconditioner when the graph loop was traced (see setups)
+        self._traced_setups : int = -1
 
         self._niters : int = 0
         # whether the last solve met one of its tolerances (see converged)
@@ -85,6 +87,7 @@ class ConjGrad:
         """
         self._Precond = prcnd
         self._graph_solve = None
+        self._traced_setups = -1
 
     def set_maxiter(self, maxit:int):
         """
@@ -418,7 +421,7 @@ class ConjGrad:
         """
         # a solve that raises is not converged (converged() was that of the last one)
         self._converged = False
-        if self._Precond is not None and not self._Precond.ready():
+        if self._Precond is not None and not getattr(self._Precond, 'ready', lambda: True)():
             # the graph loop of ConjGrad keeps the tensors of the preconditioner it traced:
             # after a set-up that failed it solved with the old one and converged
             raise RuntimeError('ConjGrad: the preconditioner is not set up (the last set-up failed)')
@@ -439,8 +442,12 @@ class ConjGrad:
                 toll_sq     = tf.constant(self._toll * self._toll, dtype=self._X.dtype)
                 toll_rel_sq = tf.constant(self._toll_rel * self._toll_rel, dtype=self._X.dtype)
                 maxit       = tf.constant(self._maxiter, dtype=tf.int32)
-                if self._graph_solve is None:
-                    self._graph_solve = tf.function(self._solve_graph)
+                setups = -1 if self._Precond is None else getattr(self._Precond, 'setups', lambda: -1)()
+                if self._graph_solve is None or setups != self._traced_setups:
+                    # the trace keeps the tensors of the preconditioner: one built again in
+                    # place (no set_precond) was not seen, 146 iterations where 5 are enough
+                    self._graph_solve   = tf.function(self._solve_graph)
+                    self._traced_setups = setups
                 if self._Precond is None:
                     # the norm is that of b: one trace, and no read of X on the host
                     b_norm_from = 2

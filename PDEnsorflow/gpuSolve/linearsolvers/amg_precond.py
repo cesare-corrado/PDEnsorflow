@@ -342,6 +342,7 @@ class AMGPrecond(AbstractPrecond):
     def build_preconditioner(self, I: np.ndarray, J: np.ndarray, V: np.ndarray, msize: int):
         """ build_preconditioner(I,J,V,msize): builds the multigrid hierarchy
             from the matrix in sparse coo form """
+        self._count_setup()
         try:
             self._build(I, J, V, msize)
         except BaseException as err:
@@ -394,6 +395,7 @@ class AMGPrecond(AbstractPrecond):
             the matrices of all the levels are recomputed: the coarse spaces
             change little between two Newton iterations, the operators do not.
         """
+        self._count_setup()
         if len(self._sizes) == 0 or self._sizes[0] != msize:
             self.build_preconditioner(I, J, V, msize)
             return

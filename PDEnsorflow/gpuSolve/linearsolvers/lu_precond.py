@@ -58,6 +58,7 @@ class LUPrecond(AbstractPrecond):
             form; raises RuntimeError when it is singular """
         # a singular matrix raises (and a matrix that cannot be built): the factors of
         # the last one stayed and solved with it
+        self._count_setup()
         self._factors = None
         A = sp.csc_matrix((np.asarray(V, dtype=np.float64), (I, J)), shape=(msize, msize))
         if self._symmetric_pattern:

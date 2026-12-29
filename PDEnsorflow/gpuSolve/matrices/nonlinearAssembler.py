@@ -631,6 +631,9 @@ class NonlinearAssembler:
         if self._addition is not None:
             if self._addition_pattern != self._npatterns:
                 raise ValueError('NonlinearAssembler: the Jacobian addition was given for another pattern; give it again')
+            if self._addition.shape[0] != values.shape[0]:
+                raise ValueError('NonlinearAssembler: a Jacobian addition of {} values for {} entries'.format(
+                    self._addition.shape[0], values.shape[0]))
             values = values + self._addition
         if self._fixed is not None:
             values = tf.tensor_scatter_nd_update(values, self._fixed_entries, self._fixed_values)
@@ -663,7 +666,8 @@ class NonlinearAssembler:
         """ set_jacobian_addition(values) adds values, in the order of pattern(), to the
             entries of the Jacobian before the rows and the columns of the fixed unknowns
             are replaced; None (default) adds nothing """
-        self._addition = None if values is None else tf.convert_to_tensor(values, dtype=self._dtype)
+        # one value per entry: a column (n,1) broadcast against the entries to (n,n)
+        self._addition = None if values is None else tf.reshape(tf.convert_to_tensor(values, dtype=self._dtype), (-1,))
         self._addition_pattern = self._npatterns
 
     def matrix(self, values: tf.Tensor) -> CSRSparseMatrix:

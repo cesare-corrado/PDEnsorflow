@@ -59,6 +59,7 @@ class BlockPrecond(AbstractPrecond):
         self._Schur.set_state(U)
 
     def _setup(self, I: np.ndarray, J: np.ndarray, V: np.ndarray, msize: int, method: str):
+        self._count_setup()
         I, J, V = np.asarray(I), np.asarray(J), np.asarray(V)
         n       = self._split
         top     = I < n
