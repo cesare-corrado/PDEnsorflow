@@ -1374,7 +1374,14 @@ def test_a_boundary_form_or_an_update_that_fails_leaves_nothing_half_done(monkey
             return(CSRSparseMatrix(tf.sparse.SparseTensor(np.stack([index, index], 1).astype(np.int64), values, (n, n))))
         def size(self):
             return(n)
-    for kind in (Newton, Broyden):
-        solved = kind(Cube(), GMRES()).solve(tf.fill((n, 1), tf.constant(2.0, tf.float32)))
-        assert solved.dtype == tf.float64
-        np.testing.assert_allclose(solved.numpy(), 1.0, rtol=1.0e-6)
+    class Follows(Cube):
+        # a residual in the precision of U: the start is cast to dtype() before it
+        def residual(self, U):
+            return(U**3 - 1.0)
+        def dtype(self) -> tf.DType:
+            return(tf.float64)
+    for problem in (Cube(), Follows()):
+        for kind in (Newton, Broyden):
+            solved = kind(problem, GMRES()).solve(tf.fill((n, 1), tf.constant(2.0, tf.float32)))
+            assert solved.dtype == tf.float64
+            np.testing.assert_allclose(solved.numpy(), 1.0, rtol=1.0e-6)

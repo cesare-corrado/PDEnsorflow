@@ -149,6 +149,9 @@ class NonlinearAssembler:
             with the same quadrature points """
         elemtype = self._spaces[0].elemtype()
         data     = self.__element_data(form, elements)
+        # the names of the data of the form, before those of the facets join them (a
+        # second call of element_data gave them)
+        keys     = list(data.keys())
         data.update({} if extra is None else extra)
         shapes = [shape_functions(elemtype, space.order(), points) for space in self._spaces]
         real   = lambda value: tf.constant(value, dtype=self._dtype)
@@ -157,7 +160,7 @@ class NonlinearAssembler:
         return({'form':     form,
                 'elements': elements,
                 # the names of the data of the form (data also holds those of the facets)
-                'form_keys': list(self.__element_data(form, elements).keys()) if extra is not None else list(data.keys()),
+                'form_keys': keys,
                 'shapes':   [(real(N), real(dN)) for N, dN in shapes],
                 'Nvert':    real(shape_functions(elemtype, 1, points)[0]),
                 'slots':    {},
