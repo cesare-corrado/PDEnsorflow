@@ -319,7 +319,9 @@ and graddiv > 0 the given pressures have the part of the rotational term (1.7e-2
 points of a given pressure are those of its open facets (a selection with wall facets took the
 corner of another pressure: refused, or 0.60 of the speed); a set-up that fails keeps the
 equations of the last step (reaction() 1.8% away), also without a pressure that it dropped
-(2.8%) and, for a state given with `set_U`, at the present time (11.5%); reaction() has the
+(2.8%) and, for a state given with `set_U`, at the present time (11.5%), also when an initial
+condition dropped it, and a state given to a solver that is not ready starts at rest at once
+(4e-4 away); reaction() has the
 force of a slip wall (a fluid at rest on a slip floor: 0 where its weight is 1); mu = 0 and
 graddiv = 0 with an open boundary warn; wall facets in a selection change nothing (2.4e-2); an initial condition takes
 the place of a state of the wrong size, and one that fails keeps the state given with `set_U`
