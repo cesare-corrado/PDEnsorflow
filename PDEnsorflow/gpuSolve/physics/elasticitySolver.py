@@ -87,6 +87,10 @@ class ElasticitySolver(NonlinearPhysics):
         # copy to the device at every assembly, the same results; False (default)
         # sends each batch when it is integrated, the least device memory
         self._device_arrays : bool   = False
+        # the precision of the V-cycle of 'amg': 'float64' (default) or 'float32' (opt-in:
+        # the closed loop of a ventricle 66 s instead of 76 s, the same volume to 1e-6 mL;
+        # GMRES may need more iterations at tight tolerances)
+        self._amg_dtype : str        = 'float64'
         # with a circulation, start the solves of the columns of the cavities from those
         # of the last Newton iteration (see BorderedNewton); True by default (owner
         # decision, 29 December 2026: the closed loop of a ventricle 80 s instead of 100 s,
@@ -517,7 +521,9 @@ class ElasticitySolver(NonlinearPhysics):
         if self._preconditioner == 'lu':
             primal = LUPrecond()
         else:
-            primal = AMGPrecond({'dtype': tf.float64, 'block_size': self._spaces[0].ncomp(),
+            if self._amg_dtype not in ('float64', 'float32'):
+                raise ValueError("ElasticitySolver: amg_dtype is 'float64' or 'float32', not {}".format(self._amg_dtype))
+            primal = AMGPrecond({'dtype': {'float64': tf.float64, 'float32': tf.float32}[self._amg_dtype], 'block_size': self._spaces[0].ncomp(),
                                  'near_nullspace': self.rigid_modes()})
         if not self._mixed:
             return(primal)

@@ -1362,3 +1362,25 @@ def test_a_moved_mesh_drops_the_selections_and_one_value_from_a_function():
         turned._condition_values(lambda x, t: np.stack([x[:, 0], 2.0 * x[:, 0]]), np.array([[0.0, 0.0], [1.0, 0.0]]), 0.0, 2)
     np.testing.assert_allclose(turned._condition_values(lambda x, t: np.stack([x[:, 0], 2.0 * x[:, 0]], axis=1),
                                                         np.array([[0.0, 0.0], [1.0, 0.0]]), 0.0, 2), [[0.0, 0.0], [1.0, 2.0]])
+
+
+def test_amg_in_single_precision_gives_the_same_solution():
+    """amg_dtype 'float32' (opt-in) runs the V-cycle in single precision: the solution is
+    that of the float64 V-cycle to the tolerance of Newton."""
+    from gpuSolve.physics.mechanics import NeoHooke
+    tips = []
+    for dtype in ('float64', 'float32'):
+        solver = ElasticitySolver({'kappa': 50.0, 'preconditioner': 'amg', 'amg_dtype': dtype, 'body_force': (0.0, 0.0, -0.01),
+                                   'toll': 1.0e-10, 'toll_rel': 0.0})
+        solver.set_mesh(box_mesh((4, 2, 2), (4.0, 1.0, 1.0)))
+        solver.set_material(NeoHooke({'mu': 1.0}))
+        solver.impose(lambda x: x[:, 0] < 1.0e-9)
+        assert solver.solve()
+        tips.append(solver.displacement()[np.argmax(solver.space().coordinates()[:, 0]), 2])
+    np.testing.assert_allclose(tips[1], tips[0], rtol=1.0e-8)
+    with pytest.raises(ValueError, match='amg_dtype'):
+        solver = ElasticitySolver({'preconditioner': 'amg', 'amg_dtype': 'float16'})
+        solver.set_mesh(box_mesh((2, 2, 2)))
+        solver.set_material(NeoHooke({'mu': 1.0}))
+        solver.impose(lambda x: x[:, 0] < 1.0e-9)
+        solver.finalize_for_run()
