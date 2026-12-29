@@ -34,17 +34,21 @@ class JacobiPrecond(AbstractPrecond):
         self._dim = msize
         # vectorised diagonal extraction replaces the Python
         # loop over all non-zeros (was O(nnz) with per-entry python overhead).
-        V          = np.zeros(shape=(self._dim,1),dtype = float)
+        V0         = np.asarray(V0)
         diag_mask  = (I0 == J0)
-        diag_idx   = I0[diag_mask]
-        if np.any(np.asarray(V0)[diag_mask] == 0.0):
+        # the sum of the entries of each diagonal place: a place missing from the pattern
+        # is a zero (a pressure with no point fixed has none, and its rows were set to 0
+        # with no word), and of entries given twice the last one was taken
+        diagonal   = np.bincount(np.asarray(I0)[diag_mask], weights=V0[diag_mask], minlength=self._dim)
+        if np.any(diagonal == 0.0):
             # an infinite inverse: GMRES stopped at once with no word (a field with no
             # diagonal block, e.g. the pressure, has explicit zeros there). No preconditioner
             # of the last matrix is kept
             self._V, self._V_other = None, None
             raise ValueError('JacobiPrecond: zero on the diagonal; a saddle-point matrix needs a '
                              'block preconditioner')
-        V[diag_idx, 0] = 1.0 / V0[diag_mask]
+        # in the precision of the values: the inverse is the one of before
+        V          = (1.0 / diagonal.astype(V0.dtype)).astype(float).reshape(-1, 1)
         self._V = tf.constant(V, name="Vprecond", dtype=self._dtype)
         self._V_other = None
 
@@ -55,6 +59,9 @@ class JacobiPrecond(AbstractPrecond):
         solving z = M^-1 r.
         For a jacobi preconditioner, N^1 is easily evaluated.
         """
+        if self._V is None:
+            # an AttributeError of None before, after a set-up that failed
+            raise RuntimeError('JacobiPrecond: no preconditioner (the last set-up failed, or none was made)')
         if residual.dtype != self._V.dtype:
             # the default float32 met a float64 problem (the default of NonlinearAssembler)
             # and the product raised; the residual keeps its precision
