@@ -137,9 +137,22 @@ class PressureCorrectionSolver(NavierStokesSolver):
             flow given 0 where it was open moved by 1.8e-2); kept, they had the given part
             of the first step of the run (1e-2) """
         given = self._given_nodes() if self._applied is not None and self._given_before is None else None
+        self._check_overlap(select)
         super().impose_pressure(select, value, total)
         if given is not None:
             self._given_before = given
+
+    def _check_overlap(self, select):
+        """ refuses a given pressure on facets that one has already: NavierStokesSolver adds
+            the two values there; here the boundary term of the coupling came twice and the
+            points took the last value, a third flow (1.3e-2 of the speed away) """
+        space  = self._facets_of_mesh()
+        centre = np.mean(space.coordinates()[space.boundary_facets()], axis=1)
+        new    = np.asarray(select(centre), dtype=bool)
+        for other, _, _ in self._pressures:
+            if np.any(new & np.asarray(other(centre), dtype=bool)):
+                raise ValueError('PressureCorrectionSolver: the selection shares facets with a given pressure; '
+                                 'give one pressure there (a function of the time for one that changes)')
 
     def _given_nodes(self) -> np.ndarray:
         """ the pressure points of the given pressures of the present set-up """
@@ -159,7 +172,11 @@ class PressureCorrectionSolver(NavierStokesSolver):
                 'quad_degree': self._quad_degree, 'batch_mb': self._batch_mb})
             for select, penalty in self._slip:
                 self._Velocity.add_boundary_form(SlipMomentum(penalty, self._rho, self._Form.divergence_factor(), self._Form), select)
-            self._pressure_nodes = [pressure.boundary_nodes(select) for select, _, _ in self._pressures]
+            # the points of open facets only: those of a wall, with the velocity imposed, are
+            # free rows of the Poisson problem, and the given value there was a source
+            # (2.4e-2 of the speed); NavierStokesSolver does nothing there
+            self._pressure_nodes = [np.intersect1d(pressure.boundary_nodes(select), self._open_nodes)
+                                    for select, _, _ in self._pressures]
             for select, _, total in self._pressures:
                 if total:
                     self._Velocity.add_boundary_form(DynamicPressure(self._rho), select)
@@ -275,6 +292,7 @@ class PressureCorrectionSolver(NavierStokesSolver):
             the pressure at the mesh points, an array (npt,) or a function of their
             position. Unlike there the pressure matters: the first step starts from it. """
         p = None
+        self._drop_given_state()
         if pressure is not None:
             # before the velocity: a pressure that fails left the new velocity at the new
             # time with no pressure
@@ -291,10 +309,12 @@ class PressureCorrectionSolver(NavierStokesSolver):
         if p is not None:
             n       = self._spaces[0].size()
             self._U = tf.concat([self._U[:n], p], axis=0)
-            if self._viscous_pressure():
+            if self._mu > 0.0:
                 # a pressure of a flow: at the given points its viscous part is what it
                 # holds beyond the given value. Without this the first step took all of it
-                # as given, and a restart from the steady flow moved it by 6.8e-3
+                # as given, and a restart from the steady flow moved it by 6.8e-3. With no
+                # given pressure yet it is the pressure itself: a pressure given later in
+                # the run then finds its viscous part (all of p was taken as given, 1.7e-2)
                 self._set_time(time)
                 self._applied = self._U[n:] + self._given_correction(self._U[:n], self._U[n:])
 

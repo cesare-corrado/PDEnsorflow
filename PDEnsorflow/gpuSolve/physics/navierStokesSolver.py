@@ -72,6 +72,9 @@ class NavierStokesSolver(NonlinearPhysics):
         self._pressures : list        = []
         self._PressureForms : list    = []
         self._open_nodes : np.ndarray = None
+        # a space of order 1 of the mesh, for its facets before a set-up (one per mesh:
+        # 0.75 s to build on 384k tetrahedra)
+        self._facet_space : FunctionSpace = None
         self._pinned : np.ndarray     = None
         self._time : float            = 0.0
         self._Uold : tf.Tensor        = None
@@ -121,6 +124,12 @@ class NavierStokesSolver(NonlinearPhysics):
             self._given_state    = True
             self._kept_equations = None
 
+    def _drop_given_state(self):
+        """ a state given with set_U and not set up yet goes: an initial condition takes
+            its place (one of the wrong size made the set-up of set_initial_condition fail) """
+        if self._given_state:
+            self._U, self._given_state = None, False
+
     def _start_at_rest(self, time: float):
         """ the equations of a start at that time: no time term (order 0, as a new form)
             and no old states; reaction() had those of the last step, and the data of its
@@ -136,12 +145,17 @@ class NavierStokesSolver(NonlinearPhysics):
             (the same facets and centres) """
         if self._Domain is None:
             return
-        if self._spaces is not None and len(self._spaces) > 0 and self._spaces[0].Domain() is self._Domain:
-            space = self._spaces[0]
-        else:
-            space = FunctionSpace(self._Domain, {'order': 1})
-        if space.facet_nodes(select).shape[0] == 0:
+        if self._facets_of_mesh().facet_nodes(select).shape[0] == 0:
             raise ValueError('NavierStokesSolver: the selection takes no boundary facet')
+
+    def _facets_of_mesh(self) -> FunctionSpace:
+        """ a space of order 1 of the present mesh: its facets and their centres are
+            those of the spaces of the solver """
+        if self._spaces is not None and len(self._spaces) > 1 and self._spaces[1].Domain() is self._Domain:
+            return(self._spaces[1])
+        if self._facet_space is None or self._facet_space.Domain() is not self._Domain:
+            self._facet_space = FunctionSpace(self._Domain, {'order': 1})
+        return(self._facet_space)
 
     def add_slip_wall(self, select, penalty: float):
         """ add_slip_wall(select,penalty) adds a wall without friction, see SlipWall """
@@ -172,8 +186,8 @@ class NavierStokesSolver(NonlinearPhysics):
     def _setup_problem(self):
         if self._mu == 0.0 and self._graddiv == 0.0:
             print('WARNING: NavierStokesSolver with mu = 0 and graddiv = 0: the flow loses accuracy with time')
-        field        = FunctionSpace(self._Domain, {'order': 2})
-        dim          = field.space_dim()
+        # the dimension of the mesh (a space of order 2 for it took 0.24 s on 384k tetrahedra)
+        dim          = self._facets_of_mesh().space_dim()
         self._spaces = [FunctionSpace(self._Domain, {'order': 2, 'ncomp': dim}), FunctionSpace(self._Domain, {'order': 1})]
         self._Form   = NavierStokesForm({name: getattr(self, '_' + name) for name in (
             'rho', 'mu', 'convection', 'cs', 'graddiv', 'symmetric_stress', 'body_force')})
@@ -187,6 +201,10 @@ class NavierStokesSolver(NonlinearPhysics):
         self._PressureForms = [PressureBoundary(value, total, self._rho) for _, value, total in self._pressures]
         for form, (select, _, _) in zip(self._PressureForms, self._pressures):
             self._Assembler.add_boundary_form(form, select)
+        if self._given_state and self._U is not None and int(tf.size(self._U)) != self._Assembler.size():
+            # before the preconditioners; given before the set-up, it became zeros with no word
+            raise ValueError('NavierStokesSolver: set_U gave {} values for {} unknowns'.format(
+                int(tf.size(self._U)), self._Assembler.size()))
 
     def _find_open_facets(self, fixed: np.ndarray) -> np.ndarray:
         """ the boundary facets that the fluid can cross freely: not a slip wall, and
@@ -217,11 +235,6 @@ class NavierStokesSolver(NonlinearPhysics):
             self._kept_equations = self._equations()
         super().finalize_for_run()
         self._ready_for_run = False
-        if self._given_state and kept is not None and self._U is not kept:
-            # a state of the wrong size, given before the set-up, became zeros with no word
-            self._U = kept
-            raise ValueError('NavierStokesSolver: set_U gave {} values for {} unknowns'.format(
-                int(tf.size(kept)), self._Assembler.size()))
         self._finish_set_up(kept)
         if self._U is not kept:
             # the old state of the other mesh made the next step fail (incompatible shapes)
@@ -267,6 +280,7 @@ class NavierStokesSolver(NonlinearPhysics):
     def set_initial_condition(self, velocity, time: float = 0.0):
         """ set_initial_condition(velocity,time): an array (nnodes,ncomp) on the nodes of
             space(), or a function of their position (n,3) that returns it """
+        self._drop_given_state()
         self._require_ready()
         u          = velocity(self._spaces[0].coordinates()) if callable(velocity) else velocity
         U          = np.zeros((self._Assembler.size(), 1))
