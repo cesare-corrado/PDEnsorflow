@@ -163,6 +163,8 @@ class ElasticitySolver(NonlinearPhysics):
         # True from set_mesh to the next set-up: the assembler is that of the old mesh,
         # also when the new mesh is the same object
         self._old_set_up : bool           = False
+        # a space of order 1 of the present mesh, for the checks of the selections
+        self._facet_space : FunctionSpace = None
 
     def Material(self) -> AbstractMaterial:
         """ Material() returns the material """
@@ -208,9 +210,39 @@ class ElasticitySolver(NonlinearPhysics):
         self._predictor = predictor
         self._last_step = None
 
+    def _takes_facets(self, select) -> bool:
+        """ whether select takes a boundary facet of the present mesh (True without one) """
+        if self._Domain is None or select is None:
+            return(True)
+        if self._facet_space is None or self._facet_space.Domain() is not self._Domain:
+            self._facet_space = FunctionSpace(self._Domain, {'order': 1})
+        return(self._facet_space.facet_nodes(select).shape[0] > 0)
+
+    def _check_selection(self, select):
+        """ refuses a selection that takes no boundary facet of the present mesh: kept, it
+            made every later set-up fail, and nothing could remove it """
+        if not self._takes_facets(select):
+            raise ValueError('ElasticitySolver: the selection takes no boundary facet')
+
+    def _drop_empty_selections(self):
+        """ drops the pressures, supports and cavities that take no boundary facet of a
+            new mesh, with a warning (they made every set-up fail) """
+        count = len(self._pressures) + len(self._supports) + len(self._cavities)
+        self._pressures  = [(select, load) for select, load in self._pressures if self._takes_facets(select)]
+        self._supports   = [(select, support) for select, support in self._supports if self._takes_facets(select)]
+        self._resettable = [item for item in self._resettable if self._takes_facets(item[0])]
+        kept             = [k for k, cavity in enumerate(self._cavities) if self._takes_facets(cavity.selection())]
+        self._cavities         = [self._cavities[k] for k in kept]
+        self._given_pressures  = [self._given_pressures[k] for k in kept]
+        count -= len(self._pressures) + len(self._supports) + len(self._cavities)
+        if count > 0:
+            print('WARNING: ElasticitySolver: {} pressures, supports or cavities take no boundary facet of the new mesh '
+                  'and are dropped'.format(count))
+
     def add_pressure(self, select, pressure: float) -> PressureLoad:
         """ add_pressure(select,pressure) adds a pressure on the facets chosen by
             select; it follows the deformed surface. Returns the PressureLoad """
+        self._check_selection(select)
         load = PressureLoad(pressure)
         self._pressures.append((select, load))
         self._ready_for_run = False
@@ -220,6 +252,7 @@ class ElasticitySolver(NonlinearPhysics):
         """ add_cavity(select,pressure,config) adds a cavity whose lining is the facets chosen
             by select, closed at its openings, with a pressure that does the work pressure
             dV. config goes to CavityVolume. Returns the CavityVolume """
+        self._check_selection(select)
         cavity = CavityVolume(select, config)
         cavity.set_pressure(pressure)
         self._cavities.append(cavity)
@@ -261,6 +294,7 @@ class ElasticitySolver(NonlinearPhysics):
             chosen by select; config holds stiffness, damping, normal_stiffness,
             normal_damping. With resettable True (default False), reset_supports can move
             the rest of its normal springs. Returns the TissueSupport """
+        self._check_selection(select)
         support = TissueSupport(config)
         self._supports.append((select, support))
         if resettable:
@@ -766,6 +800,14 @@ class ElasticitySolver(NonlinearPhysics):
         self._Scheme.set_state(scheme)
         self._alpha_step = None
         self._prediction = None
+        # an error between the start of the damping, of the target or of the predicted
+        # pressures and the try of the step: the next solve kept the damping force (a tip
+        # 22% away) and the reference residual
+        self._unpredicted = None
+        if self._Assembler is not None:
+            self._end_damping()
+        if self._NonlinearSolver is not None:
+            self._NonlinearSolver.set_reference_residual(None)
         if circulation is not None:
             self._Circulation.set_state(circulation[0])
             self._Border.set_values(circulation[1])
@@ -940,6 +982,7 @@ class ElasticitySolver(NonlinearPhysics):
             new mesh with the last pressure of the old run). A circulation keeps its state:
             give a new one with set_circulation to start it again. """
         super().set_mesh(mesh)
+        self._drop_empty_selections()
         for cavity, pressure in zip(self._cavities, self._given_pressures):
             cavity.set_pressure(pressure)
         self._U             = None
@@ -1222,7 +1265,7 @@ class ElasticitySolver(NonlinearPhysics):
             points, the multiplier of the volume term, positive in tension: the mean Cauchy
             stress of the volumetric part only. An active stress and the terms of a
             material in C (the fibres of HolzapfelOgden) add their own trace (a free cube
-            contracting at 0.5 kPa has a Cauchy stress of 0 and a pressure of -T l / 3) """
+            contracting at 0.5 kPa has a Cauchy stress of 0 and a pressure of -T l / (3 J)) """
         if not self._mixed:
             raise ValueError('ElasticitySolver: the pressure is an unknown of the mixed formulation only')
         return(self.field(1)[:, 0])

@@ -62,7 +62,10 @@ class RegionMaterial(AbstractMaterial):
     def _sum(self, terms: list):
         """ the sum of the terms that are not None, weighted by their mask; None if none
             is left. A term is (weight shape (e,1), tensor shape (e,q,...)) """
-        kept = [w[(Ellipsis,) + (None,) * (len(t.shape) - 2)] * t for w, t in terms if t is not None]
+        # where, not a product: an overflow of a material outside its region (exp(1024) of
+        # the fibres of HolzapfelOgden) gave 0 * inf = NaN in the region that is there
+        kept = [tf.where(w[(Ellipsis,) + (None,) * (len(t.shape) - 2)] > 0.0,
+                         w[(Ellipsis,) + (None,) * (len(t.shape) - 2)] * t, tf.zeros_like(t)) for w, t in terms if t is not None]
         return(None if len(kept) == 0 else tf.add_n(kept))
 
     def energy(self, Cbar: tf.Tensor, data: dict) -> tf.Tensor:

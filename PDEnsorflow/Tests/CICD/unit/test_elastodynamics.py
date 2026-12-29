@@ -1266,3 +1266,72 @@ def test_a_second_set_up_that_fails_is_not_ready(monkeypatch):
     plane.set_mesh(box_mesh((2, 2)))
     with pytest.raises(ValueError, match='for a field of 2'):
         plane.impose(lambda x: x[:, 0] < 1.0e-9, 0.0, [0, 2])
+
+
+def test_selections_that_take_nothing_and_a_region_out_of_range(capsys):
+    """A selection that took no node or facet made every later set-up fail, and nothing
+    could remove it. One number per component from a function was refused. A material
+    outside its region that overflowed gave NaN in the region that is there."""
+    import tensorflow as tf
+    from gpuSolve.physics.mechanics import HolzapfelOgden, NeoHooke, RegionMaterial
+    solver = ElasticitySolver({'kappa': 50.0, 'preconditioner': 'lu', 'body_force': (0.0, 0.0, -0.01)})
+    solver.set_mesh(box_mesh((4, 2, 2), (4.0, 1.0, 1.0)))
+    solver.set_material(NeoHooke({'mu': 1.0}))
+    solver.impose(lambda x: x[:, 0] < 1.0e-9, lambda x, t: np.array([0.0, 0.0, 0.0]))
+    assert solver.solve()
+    for empty in (lambda x: x[:, 0] < -5.0, np.zeros(0, dtype=np.int64)):
+        solver.impose(empty)
+        with pytest.raises(ValueError, match='selects no node'):
+            solver.finalize_for_run()
+        assert solver.solve()
+    for add in (lambda s: s.add_pressure(lambda x: x[:, 0] < -5.0, 0.01),
+                lambda s: s.add_support(lambda x: x[:, 0] < -5.0, {'stiffness': 1.0}),
+                lambda s: s.add_cavity(lambda x: x[:, 0] < -5.0)):
+        with pytest.raises(ValueError, match='takes no boundary facet'):
+            add(solver)
+    # kept from an old mesh where it took facets: dropped by set_mesh
+    solver.add_pressure(lambda x: x[:, 0] > 3.0 - 1.0e-9, 0.01)
+    capsys.readouterr()
+    solver.set_mesh(box_mesh((2, 2, 2), (2.0, 1.0, 1.0)))
+    assert 'are dropped' in capsys.readouterr().out
+    assert solver.solve()
+
+    fibres = np.tile([1.0, 0.0, 0.0], (2, 1))
+    sheets = np.tile([0.0, 1.0, 0.0], (2, 1))
+    mixed  = RegionMaterial({'materials': [NeoHooke({'mu': 1.0}), HolzapfelOgden({'fibres': fibres, 'sheets': sheets})],
+                             'index': np.array([0, 1])})
+    data   = {key: tf.constant(np.asarray(value, dtype=np.float64)) for key, value in mixed.element_data().items()}
+    F      = np.diag([3.0, 1.0 / np.sqrt(3.0), 1.0 / np.sqrt(3.0)])
+    _, S, D = mixed.stress(tf.constant(np.stack([F.T @ F, np.eye(3)])[:, None]), tf.constant(np.ones((2, 1))), data, True)
+    assert np.all(np.isfinite(S.numpy())) and np.all(np.isfinite(D.numpy()))
+
+
+def test_an_interrupted_start_of_the_damping_leaves_no_damping():
+    """An error after the start of the stiffness damping of a step, before its try, left
+    the damping: the next solve kept its force (a tip 22% away)."""
+    from gpuSolve.physics.mechanics import NeoHooke
+    tips = []
+    for broken in (False, True):
+        solver = ElasticitySolver({'kappa': 50.0, 'preconditioner': 'lu', 'rho': 1.0e-2, 'stiffness_damping': 0.5,
+                                   'body_force': (0.0, 0.0, -0.01)})
+        solver.set_mesh(box_mesh((4, 2, 2), (4.0, 1.0, 1.0)))
+        solver.set_material(NeoHooke({'mu': 1.0}))
+        solver.impose(lambda x: x[:, 0] < 1.0e-9)
+        solver.finalize_for_run()
+        assert solver.solve(0.5)
+        assert solver.advance(1.0)
+        if broken:
+            assembler = solver.Assembler()
+            addition  = assembler.set_jacobian_addition
+
+            def interrupted(values):
+                if values is not None:
+                    raise KeyboardInterrupt('interrupted')
+                return(addition(values))
+            assembler.set_jacobian_addition = interrupted
+            with pytest.raises(KeyboardInterrupt):
+                solver.advance(1.0)
+            assembler.set_jacobian_addition = addition
+        assert solver.solve(1.0)
+        tips.append(solver.displacement()[np.argmax(solver.space().coordinates()[:, 0]), 2])
+    np.testing.assert_allclose(tips[1], tips[0], rtol=1.0e-12)
