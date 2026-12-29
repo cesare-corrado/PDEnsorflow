@@ -249,7 +249,10 @@ step keeps its pressures and its activation times and that of the same state giv
 A solve stopped after some load steps is the start of the next steps (a tip 8% away at
 rho_inf = 1); the reaction of a solve keeps its pressures (1.0e-2); a pressure added between
 steps starts from 0 at w (1.17e-2); an interrupted `reset_supports` keeps the stiffness. A new
-mesh starts the clock of `TanhTension` again (9.9 kPa where a new run has 2.1).
+mesh starts the clock of `TanhTension` again (9.9 kPa where a new run has 2.1). A first step
+that fails leaves the tension model at rest (it stayed started with the calcium of the failed
+step: a tip 36 times that of a new run), and the solvers take a `mesh_file_name` (the
+`__init__` of `ElasticitySolver` failed).
 Damping of Rayleigh: the mass damping in the Jacobian, the stiffness of the volume against
 differences, a free flight slowed as the scalar ODE with the same scheme (a translation is
 not damped by the stiffness term), and the relaxation with the time constant

@@ -1099,3 +1099,46 @@ def test_a_new_mesh_starts_the_clock_of_the_tension_again():
     fresh.advance(20.0, None)
     assert tension.time() == 20.0
     np.testing.assert_allclose(tension.point_data()['tanh_T'], fresh.point_data()['tanh_T'], rtol=1.0e-14)
+
+
+def test_a_failed_first_step_and_a_mesh_file(tmp_path):
+    """A first step that failed left the tension model started with its calcium, and the
+    next one did not start it again: after a failed step of 20 ms, ten steps of 1 ms had a
+    tip 36 times that of a new run. The solvers given a mesh_file_name read it before
+    their own attributes: ElasticitySolver failed in its __init__."""
+    import contextlib
+    import io
+    from gpuSolve.physics import NavierStokesSolver, PressureCorrectionSolver
+    from gpuSolve.physics.mechanics import ActiveStress, LandTension
+
+    def make():
+        solver = ElasticitySolver({'kappa': 50.0, 'mixed': False, 'order': 1, 'preconditioner': 'lu', 'toll': 1.0e-11, 'toll_rel': 1.0e-12})
+        mesh   = box_mesh((4, 1, 1), (4.0, 1.0, 1.0))
+        solver.set_mesh(mesh)
+        solver.set_material(NeoHooke({'mu': 5.0}))
+        solver.impose(lambda x: x[:, 0] < 1.0e-9)
+        nelem  = mesh.Elems()['Tetras'].shape[0]
+        solver.set_active_stress(ActiveStress(LandTension(), {'fibres': np.tile([1.0, 0.0, 0.0], (nelem, 1))}))
+        solver.finalize_for_run()
+        return(solver)
+    calcium = lambda t: 0.1 + 0.9 * min(t / 20.0, 1.0)
+    with contextlib.redirect_stdout(io.StringIO()):
+        fresh = make()
+        for k in range(10):
+            assert fresh.advance(1.0, calcium(k + 1.0))
+        retried = make()
+        find    = retried._find
+        retried._find = lambda *args, **kwargs: False
+        assert not retried.advance(20.0, calcium(20.0))
+        retried._find = find
+        for k in range(10):
+            assert retried.advance(1.0, calcium(k + 1.0))
+    np.testing.assert_allclose(retried.displacement(), fresh.displacement(), rtol=0.0, atol=1.0e-13)
+
+    mesh = box_mesh((3, 1, 1), (3.0, 1.0, 1.0))
+    mesh.saveMesh(str(tmp_path / 'box'))
+    name = str(next(tmp_path.glob('box*')))
+    for kind, config in ((ElasticitySolver, {'order': 1, 'mixed': False, 'preconditioner': 'lu'}),
+                         (NavierStokesSolver, {'mu': 1.0}), (PressureCorrectionSolver, {'mu': 1.0})):
+        solver = kind(dict(config, mesh_file_name=name))
+        np.testing.assert_array_equal(np.asarray(solver.Domain().Pts()), np.asarray(mesh.Pts()))

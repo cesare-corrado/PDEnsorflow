@@ -164,6 +164,8 @@ class ElasticitySolver(NonlinearPhysics):
         # also when the new mesh is the same object
         self._old_set_up : bool           = False
 
+        self._load_given_mesh()
+
     def Material(self) -> AbstractMaterial:
         """ Material() returns the material """
         return(self._Material)
@@ -778,6 +780,10 @@ class ElasticitySolver(NonlinearPhysics):
         npt     = np.asarray(self._Domain.Pts()).shape[0]
         points  = self._Assembler.interpolate(np.broadcast_to(np.asarray(0.0 if calcium is None else calcium).reshape(-1), npt))
         between = self._Scheme.method() == 'generalized_alpha'
+        # the beginning of the step, before a start: a first step that failed left the
+        # model started with its calcium, and the next one did not start it again (a tip
+        # 36 times that of a new run after a failed step of 20 ms)
+        prior   = (tension.state(), self._settled, self._tension_start)
         if self._settled is None:
             tension.start(points, self.stretch())
             self._tension_start = None
@@ -807,7 +813,8 @@ class ElasticitySolver(NonlinearPhysics):
             self._Active.set_interpolation(0.0, *start)
         if not done:
             state, self._U, self._load = before
-            tension.set_state(state)
+            tension.set_state(state if prior[1] is None else prior[0])
+            self._settled, self._tension_start = prior[1], prior[2]
             self._Assembler.update_element_data()
             self._set_load(self._load)
             self._solved_tension = kept_tension

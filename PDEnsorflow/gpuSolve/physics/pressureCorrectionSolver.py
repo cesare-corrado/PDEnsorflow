@@ -103,6 +103,7 @@ class PressureCorrectionSolver(NavierStokesSolver):
         # projected velocities at the end of the last two steps
         self._projected : list        = []
         self._VelocityMass : ConjGrad = None
+        self._load_given_mesh()
 
     # ---- set-up -------------------------------------------------------------
     def finalize_for_run(self):
