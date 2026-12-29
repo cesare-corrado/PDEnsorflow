@@ -929,3 +929,75 @@ def test_selections_that_could_never_be_removed(tmp_path):
     solver.set_initial_condition(lambda x: np.zeros((x.shape[0], 2)), solver.ctime())
     assert solver.step()
     assert solver.iterations()[0] == 0
+
+
+def test_derived_classes_components_and_nodes_of_another_mesh(tmp_path, capsys):
+    """A derived class with an __init__ of its own read mesh_file_name at the first set-up,
+    which dropped a state given with set_U before it (a start at rest); a derived
+    PressureCorrectionSolver whose set_mesh needs its attributes could not be built. A
+    component 2 in 2D imposed the value on the next nodes, with no word. Conditions given
+    as nodes of the old mesh failed every set-up after set_mesh. The pinned pressure point
+    in the PCD preconditioner (opt-in) of an enclosed flow saves GMRES iterations."""
+    box_mesh((4, 4)).saveMesh(str(tmp_path / 'square'))
+    name = str(next(tmp_path.glob('square*')))
+
+    class Derived(NavierStokesSolver):
+        def __init__(self, config: dict = None):
+            self._extra : float = 1.0
+            super().__init__(config)
+
+    class Logged(PressureCorrectionSolver):
+        def __init__(self, config: dict = None):
+            super().__init__(config)
+            self._meshes : list = []
+
+        def set_mesh(self, mesh):
+            self._meshes.append(mesh)
+            super().set_mesh(mesh)
+    assert len(Logged({'mesh_file_name': name})._meshes) == 1
+    solver = Derived({'mesh_file_name': name, 'mu': 0.1, 'dt': 0.05})
+    assert solver.Domain() is not None
+    solver.impose(None)
+    reference = NavierStokesSolver({'mesh_file_name': name})
+    reference.impose(None)
+    reference.finalize_for_run()
+    x = reference.space().coordinates()
+    U = np.zeros((reference.Assembler().size(), 1))
+    U[:reference.space().size(), 0] = np.stack([np.sin(np.pi * x[:, 0]) * np.sin(np.pi * x[:, 1]), 0.0 * x[:, 0]], axis=1).ravel()
+    solver.set_U(U)
+    solver.finalize_for_run()
+    np.testing.assert_allclose(solver.U().numpy(), U, rtol=1.0e-14, atol=1.0e-14)
+
+    walls = lambda x: np.minimum(x[:, 1], 1.0 - x[:, 1]) < 1.0e-9
+    for kind in (NavierStokesSolver, PressureCorrectionSolver):
+        solver = kind({'mu': 0.5, 'dt': 0.05})
+        solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+        solver.impose(walls)
+        with pytest.raises(ValueError, match='give their indices'):
+            solver.impose(_left, 1.0, -1)
+        solver.impose(_left, 1.0, 2)
+        with pytest.raises(ValueError, match='component above 1 are dropped'):
+            solver.finalize_for_run()
+        assert solver.step()
+        solver.impose(np.arange(3))
+        assert solver.step()
+        capsys.readouterr()
+        solver.set_mesh(box_mesh((3, 2), (2.0, 1.0)))
+        assert 'nodes of the old mesh are dropped' in capsys.readouterr().out
+        assert solver.step()
+
+    energy, iterations = [], []
+    for pinned in (False, True):
+        solver = NavierStokesSolver({'mu': 0.01, 'dt': 0.05, 'pcd_pinned': pinned})
+        solver.set_mesh(box_mesh((12, 12)))
+        solver.impose(None)
+        solver.impose(lambda x: x[:, 1] > 1.0 - 1.0e-9, (1.0, 0.0))
+        count = 0
+        for _ in range(3):
+            assert solver.step()
+            count += sum(solver.NonlinearSolver().linear_history())
+        energy.append(solver.kinetic_energy())
+        iterations.append(count)
+    print('GMRES iterations, PCD without and with the pinned point', iterations)
+    np.testing.assert_allclose(energy[1], energy[0], rtol=1.0e-8)
+    assert iterations[1] < iterations[0]

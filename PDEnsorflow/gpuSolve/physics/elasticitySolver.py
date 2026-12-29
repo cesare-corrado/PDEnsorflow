@@ -164,8 +164,6 @@ class ElasticitySolver(NonlinearPhysics):
         # also when the new mesh is the same object
         self._old_set_up : bool           = False
 
-        self._load_given_mesh()
-
     def Material(self) -> AbstractMaterial:
         """ Material() returns the material """
         return(self._Material)
