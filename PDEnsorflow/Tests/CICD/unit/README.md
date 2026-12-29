@@ -106,7 +106,10 @@ reference residual to the next one (a target of 1e-7 where it is 1.8e-9), nor a 
 search a trial border. The graph loop of CG sees a preconditioner built again in place (146
 iterations where 5 are enough), a Jacobi build that fails leaves no inverse, an error in any
 Newton iteration gives the border of the start back, and a Jacobian addition has one value
-per entry (a column broadcast to a square).
+per entry (a column broadcast to a square). Entries that do not fit leave nothing behind: a
+block preconditioner given entries of different lengths is not ready (it solved with the old
+matrix), fixed unknowns out of range are refused (a negative one fixed the last unknown), and
+CG and GMRES refuse a solve with no matrix.
 
 `set_reference_residual` makes the next solve stop at `toll_rel` times the given norm, once.
 

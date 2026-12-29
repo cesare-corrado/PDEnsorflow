@@ -119,6 +119,8 @@ class ConjGrad:
         before the next solve.
         """
         self._graph_solve = None
+        # a conversion that raises (no memory) kept the old matrix for the next solve
+        self._A, self._A_csr = None, None
         if isinstance(Amat, tf.sparse.SparseTensor):
             # SparseTensor is in COO; wrap once in CSR so
             # the iterative loop calls cuSPARSE CSR SpMV. tf.sparse.reorder
@@ -421,6 +423,8 @@ class ConjGrad:
         """
         # a solve that raises is not converged (converged() was that of the last one)
         self._converged = False
+        if self._A_csr is None:
+            raise RuntimeError('ConjGrad: no matrix; call set_matrix' )
         if self._Precond is not None and not getattr(self._Precond, 'ready', lambda: True)():
             # the graph loop of ConjGrad keeps the tensors of the preconditioner it traced:
             # after a set-up that failed it solved with the old one and converged
