@@ -348,6 +348,11 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
             self._nprecond          = 0
             self._nlinear_failed    = 0
             U                       = tf.convert_to_tensor(U0)
+            if hasattr(self._Problem, 'dtype') and U.dtype != self._Problem.dtype():
+                # a problem that gives its precision: the start in it before the first
+                # residual (one whose residual follows that of U, or mixes in float64
+                # terms, failed); for the others, that of the first residual below
+                U                   = tf.cast(U, self._Problem.dtype())
             R                       = self._Problem.residual(U)
             if U.dtype != R.dtype:
                 # the corrections come in the precision of the residual, that of the
