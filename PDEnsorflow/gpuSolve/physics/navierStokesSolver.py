@@ -534,6 +534,10 @@ class NavierStokesSolver(NonlinearPhysics):
         return(False)
 
     # ---- results ------------------------------------------------------------
+    def _present_time(self) -> float:
+        """ the time at which a condition is checked at the set-up """
+        return(self._time)
+
     def ctime(self) -> float:
         """ ctime() returns the time of the present state """
         return(self._time)

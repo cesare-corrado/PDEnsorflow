@@ -341,7 +341,9 @@ facet of a new mesh (they made every set-up fail); a derived class with its own 
 reads `mesh_file_name` once built (`LoadsMeshAfterInit`), with a state given before its set-up
 kept; a component above the dimension is dropped with an error, and conditions given as nodes
 of the old mesh by set_mesh; the opt-in `pcd_pinned` saves GMRES iterations of an enclosed flow
-with the same flow; with nothing to solve, a sweep has 0 velocity iterations; reaction() has the
+with the same flow; a condition of a wrong shape or on nodes out of range is dropped at the
+set-up with an error, a mask of nodes or repeated components refused; with nothing to solve, a
+sweep has 0 velocity iterations; reaction() has the
 force of a slip wall (a fluid at rest on a slip floor: 0 where its weight is 1); mu = 0 and
 graddiv = 0 with an open boundary warn; wall facets in a selection change nothing (2.4e-2); an initial condition takes
 the place of a state of the wrong size, and one that fails keeps the state given with `set_U`
