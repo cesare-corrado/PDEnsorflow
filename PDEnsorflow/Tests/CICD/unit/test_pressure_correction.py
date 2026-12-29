@@ -536,6 +536,9 @@ def test_a_given_state_starts_with_no_history(kind):
     fresh.set_U(np.zeros((10, 1)))
     with pytest.raises(ValueError, match='set_U'):
         fresh.finalize_for_run()
+    # an initial condition takes its place (its set-up failed the same way)
+    fresh.set_initial_condition(lambda x: np.zeros((x.shape[0], 2)), 0.0)
+    assert fresh.step()
     time   = solver.ctime()
     if kind is PressureCorrectionSolver:
         with pytest.raises(ValueError, match='pressures for'):
@@ -546,3 +549,47 @@ def test_a_given_state_starts_with_no_history(kind):
                 kind({'sweeps': sweeps})
     with pytest.raises(ValueError, match='time_order'):
         kind({'time_order': 3})
+
+
+def test_a_restart_with_a_pressure_then_a_given_pressure():
+    """A restart from the steady flow with its pressure, then a static 0 given on the open
+    outlet (the same condition): with no given pressure at the restart the first step
+    took all the pressure there as given (1.7e-2 of the speed away)."""
+    flow = NavierStokesSolver({'mu': 0.5, 'linear_toll': 1.0e-10, 'preconditioner': 'direct'})
+    run  = PressureCorrectionSolver({'mu': 0.5, 'dt': 0.5, 'linear_toll': 1.0e-10, 'sweeps': 4})
+    for solver in (flow, run):
+        solver.set_mesh(box_mesh((6, 4), (2.0, 1.0)))
+        solver.impose(_walls)
+        solver.impose(_left, _parabola)
+    assert flow.solve_steady()
+    run.finalize_for_run()
+    run.set_initial_condition(flow.velocity(), 0.0, flow.pressure())
+    run.impose_pressure(lambda x: x[:, 0] > 2.0 - 1.0e-9, 0.0, False)
+    assert run.step()
+    gap = np.abs(run.velocity() - flow.velocity()).max()
+    print('a step after the restart and the given pressure', gap, 'speed', np.abs(flow.velocity()).max())
+    assert gap < 1.0e-8
+
+
+def test_given_pressures_on_the_same_facets_or_on_walls():
+    """Two given pressures on the same facets: NavierStokesSolver adds them, the pressure
+    correction made a third flow (1.3e-2 away), and refuses them now. A selection that also
+    takes wall facets put the given value into free rows of the Poisson problem (2.4e-2 of
+    the speed); it changes nothing now, as in NavierStokesSolver."""
+    solver = PressureCorrectionSolver({'mu': 0.5, 'dt': 0.5})
+    solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+    solver.impose_pressure(_left, 1.0, False)
+    with pytest.raises(ValueError, match='shares facets'):
+        solver.impose_pressure(lambda x: x[:, 0] < 0.2, 0.5, False)
+    flows = []
+    for select in (_left, lambda x: x[:, 0] < 0.2):
+        solver = PressureCorrectionSolver({'mu': 0.0, 'dt': 0.05, 'linear_toll': 1.0e-10, 'graddiv': 0.1, 'sweeps': 6})
+        solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+        solver.impose(_walls)
+        solver.impose_pressure(select, 0.5, False)
+        solver.impose_pressure(lambda x: x[:, 0] > 2.0 - 1.0e-9, 0.0, False)
+        for _ in range(10):
+            assert solver.step()
+        flows.append(solver.velocity())
+    print('wall facets in the selection change the velocity by', np.abs(flows[0] - flows[1]).max())
+    np.testing.assert_allclose(flows[1], flows[0], rtol=0.0, atol=1.0e-12)
