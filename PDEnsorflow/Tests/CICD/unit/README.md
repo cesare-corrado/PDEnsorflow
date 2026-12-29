@@ -335,7 +335,9 @@ derived class with no `__init__` reads `mesh_file_name`; `device_arrays` (off by
 keeps the element arrays on the device with the same results; a cavity whose set-up failed
 refuses a volume and the other results (it had the caps of the old mesh); a closed lining in 2D
 is set up; an error in the set-up of the circulation, or in any second set-up, leaves the
-solver not ready (a tip 21% away); a component above the dimension is refused by `impose`; with the linear predictor the Newton target
+solver not ready (a tip 21% away); a component above the dimension is refused by `impose`;
+a selection that takes nothing is refused, or dropped at the set-up or by set_mesh (every set-up
+failed); a material outside its region that overflows gives no NaN; with the linear predictor the Newton target
 of a step under a ramp of the load is that of the step without it (12% away); a pressure refused at the set-up
 (on the facets of another, or of a slip wall) is dropped, and so is a selection that takes no
 facet of a new mesh (they made every set-up fail); a derived class with its own `__init__`

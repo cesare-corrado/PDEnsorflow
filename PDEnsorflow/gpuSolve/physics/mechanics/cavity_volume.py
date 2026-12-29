@@ -320,6 +320,10 @@ class CavityVolume:
         """ openings() returns the number of openings closed by a cap """
         return(self._openings)
 
+    def selection(self) -> object:
+        """ selection() returns the selection of the facets of the lining """
+        return(self._select)
+
     def _require_setup(self):
         """ refuses a cavity that is not set up (none yet, or the last set-up failed) """
         if self._lining is None:

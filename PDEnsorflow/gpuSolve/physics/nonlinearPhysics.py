@@ -158,10 +158,11 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
             for condition in list(self._conditions):
                 select, value, components = condition
                 nodes = field.boundary_nodes(select) if callable(select) else np.unique(np.asarray(select))
-                if nodes.shape[0] == 0:
-                    raise ValueError('{}: a boundary condition selects no node'.format(type(self).__name__))
                 components = np.arange(field.ncomp()) if components is None else np.atleast_1d(components)
                 try:
+                    if nodes.shape[0] == 0:
+                        # kept, it made every later set-up fail
+                        raise ValueError('{}: a boundary condition selects no node'.format(type(self).__name__))
                     if nodes[-1] >= field.nnodes():
                         raise ValueError('{}: node {} of {} nodes'.format(type(self).__name__, nodes[-1], field.nnodes()))
                     # the value once, now: a wrong shape failed every step, and one value
@@ -220,11 +221,14 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
     def _condition_values(self, value, x: np.ndarray, time: float, ncomp: int) -> np.ndarray:
         """ the values of a condition at the nodes x, shape (n,ncomp), from a number, one
             number per component, or a function of (x,t) giving (n,ncomp), (n,) for one
-            component or a number; ValueError for any other shape """
+            component, (ncomp,) for all the nodes (not with as many nodes as components) or
+            a number; ValueError for any other shape """
         n = x.shape[0]
         if callable(value):
             v       = np.asarray(value(x, time), dtype=np.float64)
-            allowed = [(), (n, ncomp)] + ([(n,)] if ncomp == 1 else [])
+            # one number per component is that of every node, unless there are as many
+            # nodes as components: then it is refused, (n,ncomp) says which is meant
+            allowed = [(), (n, ncomp)] + ([(n,)] if ncomp == 1 else []) + ([(ncomp,)] if ncomp > 1 and n != ncomp else [])
         else:
             v       = np.asarray(value, dtype=np.float64)
             allowed = [(), (ncomp,)]
