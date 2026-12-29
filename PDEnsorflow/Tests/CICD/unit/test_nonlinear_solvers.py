@@ -906,6 +906,37 @@ def test_a_field_in_balance_with_a_border_that_is_not(adaptive):
                             {'toll': 0.0, 'toll_rel': 1.0e-10, 'toll_border': 1.0e-12, 'linear_toll': 1.0e-12,
                              'adaptive_toll': adaptive})
     solver.set_border(border)
-    solver.solve(tf.zeros((n, 1), dtype=tf.float64))
-    print('adaptive', adaptive, 'Newton iterations', solver.niters(), 'residuals', solver.residual_history())
-    assert solver.converged() and solver.niters() <= 5
+    # in balance to the bit, and to round-off (a target of toll_rel 1e-14 was never met)
+    for start in (0.0, 1.0e-14):
+        border.set_values(np.zeros(2))
+        U0 = tf.constant(np.linalg.solve(A.toarray(), start * np.ones(n))[:, None])
+        solver.solve(U0)
+        print('adaptive', adaptive, 'start', solver.residual_history()[0], 'Newton iterations', solver.niters(),
+              'residuals', solver.residual_history())
+        assert solver.converged() and solver.niters() <= 5
+
+
+def test_a_float32_jacobi_in_the_graph_loop_of_cg():
+    """A float32 Jacobi on a float64 system kept its cast, made while the graph loop
+    traced, for the next solves: the next matrix (the next Newton iteration) raised
+    'out of scope', in the graph loop and in an eager solve."""
+    import scipy.sparse as sp
+    from gpuSolve.linearsolvers import ConjGrad
+    n     = 50
+    A     = sp.diags([-np.ones(n - 1), 2.5 * np.ones(n), -np.ones(n - 1)], [-1, 0, 1]).tocoo()
+    precond = JacobiPrecond()
+    precond.build_preconditioner(A.row, A.col, A.data, n)
+    solver = ConjGrad({'maxiter': 200, 'toll': 1.0e-12})
+    solver.set_use_graph_loop(True)
+    solver.set_precond(precond)
+    b     = tf.ones((n, 1), dtype=tf.float64)
+    for scale, graph in ((1.0, True), (1.1, True), (1.2, False)):
+        B = (A * scale).tocoo()
+        solver.set_use_graph_loop(graph)
+        solver.set_matrix(tf.sparse.SparseTensor(np.stack([B.row, B.col], axis=1).astype(np.int64), tf.constant(B.data), B.shape))
+        solver.set_RHS(b)
+        solver.set_X0(tf.zeros_like(b))
+        solver.solve()
+        x = solver.X().numpy()[:, 0]
+        print('scale', scale, 'graph', graph, 'iterations', solver.niters(), 'error', np.abs(B.tocsr() @ x - 1.0).max())
+        assert solver.converged() and np.abs(B.tocsr() @ x - 1.0).max() < 1.0e-9

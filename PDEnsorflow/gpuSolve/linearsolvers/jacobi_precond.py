@@ -51,7 +51,11 @@ class JacobiPrecond(AbstractPrecond):
         if residual.dtype != self._V.dtype:
             # the default float32 met a float64 problem (the default of NonlinearAssembler)
             # and the product raised; the residual keeps its precision
-            # cast once: at every application it took 0.34 ms against 0.13 ms
+            # cast once: at every application it took 0.34 ms against 0.13 ms. Only when
+            # eager: a cast made while the graph loop of ConjGrad traces is a tensor of
+            # that graph, out of scope in the next trace and in an eager solve
+            if not tf.executing_eagerly():
+                return(tf.multiply(tf.cast(self._V, residual.dtype), residual))
             if self._V_other is None or self._V_other.dtype != residual.dtype:
                 self._V_other = tf.cast(self._V, residual.dtype)
             return(tf.multiply(self._V_other, residual))

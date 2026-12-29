@@ -94,7 +94,9 @@ with AMG); a failed LU or AMG update leaves no factors or levels (they solved wi
 or with levels of two matrices); Jacobi takes a residual of another precision and CG a problem
 of another size (both raised). A field in balance at the start with a border that is not
 converges, with and without `adaptive_toll` (a division by zero, and a target of 0 that was
-never met); an AMG with no hierarchy says so (an IndexError).
+never met, also with a field in balance to round-off); an AMG with no hierarchy says so (an
+IndexError); a float32 Jacobi on a float64 system works in the graph loop of CG for the next
+matrices (its cast was a tensor of the first trace).
 
 `set_reference_residual` makes the next solve stop at `toll_rel` times the given norm, once.
 
@@ -377,7 +379,8 @@ asserted untouched in the same module.
 ### `test_material_properties.py` &mdash; one value per element from `MaterialProperties`
 `element_array` gives, for a uniform property, a property per region and one per element, the values of `ElementProperty` element by element; it reads regions of any shape flat; it refuses a missing property, a region missing from the map and a per-element property of the wrong length. `conductivity_tensors` (the batch tensor of the assembly) equals `conductivity_tensor` on every element to round-off, with fibres of 3 columns and with the sheets (6 columns, which failed before 27 December 2026). The batch stiffness follows the registered conductivity function: an orthotropic one was replaced by the transversely isotropic tensor (0.235 of the largest entry), and one different only in a region the check of three elements missed (0.78; float32 fibres hid it, they failed the check). The mass follows its function on every element too (one giving 7 where beta/beta_ref is 3 got 3, and one with no coefficient in its first region left the whole mass unweighted), and an empty element type assembles (the check asked for its element -1). The positions of the entries of the elements in the COO arrays, found by one search over all the rows, are those of a search in each row (the loop over the elements took 1.6 s of 1.7 s for 48k tetrahedra); removing a function or a property from an empty `MaterialProperties` does nothing (it raised). The batch takes a uniform or per-element conductivity, beta and beta_ref of float64 values and gives the matrices of the functions to the bit (they were called on every element: 0.53 s against 0.13 s on 48k tetrahedra, 3.2 s with beta_ref); those of float32 stay with the functions, which compute in float32. So do a float32 beta_ref
 (the mass was 4e-9 away), a float32 property per region with a uniform one (2e-8), and a
-per-element map given as a dictionary (it failed in the batch).
+per-element map given as a dictionary (it failed in the batch), a float32 value in a region
+other than the first, and a float32 array per element.
 
 ### `test_beta_in_mass.py` &mdash; where beta enters the system
 `beta`, the membrane surface area per unit tissue volume, belongs on the

@@ -295,7 +295,9 @@ def test_the_batch_takes_uniform_and_per_element_properties(kind, dtype):
 def test_the_batch_leaves_what_the_functions_compute_otherwise():
     """With a float32 beta_ref the batch weighted the mass in float64 (4e-9 away from
     mass_beta_weight); a float32 property per region with a uniform one went to the batch
-    in float64 (2e-8 away); a per-element map given as a dictionary failed in the batch."""
+    in float64 (2e-8 away); a per-element map given as a dictionary failed in the batch.
+    Only the value of the first element was checked: a float32 value in another region,
+    and a float32 array per element, went to the batch (6e-8)."""
     from gpuSolve.entities.boxmesh import box_mesh
     from gpuSolve.matrices.globalMatrices import _batch_local_matrices
     from gpuSolve.matrices.localMass import localMass
@@ -303,6 +305,8 @@ def test_the_batch_leaves_what_the_functions_compute_otherwise():
     from gpuSolve.physics.diffusion_tensor import mass_beta_weight
     mesh   = box_mesh((3, 2, 2))
     E      = mesh.Elems()['Tetras']
+    # two regions: the second half of the elements in region 2
+    E[E.shape[0] // 2:, -1] = 2
     count  = E.shape[0]
     rng    = np.random.default_rng(0)
     fibre  = rng.normal(size=(count, 3))
@@ -315,8 +319,10 @@ def test_the_batch_leaves_what_the_functions_compute_otherwise():
         return(mass_beta_weight(elemtype, iElem, domain, matprop))
     cases = {'float32 beta_ref': [('sigma_l', 'uniform', 0.3), ('sigma_t', 'uniform', 0.1), ('beta', 'uniform', 0.15),
                                   ('beta_ref', 'uniform', np.float32(0.14))],
-             'float32 region and uniform': [('sigma_l', 'region', {1: np.float32(0.3)}), ('sigma_t', 'uniform', 0.1)],
-             'dictionary': [('sigma_l', 'elem', {'Tetras': {i: 0.3 + 0.01 * i for i in range(count)}}), ('sigma_t', 'uniform', 0.1)]}
+             'float32 region and uniform': [('sigma_l', 'region', {1: np.float32(0.3), 2: np.float32(0.3)}), ('sigma_t', 'uniform', 0.1)],
+             'dictionary': [('sigma_l', 'elem', {'Tetras': {i: 0.3 + 0.01 * i for i in range(count)}}), ('sigma_t', 'uniform', 0.1)],
+             'float32 in a second region': [('sigma_l', 'region', {1: 0.3, 2: np.float32(0.39)}), ('sigma_t', 'uniform', 0.1)],
+             'float32 array per element': [('sigma_l', 'elem', {'Tetras': np.full(count, 0.3, dtype=np.float32)}), ('sigma_t', 'uniform', 0.1)]}
     for name, properties in cases.items():
         props = MaterialProperties()
         for pname, ptype, value in properties:
