@@ -52,7 +52,10 @@ class ConjGrad:
         # It also loses when CG converges within the first _check_every
         # iterations, where one graph launch per step costs more than it saves.
         # Both paths test convergence every _check_every iterations, so they
-        # stop at the same iteration.
+        # stop at the same iteration, except from a guess that already meets the
+        # tolerance: the graph loop tests it first and does 0 iterations, the eager
+        # one does _check_every (a test there first would change the iterations of
+        # a warm start, so it is not made).
         self._use_graph_loop : bool = False
 
         if config is not None:

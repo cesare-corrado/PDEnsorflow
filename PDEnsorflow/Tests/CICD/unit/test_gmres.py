@@ -257,3 +257,27 @@ def test_extra_matrix():
     solver.set_X0(tf.zeros_like(tf.constant(b)))
     solver.solve()
     np.testing.assert_allclose(solver.X().numpy(), spla.spsolve((A + E).tocsc(), b)[:, None], rtol=1.0e-8, atol=1.0e-10)
+
+
+def test_a_new_matrix_drops_the_extra_one():
+    """set_matrix kept the extra matrix of the last system and added it to the new one
+    (a residual of 0.5 against the new matrix)."""
+    n = 30
+    A = sp.diags([-np.ones(n - 1), 4.0 * np.ones(n), -np.ones(n - 1)], [-1, 0, 1]).tocoo()
+    E = sp.coo_matrix((np.ones(3), (np.array([0, 5, 9]), np.array([9, 5, 0]))), shape=(n, n))
+
+    def tensor(M):
+        return(tf.sparse.SparseTensor(np.stack([M.row, M.col], axis=1).astype(np.int64), tf.constant(M.data), M.shape))
+    solver = GMRES({'maxiter': 200, 'restart': 30, 'toll': 1.0e-12})
+    b      = tf.ones((n, 1), dtype=tf.float64)
+    solver.set_matrix(tensor(A))
+    solver.set_extra_matrix(tensor(E))
+    solver.set_RHS(b)
+    solver.set_X0(tf.zeros_like(b))
+    solver.solve()
+    solver.set_matrix(tensor(A))
+    solver.set_RHS(b)
+    solver.set_X0(tf.zeros_like(b))
+    solver.solve()
+    print('residual against the new matrix', np.abs(A.tocsr() @ solver.X().numpy()[:, 0] - 1.0).max())
+    assert np.abs(A.tocsr() @ solver.X().numpy()[:, 0] - 1.0).max() < 1.0e-9
