@@ -48,12 +48,19 @@ class BorderedNewton(Newton):
         self._Border               = None
         self._border_history : list = []
         self._columns : tf.Tensor   = None
+        # the last border that was not None, the owner of the columns
+        self._last_border           = None
 
     def set_border(self, border):
         """ set_border(border) assigns the border, None to remove it """
+        # the columns of another border were the warm start of the new one; the same
+        # border given again (each step of ElasticitySolver, with None in between)
+        # keeps them: dropped, the first column of a step took 17 GMRES iterations, not 10
+        if border is not None and border is not self._last_border:
+            self._columns = None
+        if border is not None:
+            self._last_border = border
         self._Border  = border
-        # the columns of the old border were the warm start of the new one
-        self._columns = None
 
     def Border(self):
         """ Border() returns the border """

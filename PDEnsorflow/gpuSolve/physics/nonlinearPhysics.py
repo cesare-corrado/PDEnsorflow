@@ -240,9 +240,9 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
                 try:
                     probe = np.asarray(value(np.concatenate([x, x[:1]]), time)).shape
                 except Exception:
-                    # a function of its own nodes only (a table of n rows): not (n,)
-                    # per node, which would take any number of nodes
-                    probe = v.shape
+                    # a function of its own nodes only (a table of n rows): (n,ncomp) is
+                    # per node; (n,) cannot be told from one value per component
+                    probe = v.shape if v.shape == (n, ncomp) else (n + 1,)
                 if probe in ((n + 1,), (ncomp, n + 1)):
                     allowed = []
         else:
