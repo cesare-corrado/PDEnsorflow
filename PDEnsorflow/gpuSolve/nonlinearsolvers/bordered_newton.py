@@ -87,6 +87,10 @@ class BorderedNewton(Newton):
             self._nprecond          = 0
             self._nlinear_failed    = 0
             U                       = tf.convert_to_tensor(U0)
+            if hasattr(self._Problem, 'dtype') and U.dtype != self._Problem.dtype():
+                # the residual and the corrections come in the precision of the problem
+                # (a float32 start failed at U + s D)
+                U                   = tf.cast(U, self._Problem.dtype())
             lam                     = np.array(border.values(), dtype=np.float64)
             R                       = self._Problem.residual(U)
             g                       = np.asarray(border.residual(U), dtype=np.float64)

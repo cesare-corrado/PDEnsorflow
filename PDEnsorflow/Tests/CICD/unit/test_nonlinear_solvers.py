@@ -1265,7 +1265,38 @@ def test_a_device_update_that_fails_and_inputs_of_another_type(monkeypatch):
     single = NonlinearAssembler([space], ScalarForm(diffusion=1.0), {'dtype': tf.float32})
     assert single.residual(U).dtype == tf.float32
     assert single.jacobian_values(U).dtype == tf.float32
-    MassSchur(space, 1.0, {'dtype': tf.float32})
+    single = MassSchur(space, 1.0, {'dtype': tf.float32})
+    # a residual of another precision comes back in it (BlockPrecond gives float64)
+    r      = tf.constant(np.random.default_rng(1).normal(size=(space.size(), 1)))
+    z      = single.solve_precond_system(r)
+    assert z.dtype == tf.float64
+    np.testing.assert_allclose(z.numpy(), MassSchur(space, 1.0).solve_precond_system(r).numpy(), rtol=1.0e-4, atol=1.0e-5)
+
+    # a float32 start of a float64 problem: the corrections come in float64 (it failed at
+    # U + s D)
+    newton = Newton(NonlinearAssembler([space], ScalarForm(mass=1.0, diffusion=1.0)),
+                    GMRES({'precond': JacobiPrecond()}))
+    assert newton.solve(tf.ones((space.size(), 1), dtype=tf.float32)).dtype == tf.float64
+    assert newton.converged()
+
+    # a set of fixed unknowns whose set-up fails leaves the old one whole (the new set
+    # with the identity rows of the old: a Newton correction moved an imposed unknown)
+    fixed = NonlinearAssembler([space], ScalarForm(diffusion=1.0))
+    fixed.set_fixed_dofs([0, 1, 2])
+    J     = fixed.jacobian_values(U).numpy()
+    calls = {'n': 0}
+
+    def second(*args, **kwargs):
+        calls['n'] += 1
+        if calls['n'] == 2:
+            raise MemoryError('no memory on the device')
+        return(constant(*args, **kwargs))
+    monkeypatch.setattr(assembly.tf, 'constant', second)
+    with pytest.raises(MemoryError):
+        fixed.set_fixed_dofs([0, 1, 2, 10, 11])
+    monkeypatch.setattr(assembly.tf, 'constant', constant)
+    np.testing.assert_array_equal(fixed.fixed_dofs(), [0, 1, 2])
+    np.testing.assert_array_equal(fixed.jacobian_values(U).numpy(), J)
 
     n      = space.size()
     part   = sp.random(n, n, density=0.2, random_state=3)

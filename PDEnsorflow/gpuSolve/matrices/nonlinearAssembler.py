@@ -87,6 +87,9 @@ class NonlinearAssembler:
         self._free_mask : tf.Tensor  = None
         # the free unknowns on the host, for extra_jacobian
         self._free_host : np.ndarray = None
+        # the entries of the rows and columns of the fixed unknowns, and their values
+        self._fixed_entries : tf.Tensor = None
+        self._fixed_values : tf.Tensor  = None
         # with device_arrays: for each group number, the (arrays of the batch, slice)
         # on the device, made at the first assembly
         self._device_batches : dict  = {}
@@ -374,10 +377,19 @@ class NonlinearAssembler:
         # the mask before the set: one that failed on the device left the new set with the
         # old mask
         free            = tf.constant(mask, dtype=self._dtype)
+        before          = (self._fixed, self._free_mask, self._free_host, self._fixed_entries, self._fixed_values,
+                           self._pattern)
         self._fixed     = fixed
         self._free_mask = free
         self._free_host = mask[:, 0] > 0.0
-        self.__setup_fixed_entries()
+        try:
+            self.__setup_fixed_entries()
+        except BaseException:
+            # the new set with the identity rows of the old one: a Newton correction moved
+            # an imposed unknown, with no word
+            (self._fixed, self._free_mask, self._free_host, self._fixed_entries, self._fixed_values,
+             self._pattern) = before
+            raise
 
     @staticmethod
     def indices(dofs: np.ndarray, size: int, owner: str) -> np.ndarray:

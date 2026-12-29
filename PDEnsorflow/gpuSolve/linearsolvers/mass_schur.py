@@ -81,6 +81,9 @@ class MassSchur(AbstractPrecond):
 
     def solve_precond_system(self, residual: tf.constant) -> tf.constant:
         """ solve_precond_system(residual) returns -(scale M)^-1 residual """
+        if residual.dtype != self._dtype:
+            # in the precision of the preconditioner, back in that of the residual
+            return(tf.cast(self.solve_precond_system(tf.cast(residual, self._dtype)), residual.dtype))
         if self._fixed is None:
             return(-self.solve_mass(residual) / self._scale)
         free = 1.0 - self._fixed
