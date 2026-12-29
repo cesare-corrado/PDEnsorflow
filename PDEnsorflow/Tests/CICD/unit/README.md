@@ -299,7 +299,9 @@ running flow given a static pressure of 0 where the outlet was open stays on it 
 also right after a restart with a pressure (1.7e-2); two given pressures on the same facets are
 refused (a third flow, 1.3e-2 away), and so are a given pressure on a slip wall (5.7e-2) and
 two of different values that meet at an open point (0.5 of the speed at a corner; at the
-set-up, and two that meet at a wall point only are accepted), also when given before the mesh; wall facets in a selection change nothing (2.4e-2); an initial condition takes
+set-up, where the later one is dropped so that the next set-up runs, or when given in a run;
+two that meet at a wall point only are accepted), also when given before the mesh; with mu = 0
+and graddiv > 0 the given pressures have the part of the rotational term (1.7e-2 before); wall facets in a selection change nothing (2.4e-2); an initial condition takes
 the place of a state of the wrong size, and one that fails keeps the state given with `set_U`
 (as `set_U` gives it to a ready solver) or, without one, the state of its set-up.
 A channel driven by given pressures, static and total, with the symmetric stress reaches
