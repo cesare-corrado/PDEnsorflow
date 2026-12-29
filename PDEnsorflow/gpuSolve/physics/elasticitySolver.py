@@ -813,7 +813,9 @@ class ElasticitySolver(NonlinearPhysics):
             self._Active.set_interpolation(0.0, *start)
         if not done:
             state, self._U, self._load = before
-            tension.set_state(state if prior[1] is None else prior[0])
+            # the state before the start too: the one started at the calcium of the failed
+            # step acted in a solve() before the next step (113 kPa, a tip of -0.16 for 0)
+            tension.set_state(prior[0])
             self._settled, self._tension_start = prior[1], prior[2]
             self._Assembler.update_element_data()
             self._set_load(self._load)
