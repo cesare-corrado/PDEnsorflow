@@ -1178,3 +1178,32 @@ def test_entries_that_do_not_fit_leave_nothing_behind():
         solver = kind({})
         with pytest.raises(RuntimeError, match='no matrix'):
             solver.solve()
+
+
+def test_fixed_unknowns_given_as_a_mask_or_out_of_range():
+    """A mask of the fixed unknowns became the unknowns 0 and 1, and 2.7 became 2, with no
+    word; MassSchur took the index -1 as the last unknown. The reactions of a boundary
+    form alone are those of the full residual less the others."""
+    from gpuSolve.linearsolvers import MassSchur
+    from gpuSolve.matrices.scalarForm import ScalarForm
+    space     = FunctionSpace(cube_mesh(2, 4), {'order': 1})
+    assembler = NonlinearAssembler([space], ScalarForm(diffusion=1.0))
+    mask      = np.zeros(space.size(), dtype=bool)
+    mask[[5, 7]] = True
+    for wrong in (mask, [2.7]):
+        with pytest.raises(ValueError, match='indices'):
+            assembler.set_fixed_dofs(wrong)
+    assembler.set_fixed_dofs([])
+    assert assembler.fixed_dofs().shape[0] == 0
+    schur = MassSchur(space, 1.0)
+    with pytest.raises(ValueError, match='fixed unknowns'):
+        schur.set_fixed([-1])
+    schur.set_fixed([])
+
+    boundary  = ScalarForm(mass=2.0)
+    assembler = NonlinearAssembler([space], ScalarForm(diffusion=1.0))
+    assembler.add_boundary_form(boundary)
+    U         = tf.constant(np.random.default_rng(2).normal(size=(space.size(), 1)))
+    alone     = NonlinearAssembler([space], ScalarForm())
+    alone.add_boundary_form(boundary)
+    np.testing.assert_allclose(assembler.reactions(U, [boundary]).numpy(), alone.reactions(U).numpy(), rtol=1.0e-13, atol=1.0e-15)

@@ -178,7 +178,10 @@ class BorderedNewton(Newton):
             # the first change of the border are the scale too. With toll > 0 (the
             # default) the target stays as it was
             self._target = max(self._target, self._toll_rel * force)
-        scale  = (max(self._residual_history[-1], force, self._target), max(self._border_history[-1], change, self._toll_border))
+        # never 0 (toll_border 0, a border in balance that the step does not change: 0/0,
+        # and every trial step was refused)
+        tiny   = np.finfo(np.float64).tiny
+        scale  = (max(self._residual_history[-1], force, self._target, tiny), max(self._border_history[-1], change, self._toll_border, tiny))
         merit  = self._residual_history[-1] / scale[0] + self._border_history[-1] / scale[1]
         s      = 1.0
         try:
