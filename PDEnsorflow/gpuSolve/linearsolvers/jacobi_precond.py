@@ -37,6 +37,13 @@ class JacobiPrecond(AbstractPrecond):
         V          = np.zeros(shape=(self._dim,1),dtype = float)
         diag_mask  = (I0 == J0)
         diag_idx   = I0[diag_mask]
+        if np.any(np.asarray(V0)[diag_mask] == 0.0):
+            # an infinite inverse: GMRES stopped at once with no word (a field with no
+            # diagonal block, e.g. the pressure, has explicit zeros there). No preconditioner
+            # of the last matrix is kept
+            self._V, self._V_other = None, None
+            raise ValueError('JacobiPrecond: zero on the diagonal; a saddle-point matrix needs a '
+                             'block preconditioner')
         V[diag_idx, 0] = 1.0 / V0[diag_mask]
         self._V = tf.constant(V, name="Vprecond", dtype=self._dtype)
         self._V_other = None
