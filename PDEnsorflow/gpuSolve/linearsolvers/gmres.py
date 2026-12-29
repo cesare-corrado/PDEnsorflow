@@ -108,6 +108,9 @@ class GMRES:
             tf.sparse.SparseTensor (COO), a CSRSparseMatrix, or the raw CSR
             variant tensor, as in ConjGrad.
         """
+        # a second matrix belongs to the system it came with: kept, it was added to the
+        # next one (a residual of 0.5 against the new matrix). Give it again after this
+        self._extra_csr = None
         if isinstance(Amat, tf.sparse.SparseTensor):
             # an unordered COO makes an ill-formed CSR on the GPU
             Amat        = tf.sparse.reorder(Amat)

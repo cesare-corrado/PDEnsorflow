@@ -27,7 +27,9 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
     def __init__(self, problem, linear_solver, config: dict = None):
         self._maxiter : int            = 25
         # the iterations stop when ||F|| is below the absolute tolerance or below
-        # the relative one times the first ||F||
+        # the relative one times the first ||F||. Keep toll above round-off: with
+        # toll 0 (or 1e-20) a solve that starts at the solution, ||F|| of round-off,
+        # has a target below round-off and reports no convergence
         self._toll : float             = 1.0e-10
         self._toll_rel : float         = 1.0e-8
         # relative tolerance of the linear solves
