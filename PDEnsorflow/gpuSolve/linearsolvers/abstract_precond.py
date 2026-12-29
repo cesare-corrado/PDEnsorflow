@@ -37,6 +37,11 @@ class AbstractPrecond(metaclass=ABCMeta):
             for it are the same """
         return(type(self).update_preconditioner is AbstractPrecond.update_preconditioner)
 
+    def ready(self) -> bool:
+        """ ready() returns False when the preconditioner is not set up (none yet, or the
+            last set-up failed); a solver refuses it """
+        return(True)
+
     def set_state(self, U: tf.Tensor):
         """
         set_state(U): receives the solution at which a nonlinear solver assembled the matrix,

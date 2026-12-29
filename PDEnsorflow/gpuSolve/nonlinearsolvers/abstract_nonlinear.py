@@ -373,3 +373,7 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
         except Exception as err:
             print(f"Unexpected {err=}, {type(err)=}")
             raise
+        finally:
+            # used once: a solve that raised before using it left it to the next one (a
+            # target of 1e-7 where it is 1.8e-9)
+            self._reference_residual = None

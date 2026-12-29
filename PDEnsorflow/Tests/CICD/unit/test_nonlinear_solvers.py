@@ -940,3 +940,118 @@ def test_a_float32_jacobi_in_the_graph_loop_of_cg():
         x = solver.X().numpy()[:, 0]
         print('scale', scale, 'graph', graph, 'iterations', solver.niters(), 'error', np.abs(B.tocsr() @ x - 1.0).max())
         assert solver.converged() and np.abs(B.tocsr() @ x - 1.0).max() < 1.0e-9
+
+
+def test_what_a_failure_leaves_to_the_next_solve():
+    """A failed set-up of the preconditioner: the graph loop of CG solved with the old one
+    and converged, and a block preconditioner applied half updated (0.225 away). A solve
+    that raised left its reference residual to the next one (a target of 1e-7 where it is
+    1.8e-9), and a bordered line search the border at a trial value."""
+    import scipy.sparse as sp
+    from tensorflow.python.ops.linalg.sparse.sparse_csr_matrix_ops import CSRSparseMatrix
+    from gpuSolve.linearsolvers import BlockPrecond, ConjGrad, GMRES, JacobiPrecond, LUPrecond
+    from gpuSolve.linearsolvers.abstract_precond import AbstractPrecond
+    from gpuSolve.nonlinearsolvers import BorderedNewton, Newton
+    # CG with its graph loop
+    A       = sp.diags([-np.ones(9), 2.5 * np.ones(10), -np.ones(9)], [-1, 0, 1]).tocoo()
+    precond = JacobiPrecond({'dtype': tf.float64})
+    precond.build_preconditioner(A.row, A.col, A.data, 10)
+    cg      = ConjGrad({'use_graph_loop': True, 'toll': 1.0e-12})
+    cg.set_matrix(tf.sparse.reorder(tf.sparse.SparseTensor(np.stack([A.row, A.col], axis=1).astype(np.int64), A.data, (10, 10))))
+    cg.set_precond(precond)
+    cg.set_RHS(tf.ones((10, 1), dtype=tf.float64))
+    cg.set_X0(tf.zeros((10, 1), dtype=tf.float64))
+    cg.solve()
+    assert cg.converged()
+    with pytest.raises(ValueError):
+        precond.build_preconditioner(A.row, A.col, 0.0 * A.data, 10)
+    cg.set_X0(tf.zeros((10, 1), dtype=tf.float64))
+    with pytest.raises(RuntimeError, match='not set up'):
+        cg.solve()
+    assert not cg.converged()
+
+    # a block preconditioner whose Schur part fails
+    class Schur(AbstractPrecond):
+        def __init__(self):
+            self.fail = False
+        def build_preconditioner(self, I, J, V, msize):
+            if self.fail:
+                raise FloatingPointError('schur set-up failed')
+        def solve_precond_system(self, residual):
+            return(-residual)
+    schur = Schur()
+    block = BlockPrecond(6, LUPrecond(), schur)
+    M     = sp.coo_matrix(sp.random(8, 8, density=0.6, random_state=1).toarray() + np.diag(np.r_[np.full(6, 4.0), np.full(2, -1.0)]))
+    block.build_preconditioner(M.row, M.col, M.data, 8)
+    schur.fail = True
+    with pytest.raises(FloatingPointError):
+        block.update_preconditioner(M.row, M.col, 3.0 * M.data, 8)
+    assert not block.ready()
+    with pytest.raises(RuntimeError, match='not set up'):
+        block.solve_precond_system(tf.ones((8, 1), dtype=tf.float64))
+
+    # the reference residual of a solve that raised
+    class Flaky(_Algebraic):
+        fail = False
+        def residual(self, U):
+            if self.fail:
+                raise FloatingPointError('residual failed')
+            return(super().residual(U))
+    problem = Flaky(lambda U: U**3 - 1.0, lambda U: 3.0 * U**2, n=6, coupling=0.1)
+    newton  = Newton(problem, _linear(), {'toll': 0.0, 'toll_rel': 1.0e-10})
+    U0      = tf.constant(np.full((6, 1), 2.0))
+    newton.set_reference_residual(1.0e3)
+    problem.fail = True
+    with pytest.raises(FloatingPointError):
+        newton.solve(U0)
+    problem.fail = False
+    newton.solve(U0)
+    np.testing.assert_allclose(newton._target, 1.0e-10 * newton.residual_history()[0])
+
+    # the border of a bordered line search that raised
+    n, b, w = 20, np.ones((20, 1)), np.ones((1, 20)) / 20.0
+    S       = sp.diags([-np.ones(n - 1), 2.5 * np.ones(n), -np.ones(n - 1)], [-1, 0, 1]).tocoo()
+    order   = np.argsort(S.row * n + S.col)
+    rows, cols = S.row[order], S.col[order]
+
+    class Border:
+        def __init__(self):
+            self._lam = np.zeros(1)
+        def size(self):
+            return(1)
+        def values(self):
+            return(self._lam)
+        def set_values(self, lam):
+            self._lam = np.array(lam, dtype=np.float64)
+        def residual(self, U):
+            return(w @ U.numpy()[:, 0] - 0.3)
+        def columns(self, U):
+            return(-b)
+        def rows(self, U):
+            return(w.copy())
+        def diagonal(self, U):
+            return(np.zeros((1, 1)))
+    border = Border()
+
+    class Problem:
+        calls = 0
+        def size(self):
+            return(n)
+        def pattern(self):
+            return(rows, cols)
+        def residual(self, U):
+            self.calls += 1
+            if self.calls >= 2:
+                raise FloatingPointError('mesh inverted')
+            u = U.numpy()[:, 0]
+            return(tf.constant((S @ u + u**3 - b[:, 0] * border.values()[0])[:, None]))
+        def jacobian_values(self, U):
+            J = (S + sp.diags(3.0 * U.numpy()[:, 0]**2)).tocsr()
+            return(tf.constant(np.asarray(J[rows, cols]).ravel()))
+        def matrix(self, values):
+            return(CSRSparseMatrix(tf.sparse.SparseTensor(np.stack([rows, cols], 1).astype(np.int64), values, (n, n))))
+    bordered = BorderedNewton(Problem(), GMRES({'maxiter': 100}), {'toll': 1.0e-10})
+    bordered.set_border(border)
+    with pytest.raises(FloatingPointError):
+        bordered.solve(tf.zeros((n, 1), tf.float64))
+    np.testing.assert_array_equal(border.values(), [0.0])

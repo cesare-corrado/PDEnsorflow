@@ -52,6 +52,10 @@ class JacobiPrecond(AbstractPrecond):
         self._V = tf.constant(V, name="Vprecond", dtype=self._dtype)
         self._V_other = None
 
+    def ready(self) -> bool:
+        """ ready() returns False with no preconditioner (none yet, or the last set-up failed) """
+        return(self._V is not None)
+
     # Not a tf.function: a single multiply, which the graph CG loop inlines
     # and the per-iteration path runs faster eagerly than through a call.
     def solve_precond_system(self, residual : tf.constant) -> tf.constant:
