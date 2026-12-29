@@ -1174,3 +1174,39 @@ def test_two_openings_that_touch_are_refused():
     touch  = CavityVolume(lining([((0.0, 0.0, 0.0), (0.0, 0.5, 0.5)), ((0.0, 0.5, 0.0), (0.5, 1.0, 0.0))]))
     with pytest.raises(ValueError, match='two openings'):
         touch.setup(space)
+    # a set-up that fails leaves no cavity: half set up (the caps of the old mesh) it gave
+    # the volume of a surface that they do not close
+    other  = FunctionSpace(box_mesh((4, 4, 4), (2.0, 2.0, 2.0)), {'order': 1, 'ncomp': 3})
+    with pytest.raises(ValueError, match='two openings'):
+        apart.setup(other)
+    with pytest.raises(RuntimeError, match='not set up'):
+        apart.volume(np.zeros((other.nnodes(), 3)))
+
+
+def test_the_target_of_a_predicted_step_under_a_ramp_of_the_load():
+    """With the linear predictor the Newton target is the first residual of the step
+    without it; it was taken under the load of the last step, and a ramp of the load had
+    another target (12% away)."""
+    from gpuSolve.physics.mechanics import PrescribedTension
+    first = []
+    for predictor in ('constant', 'linear'):
+        solver, tension = _tensed_beam(lambda nelem: PrescribedTension(1.0, nelem), 'bossak', toll_rel=1.0e-6)
+        # a load that the load factor scales: a pressure on the top
+        solver.add_pressure(lambda x: x[:, 2] > 1.0 - 1.0e-9, 0.05)
+        for k in range(3):
+            tension.set_tension(1.0 + k)
+            assert solver.advance(2.0, load=1.0)
+        # the same states; the prediction for the next step only
+        solver._predictor = predictor
+        given = solver.NonlinearSolver().set_reference_residual
+        seen  = []
+
+        def kept(value, given=given, seen=seen):
+            if value is not None:
+                seen.append(value)
+            given(value)
+        solver.NonlinearSolver().set_reference_residual = kept
+        assert solver.advance(2.0, load=1.5)
+        first.append(seen[0] if predictor == 'linear' else solver.NonlinearSolver().residual_history()[0])
+    print('first residual without the prediction, target with it', first)
+    np.testing.assert_allclose(first[1], first[0], rtol=1.0e-10)
