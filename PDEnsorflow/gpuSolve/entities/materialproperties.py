@@ -204,6 +204,14 @@ class MaterialProperties:
             print(f"Unexpected {err=}, {type(err)=}")
             raise
 
+    def element_property_map(self, pname: str):
+        """ element_property_map(pname) returns the mapping given to
+            add_element_property for pname (a value, a region map or a map of the
+            elements by type), or None when pname is not an element property """
+        if self._element_properties is None or pname not in self._element_properties:
+            return(None)
+        return(self._element_properties[pname]['idmap'])
+
     def nodal_property_map(self, pname: str):
         """ nodal_property_map(pname) returns the mapping given to
             add_nodal_property for pname (a value, a region map or a per-point

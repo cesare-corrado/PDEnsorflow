@@ -162,10 +162,12 @@ class BorderedNewton(Newton):
         # of zero (a solid in balance, a volume that has not changed yet) gives no scale
         force  = float(tf.norm(tf.linalg.matmul(B, tf.constant(dlam[:, None].astype(dtype)))))
         change = float(np.abs(G @ Xn[:, 0]).max())
-        if self._niters == 0 and self._target == 0.0:
-            # a field in balance at the start (toll 0): toll_rel of a zero norm never let
-            # the solve converge; the forces of the first change of the border are the scale
-            self._target = self._toll_rel * force
+        if self._niters == 0 and self._toll == 0.0:
+            # a field in balance at the start (toll 0): toll_rel of a zero norm, or of one
+            # of round-off (1e-14), was a target below round-off, never met; the forces of
+            # the first change of the border are the scale too. With toll > 0 (the
+            # default) the target stays as it was
+            self._target = max(self._target, self._toll_rel * force)
         scale  = (max(self._residual_history[-1], force, self._target), max(self._border_history[-1], change, self._toll_border))
         merit  = self._residual_history[-1] / scale[0] + self._border_history[-1] / scale[1]
         s      = 1.0

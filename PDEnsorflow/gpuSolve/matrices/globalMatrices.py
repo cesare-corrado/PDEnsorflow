@@ -244,8 +244,14 @@ def _gathers(matprops, pname: str, elemtype: str, Elements: np.ndarray, strict: 
         return(True)
     if ptype not in ('region', 'uniform', 'elem') or Elements.shape[0] == 0:
         return(False)
-    value = matprops.ElementProperty(pname, elemtype, 0, Elements[0, -1])
-    if not isinstance(value, (float, int, np.integer)) or isinstance(value, bool):
+
+    def plain(value) -> bool:
+        return(isinstance(value, (float, int, np.integer)) and not isinstance(value, bool))
+    if ptype == 'region':
+        # every region of the elements: the first alone let a float32 value of another
+        # region through (5.8e-8 away)
+        return(all(plain(matprops.ElementProperty(pname, elemtype, 0, int(tag))) for tag in np.unique(Elements[:, -1])))
+    if not plain(matprops.ElementProperty(pname, elemtype, 0, Elements[0, -1])):
         return(False)
     if ptype == 'elem':
         # a map of the elements that is not an array (a dictionary) ElementProperty reads
@@ -254,6 +260,10 @@ def _gathers(matprops, pname: str, elemtype: str, Elements: np.ndarray, strict: 
             matprops.element_array(pname, elemtype, Elements[:, -1])
         except (TypeError, ValueError):
             return(False)
+        values = matprops.element_property_map(pname)[elemtype]
+        if isinstance(values, np.ndarray):
+            return(values.dtype == np.float64 or np.issubdtype(values.dtype, np.integer))
+        return(all(plain(value) for value in values))
     return(True)
 
 
