@@ -715,3 +715,60 @@ def test_a_pressure_that_takes_wall_facets_and_a_set_up_that_fails(capsys):
     euler.impose(_left, _parabola)
     euler.finalize_for_run()
     assert 'mu = 0, graddiv = 0 and an open boundary' in capsys.readouterr().out
+
+
+def test_the_force_of_a_slip_wall_and_a_failed_set_up():
+    """reaction() left out the force of a slip wall (no fixed unknown): a fluid at rest on a
+    slip floor had a reaction of 0, where its weight is 1. A failed set-up left its own
+    forms: a pressure it dropped stayed in reaction() (2.8%), and a state given with set_U
+    read the given pressures at time 0 (11.5%)."""
+    bottom = lambda x: x[:, 1] < 1.0e-9
+    sides  = lambda x: np.minimum(x[:, 0], 1.0 - x[:, 0]) < 1.0e-9
+    for kind in (NavierStokesSolver, PressureCorrectionSolver):
+        for slip in (False, True):
+            solver = kind({'mu': 1.0, 'dt': 0.1, 'body_force': (0.0, -1.0)})
+            solver.set_mesh(box_mesh((8, 8)))
+            solver.impose(sides)
+            if slip:
+                solver.add_slip_wall(bottom, 240.0)
+            else:
+                solver.impose(bottom)
+            for _ in range(4):
+                assert solver.step()
+            # the projection starts with a transient of its splitting (0.86, then 0.99 also
+            # with a no-slip floor)
+            toll = 1.0e-8 if kind is NavierStokesSolver else 1.0e-2
+            np.testing.assert_allclose(solver.reaction(bottom), [0.0, 1.0], atol=toll)
+            np.testing.assert_allclose(solver.reaction(lambda x: np.ones(x.shape[0], dtype=bool)), [0.0, 1.0], atol=toll)
+
+    lid    = lambda x: x[:, 1] > 1.0 - 1.0e-9
+    solver = PressureCorrectionSolver({'mu': 0.5, 'dt': 0.05})
+    solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+    solver.impose(bottom)
+    solver.impose(lid, (1.0, 0.0))
+    solver.impose_pressure(_left, 1.0, False)
+    for _ in range(3):
+        assert solver.step()
+    before = solver.reaction(bottom)
+    solver.impose_pressure(lambda x: (x[:, 0] > 2.0 - 1.0e-9) & (x[:, 1] > 0.4), 0.0, False)
+    solver.impose_pressure(lambda x: (x[:, 0] > 2.0 - 1.0e-9) & (x[:, 1] < 0.4), 0.2, False)
+    with pytest.raises(ValueError):
+        solver.finalize_for_run()
+    np.testing.assert_allclose(solver.reaction(bottom), before, rtol=0.0, atol=1.0e-12)
+
+    solver = NavierStokesSolver({'mu': 0.5, 'dt': 0.05})
+    solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+    solver.impose(bottom)
+    solver.impose(lid, (1.0, 0.0))
+    solver.impose_pressure(_left, lambda t: 1.0 + 10.0 * t, False)
+    for _ in range(3):
+        assert solver.step()
+    U = solver.U()
+    solver.set_U(U)
+    ready = solver.reaction(bottom)
+    solver.impose(bottom)
+    solver.set_U(U)
+    solver._preconditioner = 'unknown'
+    with pytest.raises(ValueError):
+        solver.finalize_for_run()
+    np.testing.assert_allclose(solver.reaction(bottom), ready, rtol=0.0, atol=1.0e-12)
