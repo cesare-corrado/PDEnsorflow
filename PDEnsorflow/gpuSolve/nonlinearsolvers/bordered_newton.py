@@ -51,7 +51,9 @@ class BorderedNewton(Newton):
 
     def set_border(self, border):
         """ set_border(border) assigns the border, None to remove it """
-        self._Border = border
+        self._Border  = border
+        # the columns of the old border were the warm start of the new one
+        self._columns = None
 
     def Border(self):
         """ Border() returns the border """

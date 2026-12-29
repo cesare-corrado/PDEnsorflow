@@ -225,7 +225,8 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
     def _condition_values(self, value, x: np.ndarray, time: float, ncomp: int) -> np.ndarray:
         """ the values of a condition at the nodes x, shape (n,ncomp), from a number, one
             number per component, or a function of (x,t) giving (n,ncomp), (n,) for one
-            component, (ncomp,) or (1,ncomp) for all the nodes, or a number; ValueError for
+            component, (ncomp,) or (1,ncomp) for all the nodes, or a number (a table that
+            does not depend on x is read as (n,ncomp)); ValueError for
             any other shape and for a value that is not finite (NaN marks the unknowns with
             no value: the unknown stayed at the start of Newton) """
         n = x.shape[0]
@@ -236,7 +237,12 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
                 # as many nodes as components: (n,) per node or (ncomp,n) turned went to
                 # the wrong place. On n+1 nodes the three shapes differ
                 # (a fixed table (n,ncomp) does not grow, and is per node)
-                probe = np.asarray(value(np.concatenate([x, x[:1]]), time)).shape
+                try:
+                    probe = np.asarray(value(np.concatenate([x, x[:1]]), time)).shape
+                except Exception:
+                    # a function of its own nodes only (a table of n rows): not (n,)
+                    # per node, which would take any number of nodes
+                    probe = v.shape
                 if probe in ((n + 1,), (ncomp, n + 1)):
                     allowed = []
         else:

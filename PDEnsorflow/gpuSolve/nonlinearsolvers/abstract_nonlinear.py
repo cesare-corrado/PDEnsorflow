@@ -216,7 +216,17 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
 
     def _solve_linear(self, rhs: tf.Tensor, toll: float, x0: tf.Tensor = None) -> tf.Tensor:
         """ solves J x = rhs to the relative tolerance toll (of ||rhs||), from x0, zero by
-            default """
+            default; the tolerances of the linear solver are given back """
+        # a linear solver shared with other solves kept toll 0 and the last toll_rel
+        saved = (self._LinearSolver.toll(), self._LinearSolver.toll_rel())
+        try:
+            return(self._solve_linear_owned(rhs, toll, x0))
+        finally:
+            self._LinearSolver.set_toll(saved[0])
+            self._LinearSolver.set_toll_rel(saved[1])
+
+    def _solve_linear_owned(self, rhs: tf.Tensor, toll: float, x0: tf.Tensor = None) -> tf.Tensor:
+        """ the solve of _solve_linear, with the tolerances it sets """
         precond = self._LinearSolver.Precond()
         # below about 100 eps the residual of GMRES stagnates at the round-off (7e-6 in
         # float32, against a tolerance of 1e-6), which looks like a failure of the

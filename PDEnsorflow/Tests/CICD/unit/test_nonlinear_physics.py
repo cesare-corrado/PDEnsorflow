@@ -360,3 +360,13 @@ def test_one_value_per_component_on_as_many_nodes_and_a_moved_mesh():
     np.testing.assert_array_equal(solver._condition_values(lambda x, t: table, np.array([[0.0, 1.0], [1.0, 1.0]]), 0.0, 2), table)
     with pytest.raises(ValueError, match='a condition of shape'):
         solver._condition_values(lambda x, t: x[:, 0], np.array([[0.0, 1.0], [1.0, 1.0]]), 0.0, 2)
+
+
+def test_a_table_of_its_own_nodes():
+    """With as many nodes as components, a function that indexes a table of n rows raised
+    in the probe on n+1 nodes, and the condition was dropped."""
+    solver = NavierStokesSolver({'mu': 0.5, 'dt': 0.05})
+    solver.set_mesh(box_mesh((3, 3)))
+    table  = np.array([[1.0, 2.0], [3.0, 4.0]])
+    np.testing.assert_array_equal(solver._condition_values(lambda x, t: table[np.arange(x.shape[0])],
+                                                           np.array([[0.0, 1.0], [1.0, 1.0]]), 0.0, 2), table)
