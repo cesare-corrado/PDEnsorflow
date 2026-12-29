@@ -1072,3 +1072,30 @@ def test_an_interrupted_reset_of_the_supports_keeps_their_stiffness():
         solver.reset_supports()
     assembler.reactions = reactions
     assert support.normal_stiffness() == 2.0
+
+
+def test_a_new_mesh_starts_the_clock_of_the_tension_again():
+    """set_mesh dropped the state of the tension but not the clock of TanhTension: the first
+    step of the new run had a tension of 9.9 kPa where a new run has 2.1."""
+    import contextlib
+    import io
+    from gpuSolve.physics.mechanics import ActiveStress, NeoHooke, TanhTension
+    mesh    = box_mesh((4, 1, 1), (4.0, 1.0, 1.0))
+    nelem   = mesh.Elems()['Tetras'].shape[0]
+    tension = TanhTension(nelem, {'Tpeak': 10.0, 't_emd': 0.0, 'activation': 0.0})
+    solver  = ElasticitySolver({'kappa': 50.0, 'mixed': False, 'order': 1, 'preconditioner': 'lu'})
+    solver.set_mesh(mesh)
+    solver.set_material(NeoHooke({'mu': 5.0}))
+    solver.impose(lambda x: x[:, 0] < 1.0e-9)
+    solver.set_active_stress(ActiveStress(tension, {'fibres': np.tile([1.0, 0.0, 0.0], (nelem, 1))}))
+    solver.finalize_for_run()
+    with contextlib.redirect_stdout(io.StringIO()):
+        for _ in range(5):
+            assert solver.advance(20.0)
+        solver.set_mesh(box_mesh((4, 1, 1), (4.0, 1.0, 1.0)))
+        solver.finalize_for_run()
+        assert solver.advance(20.0)
+    fresh = TanhTension(nelem, {'Tpeak': 10.0, 't_emd': 0.0, 'activation': 0.0})
+    fresh.advance(20.0, None)
+    assert tension.time() == 20.0
+    np.testing.assert_allclose(tension.point_data()['tanh_T'], fresh.point_data()['tanh_T'], rtol=1.0e-14)

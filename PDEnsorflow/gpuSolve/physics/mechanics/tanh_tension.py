@@ -62,6 +62,8 @@ class TanhTension(AbstractTension):
             for attribute in self.__dict__.keys():
                 if attribute[1:] in config.keys():
                     setattr(self, attribute, config[attribute[1:]])
+        # the time of the beginning of a run (restart): the one given, or by set_time
+        self._start_time : float     = float(self._time)
         if self._cycle < 0.0:
             raise ValueError('TanhTension: the cycle must not be negative')
         activation          = np.asarray(self._activation, dtype=np.float64)
@@ -88,8 +90,15 @@ class TanhTension(AbstractTension):
         return(self._time)
 
     def set_time(self, time: float):
-        """ set_time(time) assigns the time of the model (ms) """
-        self._time = float(time)
+        """ set_time(time) assigns the time of the model (ms), also that of the beginning
+            of a run (restart) """
+        self._time       = float(time)
+        self._start_time = float(time)
+
+    def restart(self):
+        """ restart() goes back to the time of the beginning of the run: a new mesh kept the
+            clock running (a tension of 9.9 kPa where a new run has 2.1) """
+        self._time = self._start_time
 
     def points(self) -> int:
         """ points() returns the number of activation times of an element, whose

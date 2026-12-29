@@ -45,6 +45,11 @@ class AbstractTension(metaclass=ABCMeta):
         """ settle(stretch) receives the stretch of the new equilibrium """
         pass
 
+    def restart(self):
+        """ restart() goes back to the beginning of a run (a new mesh): what start() does
+            not set again """
+        pass
+
     def state(self) -> tuple:
         """ state() returns what set_state needs to go back to the present time """
         return(())
