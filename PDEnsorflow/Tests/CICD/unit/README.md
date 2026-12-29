@@ -337,7 +337,9 @@ refuses a volume and the other results (it had the caps of the old mesh); a clos
 is set up; an error in the set-up of the circulation, or in any second set-up, leaves the
 solver not ready (a tip 21% away); a component above the dimension is refused by `impose`;
 a selection that takes nothing is refused, or dropped at the set-up or by set_mesh (every set-up
-failed); a material outside its region that overflows gives no NaN; with the linear predictor the Newton target
+failed); a material outside its region that overflows gives no NaN; a function of time gives
+one value per component; a condition of a function of x only, of no node or not finite is
+refused or dropped; with the linear predictor the Newton target
 of a step under a ramp of the load is that of the step without it (12% away); a pressure refused at the set-up
 (on the facets of another, or of a slip wall) is dropped, and so is a selection that takes no
 facet of a new mesh (they made every set-up fail); a derived class with its own `__init__`

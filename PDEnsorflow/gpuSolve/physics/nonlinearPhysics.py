@@ -124,7 +124,9 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
                 raise ValueError('{}: components {} for a field of {}'.format(type(self).__name__, components, ncomp))
         if select is not None and not callable(select):
             nodes = np.atleast_1d(np.asarray(select))
-            if nodes.size > 0 and (not np.issubdtype(nodes.dtype, np.integer) or np.any(nodes < 0)):
+            if nodes.size == 0:
+                raise ValueError('{}: a boundary condition selects no node'.format(type(self).__name__))
+            if not np.issubdtype(nodes.dtype, np.integer) or np.any(nodes < 0):
                 # a mask became the nodes 0 and 1
                 raise ValueError('{}: nodes of type {}; give their indices'.format(type(self).__name__, nodes.dtype))
         self._conditions.append((select, value, components))
@@ -157,9 +159,9 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
             fixed         = []
             for condition in list(self._conditions):
                 select, value, components = condition
-                nodes = field.boundary_nodes(select) if callable(select) else np.unique(np.asarray(select))
                 components = np.arange(field.ncomp()) if components is None else np.atleast_1d(components)
                 try:
+                    nodes = field.boundary_nodes(select) if callable(select) else np.unique(np.asarray(select))
                     if nodes.shape[0] == 0:
                         # kept, it made every later set-up fail
                         raise ValueError('{}: a boundary condition selects no node'.format(type(self).__name__))
@@ -168,8 +170,10 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
                     # the value once, now: a wrong shape failed every step, and one value
                     # per node with as many nodes as components went to the components
                     self._condition_values(value, field.coordinates()[nodes], self._present_time(), components.shape[0])
-                except ValueError:
-                    # dropped, so that the next set-up can run (nothing else removed it)
+                except Exception:
+                    # dropped, so that the next set-up can run (nothing else removed it): a
+                    # wrong shape, but also a function of x only (TypeError); an
+                    # interruption keeps the condition
                     self._conditions = [kept for kept in self._conditions if kept is not condition]
                     print('WARNING: {}: the condition is dropped'.format(type(self).__name__))
                     raise
@@ -221,20 +225,24 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
     def _condition_values(self, value, x: np.ndarray, time: float, ncomp: int) -> np.ndarray:
         """ the values of a condition at the nodes x, shape (n,ncomp), from a number, one
             number per component, or a function of (x,t) giving (n,ncomp), (n,) for one
-            component, (ncomp,) for all the nodes (not with as many nodes as components) or
-            a number; ValueError for any other shape """
+            component, (ncomp,) or (1,ncomp) for all the nodes, or a number; ValueError for
+            any other shape and for a value that is not finite (NaN marks the unknowns with
+            no value: the unknown stayed at the start of Newton) """
         n = x.shape[0]
         if callable(value):
             v       = np.asarray(value(x, time), dtype=np.float64)
-            # one number per component is that of every node, unless there are as many
-            # nodes as components: then it is refused, (n,ncomp) says which is meant
-            allowed = [(), (n, ncomp)] + ([(n,)] if ncomp == 1 else []) + ([(ncomp,)] if ncomp > 1 and n != ncomp else [])
+            allowed = [(), (n, ncomp), (1, ncomp)] + ([(n,)] if ncomp == 1 else []) + ([(ncomp,)] if ncomp > 1 else [])
+            if ncomp > 1 and v.shape == (ncomp,) and n == ncomp and np.asarray(value(x[:1], time)).shape != (ncomp,):
+                # one value per node, as many nodes as components: it went to the components
+                allowed = []
         else:
             v       = np.asarray(value, dtype=np.float64)
             allowed = [(), (ncomp,)]
         if v.shape not in allowed:
             raise ValueError('{}: a condition of shape {} for {} nodes and {} components'.format(
                 type(self).__name__, v.shape, n, ncomp))
+        if not np.all(np.isfinite(v)):
+            raise ValueError('{}: a condition that is not finite'.format(type(self).__name__))
         return(np.broadcast_to(v.reshape(n, 1) if v.shape == (n,) else v, (n, ncomp)))
 
     def _imposed_values(self, time: float, factor: float) -> tuple:
