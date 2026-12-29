@@ -107,6 +107,9 @@ class NonlinearPhysics(metaclass=ABCMeta):
     def finalize_for_run(self):
         """ finalize_for_run() builds the spaces, the assembler and the solvers """
         try:
+            # a derived class with an __init__ of its own that does not read it (a subclass
+            # of NavierStokesSolver: no mesh, with no word)
+            self._load_given_mesh()
             if self._Domain is None:
                 raise ValueError('{}: no mesh; call loadMesh or set_mesh'.format(type(self).__name__))
             self._setup_problem()

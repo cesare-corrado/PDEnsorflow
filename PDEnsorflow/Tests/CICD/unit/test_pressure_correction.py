@@ -876,3 +876,56 @@ def test_a_dropped_total_pressure_errors_kept_and_arrays_on_the_device(tmp_path)
                 assert solver.step()
             flows.append(solver.velocity())
         np.testing.assert_allclose(flows[-1], flows[-2], rtol=1.0e-13, atol=1.0e-15)
+
+
+def test_selections_that_could_never_be_removed(tmp_path):
+    """Two pressures on the same facets, or one on a slip wall, given before the mesh were
+    refused at every set-up, and a selection that takes no facet of a new mesh made every
+    set-up fail: nothing could remove them. A derived class with an __init__ of its own did
+    not read mesh_file_name. With nothing to solve in a sweep, iterations() gave the
+    velocity iterations of an earlier one."""
+    walls = lambda x: np.minimum(x[:, 1], 1.0 - x[:, 1]) < 1.0e-9
+    for slip in (False, True):
+        solver = PressureCorrectionSolver({'mu': 0.5, 'dt': 0.05})
+        if slip:
+            solver.add_slip_wall(_left, 10.0)
+        else:
+            solver.impose_pressure(_left, 1.0, False)
+        solver.impose_pressure(_left, 0.5, False)
+        solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+        solver.impose(walls)
+        with pytest.raises(ValueError, match='dropped'):
+            solver.finalize_for_run()
+        assert solver.step()
+
+    right  = lambda x: x[:, 0] > 2.0 - 1.0e-9
+    for kind in (NavierStokesSolver, PressureCorrectionSolver):
+        solver = kind({'mu': 0.5, 'dt': 0.05})
+        solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+        solver.impose(walls)
+        solver.impose_pressure(right, 0.0, False)
+        assert solver.step()
+        with pytest.raises(ValueError, match='take no boundary facet'):
+            solver.set_mesh(box_mesh((3, 3), (1.0, 1.0)))
+        assert solver.step()
+
+    class Derived(NavierStokesSolver):
+        def __init__(self, config: dict = None):
+            self._extra : float = 1.0
+            super().__init__(config)
+    box_mesh((3, 2)).saveMesh(str(tmp_path / 'square'))
+    solver = Derived({'mesh_file_name': str(next(tmp_path.glob('square*'))), 'extra': 2.0})
+    solver.impose(None)
+    solver.finalize_for_run()
+    assert solver.Domain() is not None and solver._extra == 2.0
+
+    solver = PressureCorrectionSolver({'mu': 0.5, 'dt': 0.05})
+    solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+    solver.impose(walls)
+    solver.impose(_left, _parabola)
+    assert solver.step()
+    assert solver.iterations()[0] > 0
+    solver.impose(_left, 0.0)
+    solver.set_initial_condition(lambda x: np.zeros((x.shape[0], 2)), solver.ctime())
+    assert solver.step()
+    assert solver.iterations()[0] == 0

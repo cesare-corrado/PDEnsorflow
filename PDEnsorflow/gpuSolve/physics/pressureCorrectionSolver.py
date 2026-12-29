@@ -103,6 +103,9 @@ class PressureCorrectionSolver(NavierStokesSolver):
         # projected velocities at the end of the last two steps
         self._projected : list        = []
         self._VelocityMass : ConjGrad = None
+        # the velocity iterations of the last sweep: 0 when there was nothing to solve
+        # (iterations() gave those of an earlier sweep)
+        self._velocity_iterations : int = 0
         self._load_given_mesh()
 
     # ---- set-up -------------------------------------------------------------
@@ -113,15 +116,18 @@ class PressureCorrectionSolver(NavierStokesSolver):
             # without density every step failed, with no reason given
             raise ValueError('PressureCorrectionSolver: rho = {} must be positive; use NavierStokesSolver for a flow without inertia'.format(self._rho))
         # those given before the mesh
-        self._check_given(self._pressures, self._slip)
+        self._check_given(self._pressures, self._slip, True)
         super().finalize_for_run()
 
     def set_mesh(self, mesh: Triangulation):
         """ set_mesh(mesh): as in NavierStokesSolver; the history of the steps goes too
             (with a mesh of as many unknowns it was kept, and a step was 60% away) """
-        super().set_mesh(mesh)
-        self._psi, self._projected, self._applied = [], [], None
-        self._given_before = None
+        try:
+            super().set_mesh(mesh)
+        finally:
+            # also when it drops selections that take no facet of the new mesh (and raises)
+            self._psi, self._projected, self._applied = [], [], None
+            self._given_before = None
 
     def set_U(self, U: tf.Tensor):
         """ set_U(U): as in NavierStokesSolver; the history of the projection goes too
@@ -162,14 +168,21 @@ class PressureCorrectionSolver(NavierStokesSolver):
         self._check_given(self._pressures, self._slip + [(select, penalty)])
         super().add_slip_wall(select, penalty)
 
-    def _check_given(self, pressures: list, slip: list):
+    def _assembler_on_device(self) -> bool:
+        """ the assembler of the whole problem serves reaction(), divergence() and
+            kinetic_energy() only: its arrays stay on the host (device memory for nothing) """
+        return(False)
+
+    def _check_given(self, pressures: list, slip: list, drop: bool = False):
         """ refuses given pressures that the method cannot hold: (1) two on the same
             facets (NavierStokesSolver adds the two values; here the coupling counted the
             facets twice and the points took the last value, a third flow 1.3e-2 away);
             (2) one on the facets of a slip wall (its points are not those of the Poisson
             problem: 5.7e-2 from the flow of NavierStokesSolver); (3) two of different
             values that meet at a point: checked at the set-up (_check_meeting). Without a
-            mesh it waits for finalize_for_run """
+            mesh it waits for finalize_for_run. With drop (at the set-up, for those given
+            before the mesh) the pressure refused is dropped, so that the next set-up can
+            run (they were refused at every set-up, and nothing removed them) """
         if self._Domain is None:
             return
         space  = self._facets_of_mesh()
@@ -180,13 +193,18 @@ class PressureCorrectionSolver(NavierStokesSolver):
             return(np.ones(facets.shape[0], dtype=bool) if select is None else np.asarray(select(centre), dtype=bool))
         walls = [taken(select) for select, _ in slip]
         given = [taken(select) for select, _, _ in pressures]
+        dropped = '; it is dropped' if drop else ''
         for i, mask in enumerate(given):
             if any(np.any(mask & wall) for wall in walls):
-                raise ValueError('PressureCorrectionSolver: a given pressure on the facets of a slip wall')
+                if drop:
+                    del pressures[i]
+                raise ValueError('PressureCorrectionSolver: a given pressure on the facets of a slip wall' + dropped)
             for j in range(i):
                 if np.any(mask & given[j]):
-                    raise ValueError('PressureCorrectionSolver: the selection shares facets with a given pressure; '
-                                     'give one pressure there (a function of the time for one that changes)')
+                    if drop:
+                        del pressures[i]
+                    raise ValueError('PressureCorrectionSolver: the selection shares facets with a given pressure' + dropped +
+                                     '; give one pressure there (a function of the time for one that changes)')
 
     def _points_of(self, select) -> np.ndarray:
         """ the pressure points of a given pressure: the vertices of the facets that it
@@ -490,8 +508,10 @@ class PressureCorrectionSolver(NavierStokesSolver):
             force  = force + self._Velocity.free_mask() * (tf.raw_ops.SparseMatrixMatMul(a=self._Gweak, b=q)
                                                            - tf.raw_ops.SparseMatrixMatMul(a=self._G, b=q))
         # nothing to solve in a steady flow: a relative tolerance would never be met
+        self._velocity_iterations = 0
         if float(tf.norm(force)) > self._toll:
             u      = u + self._Momentum.linear_correction(u, force)
+            self._velocity_iterations = self._LinearSolver.niters()
             if not self._LinearSolver.converged() and not self._LinearSolver.residual() <= self._toll:
                 return(None)
         divergence = tf.raw_ops.SparseMatrixMatMul(a=self._D, b=u)
@@ -524,7 +544,7 @@ class PressureCorrectionSolver(NavierStokesSolver):
 
     def iterations(self) -> tuple:
         """ iterations() returns the linear iterations of the last sweep: velocity, pressure """
-        return(self._LinearSolver.niters(), self._Poisson.niters())
+        return(self._velocity_iterations, self._Poisson.niters())
 
     def divergence(self) -> float:
         """ divergence() returns the L2 norm of div u: the error of the splitting on the mass """
