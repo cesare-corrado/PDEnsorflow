@@ -72,6 +72,8 @@ class NavierStokesSolver(NonlinearPhysics):
         self._pressures : list        = []
         self._PressureForms : list    = []
         self._open_nodes : np.ndarray = None
+        # the open facets (nodes of the velocity space) of the present set-up
+        self._open_facets : np.ndarray = None
         # a space of order 1 of the mesh, for its facets before a set-up (one per mesh:
         # 0.75 s to build on 384k tetrahedra)
         self._facet_space : FunctionSpace = None
@@ -255,9 +257,17 @@ class NavierStokesSolver(NonlinearPhysics):
         kept = self._U
         if not self._new_mesh and not self._given_state and self._kept_equations is None and self._Form is not None and self._Assembler is not None:
             self._kept_equations = self._equations()
-        super().finalize_for_run()
-        self._ready_for_run = False
-        self._finish_set_up(kept)
+        try:
+            super().finalize_for_run()
+            self._ready_for_run = False
+            self._finish_set_up(kept)
+        except BaseException:
+            # the new form and assembler of a set-up that failed have time 0 and no old
+            # states: reaction() moved by 1.8% until the next set-up
+            if (not self._new_mesh and not self._given_state and self._kept_equations is not None
+                    and self._Form is not None and self._Assembler is not None and self._U is kept):
+                self._set_equations(self._kept_equations)
+            raise
         if self._U is not kept:
             # the old state of the other mesh made the next step fail (incompatible shapes)
             self._Uold = None
@@ -279,7 +289,8 @@ class NavierStokesSolver(NonlinearPhysics):
         pass
 
     def _complete_conditions(self, fixed: np.ndarray) -> np.ndarray:
-        self._open_nodes = np.unique(self._find_open_facets(fixed))
+        self._open_facets = self._find_open_facets(fixed)
+        self._open_nodes  = np.unique(self._open_facets)
         self._pinned     = np.zeros(0, dtype=np.int64)
         if self._open_nodes.shape[0] == 0:
             inner        = np.setdiff1d(self._spaces[1].vertices(), self._spaces[1].boundary_nodes())

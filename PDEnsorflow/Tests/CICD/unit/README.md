@@ -306,7 +306,11 @@ refused (a third flow, 1.3e-2 away), and so are a given pressure on a slip wall 
 two of different values that meet at an open point (0.5 of the speed at a corner; at the
 set-up, where the later one is dropped so that the next set-up runs, or when given in a run;
 two that meet at a wall point only are accepted), also when given before the mesh; with mu = 0
-and graddiv > 0 the given pressures have the part of the rotational term (1.7e-2 before); wall facets in a selection change nothing (2.4e-2); an initial condition takes
+and graddiv > 0 the given pressures have the part of the rotational term (1.7e-2 before); the
+points of a given pressure are those of its open facets (a selection with wall facets took the
+corner of another pressure: refused, or 0.60 of the speed); a set-up that fails keeps the
+equations of the last step (reaction() 1.8% away); mu = 0 and graddiv = 0 with an open boundary
+warn; wall facets in a selection change nothing (2.4e-2); an initial condition takes
 the place of a state of the wrong size, and one that fails keeps the state given with `set_U`
 (as `set_U` gives it to a ready solver) or, without one, the state of its set-up.
 A channel driven by given pressures, static and total, with the symmetric stress reaches
