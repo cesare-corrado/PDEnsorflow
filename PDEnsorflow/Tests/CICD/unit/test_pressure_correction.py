@@ -615,6 +615,12 @@ def test_given_pressures_on_the_same_facets_or_on_walls():
     corner.impose_pressure(lambda x: x[:, 1] < 1.0e-9, 0.3, False)
     with pytest.raises(ValueError, match='meet at a point'):
         corner.finalize_for_run()
+    # the later one was dropped: the next set-up runs (it raised again and again)
+    corner.finalize_for_run()
+    # in a run, refused when given, and the run goes on
+    with pytest.raises(ValueError, match='meet at a point'):
+        corner.impose_pressure(lambda x: x[:, 1] > 1.0 - 1.0e-9, 0.3, False)
+    assert corner.step()
     wall   = PressureCorrectionSolver({'mu': 0.5, 'dt': 0.5})
     wall.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
     wall.impose(_walls)
@@ -640,3 +646,26 @@ def test_given_pressures_on_the_same_facets_or_on_walls():
         flows.append(solver.velocity())
     print('wall facets in the selection change the velocity by', np.abs(flows[0] - flows[1]).max())
     np.testing.assert_allclose(flows[1], flows[0], rtol=0.0, atol=1.0e-12)
+
+
+def test_given_pressures_without_viscosity_with_grad_div():
+    """With mu = 0 and graddiv > 0 the points of a given pressure took P without the part of
+    the rotational term: the flow of a nozzle stayed 1.7e-2 of the speed away from that of
+    NavierStokesSolver, whatever the sweeps."""
+    mesh   = box_mesh((8, 4), (2.0, 1.0), transform=lambda x: np.stack([x[:, 0], x[:, 1] * (1.0 - 0.15 * x[:, 0])], axis=1))
+    flows  = []
+    for kind in (NavierStokesSolver, PressureCorrectionSolver):
+        config = {'mu': 0.0, 'graddiv': 1.0, 'dt': 0.02, 'linear_toll': 1.0e-11}
+        config.update({'preconditioner': 'direct', 'toll': 1.0e-12} if kind is NavierStokesSolver else {'sweeps': 10, 'poisson_toll': 1.0e-12})
+        solver = kind(config)
+        solver.set_mesh(mesh)
+        solver.impose(lambda x: x[:, 1] < 1.0e-9, 0.0, 1)
+        solver.add_slip_wall(lambda x: x[:, 1] > 1.0 - 0.15 * x[:, 0] - 1.0e-6, 30.0)
+        solver.impose_pressure(_left, 1.0, False)
+        solver.impose_pressure(lambda x: x[:, 0] > 2.0 - 1.0e-9, 0.0, False)
+        for _ in range(3):
+            assert solver.step()
+        flows.append(solver.velocity())
+    gap = np.abs(flows[1] - flows[0]).max() / np.abs(flows[0]).max()
+    print('gap to NavierStokesSolver', gap)
+    assert gap < 1.0e-7
