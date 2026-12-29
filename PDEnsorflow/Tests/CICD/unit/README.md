@@ -329,7 +329,9 @@ condition dropped it, and a state given to a solver that is not ready starts at 
 (4e-4 away); a set-up that drops a total pressure drops its coupling too (4.6% of the speed);
 the error of a failed initial condition is not hidden by the given state that comes back; a
 derived class with no `__init__` reads `mesh_file_name`; `device_arrays` (off by default)
-keeps the element arrays on the device with the same results; a pressure refused at the set-up
+keeps the element arrays on the device with the same results; a cavity whose set-up failed
+refuses a volume (it had the caps of the old mesh); with the linear predictor the Newton target
+of a step under a ramp of the load is that of the step without it (12% away); a pressure refused at the set-up
 (on the facets of another, or of a slip wall) is dropped, and so is a selection that takes no
 facet of a new mesh (they made every set-up fail); a derived class with its own `__init__`
 reads `mesh_file_name` at the set-up; with nothing to solve, a sweep has 0 velocity iterations; reaction() has the

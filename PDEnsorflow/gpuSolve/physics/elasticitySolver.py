@@ -638,6 +638,22 @@ class ElasticitySolver(NonlinearPhysics):
             support.set_rate(rate)
         self._Assembler.set_old_states(known)
 
+    def _first_target(self, load: float) -> float:
+        """ the load factor of the first try of _find(load) """
+        step   = float(np.copysign(min(abs(self._load_step), abs(load - self._load)), load - self._load))
+        target = self._load + step
+        if abs(load - target) < 1.0e-9 * max(abs(load), 1.0) or (load - target) * step < 0.0:
+            target = load
+        return(target)
+
+    def _residual_under(self, load: float) -> float:
+        """ the norm of the residual at the last solution under the load factor load """
+        self._set_load(load)
+        try:
+            return(float(tf.norm(self._Assembler.residual(self._U))))
+        finally:
+            self._set_load(self._load)
+
     def _find(self, load: float, time: float = None) -> bool:
         """ the solution under load times the loads, reached in steps of the load """
         solver = self._NonlinearSolver
@@ -1074,8 +1090,11 @@ class ElasticitySolver(NonlinearPhysics):
                 # prediction that target would be tighter, and the better start would
                 # buy accuracy instead of iterations. The target stays the one from the
                 # last solution, as without the prediction (and in the reference
-                # simulator). The rates of the step are set: this is that residual.
-                self._NonlinearSolver.set_reference_residual(float(tf.norm(self._Assembler.residual(self._U))))
+                # simulator). The rates of the step are set: this is that residual, under
+                # the load of the first try (at the old one a ramp of the load had a tighter
+                # target). New imposed displacements are left out: the start without the
+                # prediction also has a linear correction for them, one more solve
+                self._NonlinearSolver.set_reference_residual(self._residual_under(self._first_target(load)))
                 if pressures is not None:
                     # the pressures of the beginning are kept by begin_step already
                     self._unpredicted = self._Border.values()

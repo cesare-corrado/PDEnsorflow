@@ -115,6 +115,9 @@ class CavityVolume:
             self._orientation = float(np.sign(signed))
             self.set_pressure(self._pressure)
         except Exception as err:
+            # half set up (the lining of the new mesh, the caps of the old one) it gave a
+            # volume of a surface that the caps do not close: none now, until a set-up
+            self._lining, self._cap, self._means, self._openings = None, None, None, 0
             print(f"Unexpected {err=}, {type(err)=}")
             raise
 
@@ -172,8 +175,8 @@ class CavityVolume:
         if np.any(degree > 2):
             # two openings that share a vertex were one, with one cap whose apex is the mean
             # of both rings: the cones crossed the cavity (a volume 2.2% away, with no word)
-            raise ValueError('CavityVolume: {} vertices are on the border of two openings; the rings of the '
-                             'openings must not touch'.format(int(np.sum(degree > 2))))
+            raise ValueError('CavityVolume: {} vertices are on the border of two openings, or where the ring '
+                             'of one opening passes twice; the rings must not touch'.format(int(np.sum(degree > 2))))
         graph  = sp.coo_matrix((np.ones(open_.shape[0]), (open_[:, 0], open_[:, 1])), shape=(n, n))
         _, label = connected_components(graph, directed=False)
         loops, label = np.unique(label[ring], return_inverse=True)
@@ -308,13 +311,20 @@ class CavityVolume:
         """ openings() returns the number of openings closed by a cap """
         return(self._openings)
 
+    def _require_setup(self):
+        """ refuses a cavity that is not set up (none yet, or the last set-up failed) """
+        if self._lining is None:
+            raise RuntimeError('CavityVolume: not set up (the last set-up failed, or none was made)')
+
     def volume(self, displacement: np.ndarray) -> float:
         """ volume(displacement) returns the volume for the displacement of the nodes of the
             space, shape (nnodes,dim) """
+        self._require_setup()
         return(self._orientation * self._signed_volume(displacement))
 
     def gradient(self, displacement: np.ndarray) -> np.ndarray:
         """ gradient(displacement) returns dV/du at the nodes of the space, shape (nnodes,dim) """
+        self._require_setup()
         return(self.lining_gradient(displacement) + self.cap_gradient(displacement))
 
     def lining_gradient(self, displacement: np.ndarray) -> np.ndarray:
