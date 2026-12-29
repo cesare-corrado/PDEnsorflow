@@ -64,7 +64,12 @@ class NonlinearPhysics(metaclass=ABCMeta):
         self._boundary_forms : list   = []
         self._imposed : list          = []
         self._ready_for_run : bool    = False
-        if self._mesh_file_name is not None:
+
+    def _load_given_mesh(self):
+        """ reads the mesh of mesh_file_name, at the end of the __init__ of a derived class:
+            set_mesh of a derived class needs its attributes (read here, the __init__ of
+            ElasticitySolver failed, and the rest of it gave back the defaults) """
+        if self._mesh_file_name is not None and self._Domain is None:
             self.loadMesh(self._mesh_file_name)
 
     def _configure(self, config: dict):

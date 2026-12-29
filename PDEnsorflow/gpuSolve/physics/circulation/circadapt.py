@@ -193,10 +193,13 @@ class CircAdapt(AbstractCirculation):
         """ set_cavity_volumes(volumes) gives the volumes of the cavities of the solid (its
             units) to the chambers that they are """
         self._y[self._index] = np.asarray(volumes, dtype=np.float64) * self._units[1]
+        # a finish_step at the pressures of the last flow took its state, of the old volumes
+        self._last = None
 
     def set_time(self, time: float):
         """ set_time(time) sets the time of the model (units of the solid): the phase of the
-            beat of its chambers """
+            beat of its chambers. Joined to a solid (set_circulation) the time is that of
+            the solid, given at every step (begin_step) """
         self._time = time * self._units[2]
 
     def _tubes(self, V: np.ndarray) -> tuple:

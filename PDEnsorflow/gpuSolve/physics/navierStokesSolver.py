@@ -91,6 +91,7 @@ class NavierStokesSolver(NonlinearPhysics):
         if self._time_order not in (1, 2):
             # 3 raised a KeyError at the second step, after a first one had succeeded
             raise ValueError('NavierStokesSolver: time_order {}, expected 1 or 2'.format(self._time_order))
+        self._load_given_mesh()
 
     def set_mesh(self, mesh: Triangulation):
         """ set_mesh(mesh) assigns the mesh; the flow starts again at rest, at the time it
