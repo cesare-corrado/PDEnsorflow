@@ -44,9 +44,10 @@ class PressureCorrectionSolver(NavierStokesSolver):
     error of splitting vanishes. Not with rotational False and an open boundary: phi = 0
     there keeps p at its first value at those points (a channel with an open end: 3.6e-2
     of a speed of 0.13 from the monolithic flow, the pressure of the end 0 instead of
-    -0.2 to 0.94). Nor with given pressures and no viscosity and no grad-div term
-    (mu = 0, graddiv = 0): the points of a given pressure hold p = P and nothing there
-    holds the continuity (1.5e-1 from the monolithic flow in a nozzle).
+    -0.2 to 0.94). Nor with an open boundary and no viscosity and no grad-div term
+    (mu = 0, graddiv = 0): phi = 0 keeps p at the open points, given or not, and nothing
+    there holds the continuity (1.5e-1 from the monolithic flow in a nozzle with given
+    pressures, 6.4e-2 with an open outlet).
 
     The velocity that is kept satisfies the imposed values, and its divergence is
     small but not zero. The convecting velocity must not be that one: extrapolated, its
@@ -145,9 +146,8 @@ class PressureCorrectionSolver(NavierStokesSolver):
         if self._ready_for_run:
             # the open points of the present set-up, which a new pressure does not change:
             # refused here, not at the set-up (it stayed, and every later set-up failed)
-            pressure = self._spaces[1]
             pressures = self._pressures + [(select, value, total)]
-            nodes    = [np.intersect1d(pressure.boundary_nodes(other), self._open_nodes) for other, _, _ in pressures]
+            nodes    = [self._points_of(other) for other, _, _ in pressures]
             if self._meeting(pressures, nodes) is not None:
                 raise ValueError('PressureCorrectionSolver: two given pressures of different values meet at a '
                                  'point; leave an open facet between them, or use NavierStokesSolver')
@@ -186,6 +186,17 @@ class PressureCorrectionSolver(NavierStokesSolver):
                 if np.any(mask & given[j]):
                     raise ValueError('PressureCorrectionSolver: the selection shares facets with a given pressure; '
                                      'give one pressure there (a function of the time for one that changes)')
+
+    def _points_of(self, select) -> np.ndarray:
+        """ the pressure points of a given pressure: the vertices of the facets that it
+            takes and that are open. The open points of all its facets took the corner of
+            the open facet of another pressure next to a wall facet of this one: two
+            pressures that do not meet were refused, and the corner took the value of the
+            other (0.60 of the speed) """
+        facets = self._open_facets
+        centre = np.mean(self._spaces[0].coordinates()[facets], axis=1)
+        taken  = np.ones(facets.shape[0], dtype=bool) if select is None else np.asarray(select(centre), dtype=bool)
+        return(np.intersect1d(np.unique(facets[taken]), self._spaces[1].boundary_nodes(select)))
 
     @staticmethod
     def _meeting(pressures: list, nodes: list) -> int:
@@ -234,8 +245,7 @@ class PressureCorrectionSolver(NavierStokesSolver):
             # the points of open facets only: those of a wall, with the velocity imposed, are
             # free rows of the Poisson problem, and the given value there was a source
             # (2.4e-2 of the speed); NavierStokesSolver does nothing there
-            self._pressure_nodes = [np.intersect1d(pressure.boundary_nodes(select), self._open_nodes)
-                                    for select, _, _ in self._pressures]
+            self._pressure_nodes = [self._points_of(select) for select, _, _ in self._pressures]
             self._check_meeting()
             for select, _, total in self._pressures:
                 if total:
@@ -260,9 +270,10 @@ class PressureCorrectionSolver(NavierStokesSolver):
                 print('WARNING: PressureCorrectionSolver with rotational False and an open boundary: the '
                       'pressure there keeps its first value (where it is given, without the viscous part '
                       'of the normal stress), and the flow is not the one of NavierStokesSolver')
-            if self._rotational_coefficient() == 0.0 and len(self._pressures) > 0:
-                print('WARNING: PressureCorrectionSolver with mu = 0, graddiv = 0 and a given pressure: its '
-                      'points hold the pressure and not the continuity, and the flow is not the one of '
+            if self._rotational_coefficient() == 0.0 and self._open_nodes.shape[0] > 0:
+                # also an open boundary with no given pressure: 6.4e-2 with no word
+                print('WARNING: PressureCorrectionSolver with mu = 0, graddiv = 0 and an open boundary: its '
+                      'points keep their pressure and not the continuity, and the flow is not the one of '
                       'NavierStokesSolver (a grad-div term, graddiv > 0, gives it)')
         except Exception as err:
             print(f"Unexpected {err=}, {type(err)=}")

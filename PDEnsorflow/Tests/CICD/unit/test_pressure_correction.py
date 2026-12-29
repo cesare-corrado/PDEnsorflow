@@ -669,3 +669,49 @@ def test_given_pressures_without_viscosity_with_grad_div():
     gap = np.abs(flows[1] - flows[0]).max() / np.abs(flows[0]).max()
     print('gap to NavierStokesSolver', gap)
     assert gap < 1.0e-7
+
+
+def test_a_pressure_that_takes_wall_facets_and_a_set_up_that_fails(capsys):
+    """A given pressure whose selection takes wall facets took the corner of the open facet
+    of another pressure: the two were refused (and, let through, the corner took the wrong
+    value: 0.60 of the speed). A set-up that failed left a form at time 0 (reaction() 1.8%
+    away). With mu = 0 and graddiv = 0 an open boundary with no given pressure had no warning
+    (6.4e-2 from NavierStokesSolver)."""
+    right = lambda x: x[:, 0] > 2.0 - 1.0e-9
+    flows = []
+    for select in (_left, lambda x: _left(x) | (x[:, 1] < 1.0e-9)):
+        solver = PressureCorrectionSolver({'mu': 0.5, 'dt': 0.05, 'linear_toll': 1.0e-11, 'sweeps': 10, 'poisson_toll': 1.0e-12})
+        solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+        solver.impose(_walls)
+        solver.impose_pressure(select, 1.0, False)
+        solver.impose_pressure(right, 0.0, False)
+        for _ in range(3):
+            assert solver.step()
+        flows.append(solver.velocity())
+    np.testing.assert_allclose(flows[1], flows[0], rtol=0.0, atol=1.0e-12)
+    for kind in (NavierStokesSolver, PressureCorrectionSolver):
+        solver = kind({'mu': 0.5, 'dt': 0.05})
+        solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+        solver.impose(lambda x: x[:, 1] < 1.0e-9)
+        lid    = lambda x: x[:, 1] > 1.0 - 1.0e-9
+        solver.impose(lid, (1.0, 0.0))
+        solver.impose_pressure(_left, 1.0, False)
+        for _ in range(3):
+            assert solver.step()
+        before = solver.reaction(lid)
+        if kind is PressureCorrectionSolver:
+            solver.impose_pressure(lambda x: (x[:, 0] > 2.0 - 1.0e-9) & (x[:, 1] > 0.4), 0.0, False)
+            solver.impose_pressure(lambda x: (x[:, 0] > 2.0 - 1.0e-9) & (x[:, 1] < 0.4), 0.2, False)
+        else:
+            solver.impose(lambda x: x[:, 1] < 1.0e-9)
+            solver._preconditioner = 'unknown'
+        with pytest.raises(ValueError):
+            solver.finalize_for_run()
+        np.testing.assert_allclose(solver.reaction(lid), before, rtol=0.0, atol=1.0e-12)
+    capsys.readouterr()
+    euler = PressureCorrectionSolver({'mu': 0.0, 'dt': 0.05})
+    euler.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+    euler.impose(_walls)
+    euler.impose(_left, _parabola)
+    euler.finalize_for_run()
+    assert 'mu = 0, graddiv = 0 and an open boundary' in capsys.readouterr().out
