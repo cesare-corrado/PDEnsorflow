@@ -117,6 +117,11 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
                 # -1 took the last component of the node before, 2.5 the component 2, and
                 # [0, 0] gave component 0 the second value
                 raise ValueError('{}: components {}; give their indices, once each'.format(type(self).__name__, components))
+            ncomp = self._field_ncomp()
+            if ncomp is not None and np.any(chosen >= ncomp):
+                # refused here while the mesh is known: dropped at the set-up, the valid
+                # components of the condition went with it
+                raise ValueError('{}: components {} for a field of {}'.format(type(self).__name__, components, ncomp))
         if select is not None and not callable(select):
             nodes = np.atleast_1d(np.asarray(select))
             if nodes.size > 0 and (not np.issubdtype(nodes.dtype, np.integer) or np.any(nodes < 0)):
@@ -127,6 +132,10 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
 
     def finalize_for_run(self):
         """ finalize_for_run() builds the spaces, the assembler and the solvers """
+        # not ready until it ends: a second set-up that failed (an interruption in a
+        # boundary form) left the new form with the old solver and its assembler, marked
+        # ready (a tip 21% away, with no word)
+        self._ready_for_run = False
         try:
             # read when the object was built (LoadsMeshAfterInit); here for a mesh_file_name
             # given after it
@@ -180,7 +189,7 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
             if self._U is None or self._U.shape[0] != self._Assembler.size():
                 self._U = tf.zeros((self._Assembler.size(), 1), dtype=self._Assembler.dtype())
             self._ready_for_run = True
-        except Exception as err:
+        except BaseException as err:
             print(f"Unexpected {err=}, {type(err)=}")
             raise
 
@@ -197,6 +206,12 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
     def _complete_conditions(self, fixed: np.ndarray) -> np.ndarray:
         """ hook: the imposed unknowns, with those that the derived class adds """
         return(fixed)
+
+    def _field_ncomp(self) -> int:
+        """ the components of field 0 on the present mesh, None when not known yet """
+        if self._Domain is not None and self._spaces is not None and self._spaces[0].Domain() is self._Domain:
+            return(self._spaces[0].ncomp())
+        return(None)
 
     def _present_time(self) -> float:
         """ hook: the time of the solver, at which a condition is checked at the set-up """

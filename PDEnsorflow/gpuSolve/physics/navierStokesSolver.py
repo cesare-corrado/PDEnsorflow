@@ -199,6 +199,12 @@ class NavierStokesSolver(NonlinearPhysics):
         if self._facets_of_mesh().facet_nodes(select).shape[0] == 0:
             raise ValueError('NavierStokesSolver: the selection takes no boundary facet')
 
+    def _field_ncomp(self) -> int:
+        """ the components of the velocity: the dimension of the present mesh """
+        if self._Domain is None:
+            return(None)
+        return(self._facets_of_mesh().space_dim())
+
     def _drop_empty_selections(self):
         """ drops the selections, given before the mesh or for the old one, that take no
             boundary facet of the new mesh, then says so: kept, they made every set-up
