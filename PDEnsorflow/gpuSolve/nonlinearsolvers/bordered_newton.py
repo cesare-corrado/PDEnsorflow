@@ -34,6 +34,8 @@ class BorderedNewton(Newton):
 
     def __init__(self, problem, linear_solver, config: dict = None):
         super().__init__(problem, linear_solver, config)
+        # absolute; a problem in float32 needs a larger one (its border residuals stay at
+        # the round-off of the sums, 1e-7, and never meet 1e-9)
         self._toll_border : float = 1.0e-9
         # start the solves of the columns Y = J^-1 B from the columns of the last
         # iteration (of this solve or of the last one). J and B change little from one
@@ -87,12 +89,12 @@ class BorderedNewton(Newton):
             self._nprecond          = 0
             self._nlinear_failed    = 0
             U                       = tf.convert_to_tensor(U0)
-            if hasattr(self._Problem, 'dtype') and U.dtype != self._Problem.dtype():
-                # the residual and the corrections come in the precision of the problem
-                # (a float32 start failed at U + s D)
-                U                   = tf.cast(U, self._Problem.dtype())
             lam                     = np.array(border.values(), dtype=np.float64)
             R                       = self._Problem.residual(U)
+            if U.dtype != R.dtype:
+                # the corrections come in the precision of the residual (a float32 start
+                # failed at U + s D)
+                U                   = tf.cast(U, R.dtype)
             g                       = np.asarray(border.residual(U), dtype=np.float64)
             self._residual_history  = [float(tf.norm(R))]
             self._border_history    = [float(np.abs(g).max())]

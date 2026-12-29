@@ -1307,3 +1307,74 @@ def test_a_device_update_that_fails_and_inputs_of_another_type(monkeypatch):
     free[::3] = 0.0
     J      = double.extra_jacobian(U)
     np.testing.assert_array_equal(tf.sparse.to_dense(J).numpy(), (sp.diags(free) @ part @ sp.diags(free)).toarray())
+
+
+def test_a_boundary_form_or_an_update_that_fails_leaves_nothing_half_done(monkeypatch):
+    """A boundary form that failed at its second group left the first one (half the
+    boundary in the residual, twice some facets when it was added again); an update of
+    the element data that failed at a later group left the earlier ones with the new data.
+    A problem without dtype() took a float32 start in float32."""
+    from tensorflow.python.ops.linalg.sparse.sparse_csr_matrix_ops import CSRSparseMatrix
+    from gpuSolve.matrices.abstractForm import AbstractForm
+
+    class Flux(AbstractForm):
+        def __init__(self):
+            self.k     = 1.0
+            self.calls = 0
+        def element_data(self):
+            self.calls += 1
+            if self.k < 0.0 and self.calls == 2:
+                raise MemoryError('no memory')
+            return({'k': np.full(self.n, self.k)})
+        def residual(self, fields, old, x, data, params):
+            u = fields[0][0]
+            return({0: (u * 0.0 + data['k'][:, None, None], None)})
+        def tangent(self, fields, old, x, data, params):
+            u = fields[0][0]
+            return({(0, 0): (0.0 * tf.ones_like(u)[..., None], None, None, None)})
+    space = FunctionSpace(cube_mesh(2, 4, 0.0), {'order': 1})
+    U     = np.zeros((space.size(), 1))
+    base  = NonlinearAssembler([space], NonlinearDiffusion())
+    zero  = base.residual(U)
+    base.jacobian_values(U)
+    flux  = Flux()
+    flux.n = space.vertices().shape[0]
+    size  = NonlinearAssembler._NonlinearAssembler__batch_size
+    calls = {'n': 0}
+
+    def flaky(self, nq):
+        calls['n'] += 1
+        if calls['n'] == 2:
+            raise MemoryError('no memory')
+        return(size(self, nq))
+    monkeypatch.setattr(NonlinearAssembler, '_NonlinearAssembler__batch_size', flaky)
+    with pytest.raises(MemoryError):
+        base.add_boundary_form(flux)
+    monkeypatch.setattr(NonlinearAssembler, '_NonlinearAssembler__batch_size', size)
+    np.testing.assert_allclose(base.residual(U).numpy(), zero.numpy(), atol=1.0e-14)
+    base.add_boundary_form(flux)
+    np.testing.assert_allclose(float(tf.reduce_sum(base.residual(U) - zero)), 4.0, rtol=1.0e-13)
+    # a later group that fails: none takes the new data
+    flux.k, flux.calls = -1.0, 0
+    with pytest.raises(MemoryError):
+        base.update_element_data()
+    np.testing.assert_allclose(float(tf.reduce_sum(base.residual(U) - zero)), 4.0, rtol=1.0e-13)
+
+    n     = 5
+    index = np.arange(n)
+
+    class Cube:
+        def residual(self, U):
+            return(tf.cast(U, tf.float64)**3 - 1.0)
+        def jacobian_values(self, U):
+            return(tf.reshape(3.0 * tf.cast(U, tf.float64)**2, (-1,)))
+        def pattern(self):
+            return((index, index))
+        def matrix(self, values):
+            return(CSRSparseMatrix(tf.sparse.SparseTensor(np.stack([index, index], 1).astype(np.int64), values, (n, n))))
+        def size(self):
+            return(n)
+    for kind in (Newton, Broyden):
+        solved = kind(Cube(), GMRES()).solve(tf.fill((n, 1), tf.constant(2.0, tf.float32)))
+        assert solved.dtype == tf.float64
+        np.testing.assert_allclose(solved.numpy(), 1.0, rtol=1.0e-6)

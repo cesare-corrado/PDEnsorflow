@@ -180,6 +180,10 @@ class NonlinearAssembler:
     def update_element_data(self):
         """ update_element_data() reads the element data of the forms again: to call when
             they have changed, e.g. an active tension at a new time """
+        # the data of all the groups first: a group that failed left the groups before it
+        # with the new data and those after it with the old (the facets of one form are
+        # in several groups)
+        updates = []
         for g, group in enumerate(self._groups):
             data    = group['arrays']['data']
             new     = self.__element_data(group['form'], group['elements'])
@@ -188,22 +192,27 @@ class NonlinearAssembler:
             # data that the form no longer gives (the interpolation of the tension of a
             # step that was given back) stayed, and was still used
             gone    = [name for name in group['form_keys'] if name not in new]
+            updates.append((g, group, new, changed, gone))
+        for g, group, new, changed, gone in updates:
+            data = group['arrays']['data']
             for name in gone:
                 data.pop(name, None)
             group['form_keys'] = list(new.keys())
             data.update(new)
-            try:
+        try:
+            for g, group, new, changed, gone in updates:
+                data = group['arrays']['data']
                 for part, piece in self._device_batches.get(g, []):
                     for name in gone:
                         part['data'].pop(name, None)
                     for name in changed:
                         part['data'][name] = tf.constant(data[name][piece])
-            except BaseException:
-                # half updated (no memory, an interruption), the copies on the device were
-                # never repaired: the host had the new values, and nothing changed again
-                # (a residual 25% away). The next assembly cuts the group again
-                self._device_batches.pop(g, None)
-                raise
+        except BaseException:
+            # half updated (no memory, an interruption), the copies on the device were
+            # never repaired: the host had the new values, and nothing changed again (a
+            # residual 25% away). The next assembly cuts the groups again
+            self._device_batches = {}
+            raise
 
     def __batch_size(self, nq: int) -> int:
         """ elements per batch, from the memory of the local matrices and of the
@@ -236,6 +245,10 @@ class NonlinearAssembler:
         else:
             points, weights = quadrature({2: 'Edges', 3: 'Trias'}[dim], self._degree)
         onfacet = np.hstack([1.0 - np.sum(points, axis=1, keepdims=True), points])
+        # the groups of all the facets first: one that failed left the groups before it,
+        # with no slots in the pattern (a residual of half the boundary, and twice some
+        # facets when it was added again)
+        groups  = []
         for opposite in np.unique(owner[:, 1]):
             elements = owner[owner[:, 1] == opposite, 0]
             # barycentric coordinates of the points in the element
@@ -245,9 +258,10 @@ class NonlinearAssembler:
             contra   = self._contra[elements]
             grad     = -np.sum(contra, axis=1) if opposite == 0 else contra[:, opposite - 1]
             length   = np.linalg.norm(grad, axis=1, keepdims=True)
-            self._groups.append(self.__new_group(form, elements, bary[:, 1:],
-                                                 dim * self._meas[elements] * length * weights,
-                                                 {'normal': -grad / length}))
+            groups.append(self.__new_group(form, elements, bary[:, 1:],
+                                           dim * self._meas[elements] * length * weights,
+                                           {'normal': -grad / length}))
+        self._groups.extend(groups)
         # the pattern may gain a block
         self._pattern = None
 
