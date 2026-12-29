@@ -348,6 +348,10 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
             self._nprecond          = 0
             self._nlinear_failed    = 0
             U                       = tf.convert_to_tensor(U0)
+            if hasattr(self._Problem, 'dtype') and U.dtype != self._Problem.dtype():
+                # the residual and the corrections come in the precision of the problem
+                # (a float32 start failed at U + s D)
+                U                   = tf.cast(U, self._Problem.dtype())
             R                       = self._Problem.residual(U)
             self._residual_history  = [float(tf.norm(R))]
             target                  = max(self._toll, self._toll_rel * self._relative_base())
