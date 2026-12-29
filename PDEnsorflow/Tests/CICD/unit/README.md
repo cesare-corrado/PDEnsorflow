@@ -321,7 +321,10 @@ corner of another pressure: refused, or 0.60 of the speed); a set-up that fails 
 equations of the last step (reaction() 1.8% away), also without a pressure that it dropped
 (2.8%) and, for a state given with `set_U`, at the present time (11.5%), also when an initial
 condition dropped it, and a state given to a solver that is not ready starts at rest at once
-(4e-4 away); reaction() has the
+(4e-4 away); a set-up that drops a total pressure drops its coupling too (4.6% of the speed);
+the error of a failed initial condition is not hidden by the given state that comes back; a
+derived class with no `__init__` reads `mesh_file_name`; `device_arrays` (off by default)
+keeps the element arrays on the device with the same results; reaction() has the
 force of a slip wall (a fluid at rest on a slip floor: 0 where its weight is 1); mu = 0 and
 graddiv = 0 with an open boundary warn; wall facets in a selection change nothing (2.4e-2); an initial condition takes
 the place of a state of the wrong size, and one that fails keeps the state given with `set_U`
