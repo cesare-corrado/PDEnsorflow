@@ -345,7 +345,8 @@ wrong way with as many nodes as components is refused;
 one value per component on as many nodes as components goes to the components; the fluid
 solvers drop the old nodes after set_Pts;
 Newton gives back the tolerances of the linear solver; a function of a table of its own nodes is
-accepted; with the linear predictor the Newton target
+accepted; one value per node from such a table is refused; the same border given
+again keeps its warm columns; with the linear predictor the Newton target
 of a step under a ramp of the load is that of the step without it (12% away); a pressure refused at the set-up
 (on the facets of another, or of a slip wall) is dropped, and so is a selection that takes no
 facet of a new mesh (they made every set-up fail); a derived class with its own `__init__`

@@ -1401,3 +1401,18 @@ def test_the_tolerances_of_the_linear_solver_are_given_back():
     solver.solve(tf.zeros((n, 1), tf.float64))
     assert solver.converged()
     assert (linear.toll(), linear.toll_rel()) == (1.0e-5, 0.0)
+
+
+def test_the_same_border_given_again_keeps_its_warm_columns():
+    """ElasticitySolver gives its border at each step and None after it: the warm columns
+    were dropped at every step (the first column of a step 17 GMRES iterations, not 10)."""
+    from gpuSolve.nonlinearsolvers import BorderedNewton
+    solver = BorderedNewton(None, GMRES({}), {'warm_columns': True})
+    border, other = object(), object()
+    solver.set_border(border)
+    solver._columns = tf.ones((3, 1), tf.float64)
+    solver.set_border(None)
+    solver.set_border(border)
+    assert solver._columns is not None
+    solver.set_border(other)
+    assert solver._columns is None

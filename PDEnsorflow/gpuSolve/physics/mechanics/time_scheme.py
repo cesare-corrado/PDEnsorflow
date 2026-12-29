@@ -38,7 +38,11 @@ class TimeScheme:
     the stress of their energy-momentum method): a spinning and stretching square of
     neo-Hookean material, which should keep its energy, changed it by 5.7e-3 at dt 0.05
     and 9.6e-4 at dt 0.025, to second order.
-    Both are of second order. rho_inf is the factor by which a step multiplies the fastest
+    Both are of second order with a constant dt. With a dt that changes, the displacement
+    of Bossak and of the generalized-alpha method with rho_inf < 1 falls toward first
+    order (the acceleration kept is that of a time shifted by (am - af) dt_old; steps of
+    dt and dt/2 in turn: orders 1.6 to 1.25 for Bossak 0.5); the mid-point rule
+    (rho_inf = 1) stays of second order. rho_inf is the factor by which a step multiplies the fastest
     vibrations: 1 keeps them, 0 removes them.
     The first step after a rest uses the backward Euler method (af = am = 0), since the
     acceleration at the beginning is not known; the method is still of second order. The

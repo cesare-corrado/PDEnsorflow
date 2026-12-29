@@ -370,3 +370,13 @@ def test_a_table_of_its_own_nodes():
     table  = np.array([[1.0, 2.0], [3.0, 4.0]])
     np.testing.assert_array_equal(solver._condition_values(lambda x, t: table[np.arange(x.shape[0])],
                                                            np.array([[0.0, 1.0], [1.0, 1.0]]), 0.0, 2), table)
+
+
+def test_one_value_per_node_of_a_table_of_its_own_nodes_is_refused():
+    """With as many nodes as components, a function of a table of its own nodes giving
+    one value per node was read as one value per component."""
+    solver = NavierStokesSolver({'mu': 0.5, 'dt': 0.05})
+    solver.set_mesh(box_mesh((3, 3)))
+    table  = np.array([1.0, 2.0])
+    with pytest.raises(ValueError, match='a condition of shape'):
+        solver._condition_values(lambda x, t: table[np.arange(x.shape[0])], np.array([[0.0, 1.0], [1.0, 1.0]]), 0.0, 2)
