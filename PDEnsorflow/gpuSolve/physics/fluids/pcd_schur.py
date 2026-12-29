@@ -69,9 +69,11 @@ class PCDSchur(AbstractPrecond):
 
     def set_fixed(self, fixed: np.ndarray):
         """ set_fixed(fixed): the pressure unknowns with an imposed value """
+        # a mask, floats or -1 fixed other unknowns with no word
+        fixed       = NonlinearAssembler.indices(fixed, self._npre, 'PCDSchur')
         mask        = np.zeros((self._npre, 1))
         mask[fixed] = 1.0
-        self._fixed = tf.constant(mask, dtype=tf.float64) if len(fixed) > 0 else None
+        self._fixed = tf.constant(mask, dtype=tf.float64) if fixed.shape[0] > 0 else None
 
     def set_state(self, U: tf.Tensor):
         """ set_state(U): velocity (first) and pressure at which the matrix is assembled """
