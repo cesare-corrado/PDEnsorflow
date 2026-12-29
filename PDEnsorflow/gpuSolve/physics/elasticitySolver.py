@@ -139,7 +139,8 @@ class ElasticitySolver(NonlinearPhysics):
         # the state of the equations at the end of the last step, for reaction(): the
         # unknowns they were solved for (w of the generalized-alpha method), the damping of
         # the step, the load factor there, the unknowns the step left, the load factors
-        # of the cavities, the given pressures that acted (form, value) and af (see reaction)
+        # of the cavities, the given pressures that acted (form, value) and af (see reaction);
+        # after a solve, its equilibrium with af None
         self._solved : tuple              = None
         # the forces (load times pressure) of the given pressures at the end of the last
         # step or solve, or at the first set-up: with the generalized-alpha method w takes
@@ -296,13 +297,17 @@ class ElasticitySolver(NonlinearPhysics):
         # in both), which their new rest takes away
         with_springs = self._Assembler.reactions(self._U)
         stiffness    = [support.normal_stiffness() for _, support, _ in self._resettable]
-        for _, support, _ in self._resettable:
-            support.set_normal_stiffness(0.0)
-        without      = self._Assembler.reactions(self._U)
-        for (_, support, _), k in zip(self._resettable, stiffness):
-            support.set_normal_stiffness(k)
-        self._rest_force = with_springs - without
-        self._rest_u     = u
+        try:
+            for _, support, _ in self._resettable:
+                support.set_normal_stiffness(0.0)
+            without  = self._Assembler.reactions(self._U)
+        finally:
+            # an error left the springs with no normal stiffness
+            for (_, support, _), k in zip(self._resettable, stiffness):
+                support.set_normal_stiffness(k)
+        # the new values first, given together at the end: an error in between left the
+        # rest of the springs moved without their pressure
+        new_values   = []
         for (select, support, pressure), k in zip(self._resettable, stiffness):
             facets = space.boundary_facets()
             owner  = space.facet_owner()
@@ -322,7 +327,11 @@ class ElasticitySolver(NonlinearPhysics):
             np.add.at(count, owner[:, 0], 1.0)
             values   = pressure.values().copy()
             values[count > 0] += total[count > 0] / count[count > 0]
+            new_values.append((pressure, values))
+        for pressure, values in new_values:
             pressure.set_values(values)
+        self._rest_force = with_springs - without
+        self._rest_u     = u
         self._Assembler.update_element_data()
 
     def support_pressures(self) -> list:
@@ -511,8 +520,10 @@ class ElasticitySolver(NonlinearPhysics):
         return(forms)
 
     def _pressure_forces(self) -> list:
-        """ (form, load times pressure) of the given pressures now """
-        return([(form, self._load * form.pressure()) for form in self._pressure_forms()])
+        """ (form, load times pressure) of the given pressures now, and of every cavity:
+            one that becomes given (no circulation) starts from the pressure it had """
+        forms = [pressure for _, pressure in self._pressures] + list(self._cavities)
+        return([(form, self._load * form.pressure()) for form in forms])
 
     def _between_pressures(self, af: float, old: float, new: float) -> list:
         """ (form, pressure) that gives the force of w to the given pressures, with the
@@ -520,13 +531,14 @@ class ElasticitySolver(NonlinearPhysics):
             the force of the beginning of the step (generalized-alpha: Chung and Hulbert,
             J. Appl. Mech. 60 (1993) 371). The value of the end of the step at w made the
             method first order with a pressure that changes (10 times the error at dt 0.05).
-            An unchanged force keeps its pressure """
+            An unchanged force keeps its pressure; a pressure added since has no force at
+            the beginning (it acted at w with its value of the end: 1.17e-2 away) """
         load    = (1.0 - af) * new + af * old
         start   = [] if self._pressure_start is None else self._pressure_start
         between = []
         for form in self._pressure_forms():
             p     = form.pressure()
-            force = next((value for other, value in start if other is form), None)
+            force = next((value for other, value in start if other is form), None if self._pressure_start is None else 0.0)
             if force is None or force == old * p or load == 0.0:
                 between.append((form, p))
             else:
@@ -567,12 +579,24 @@ class ElasticitySolver(NonlinearPhysics):
             found = self._solve(load)
         except BaseException:
             self._give_back(before)
+            self._keep_solve(False, before[0])
             raise
         if not found:
             self._give_back(before)
-        else:
-            self._pressure_start = self._pressure_forces()
+        self._keep_solve(found, before[0])
         return(found)
+
+    def _keep_solve(self, found: bool, U: tf.Tensor):
+        """ the equations of the equilibrium a solve reached, also when it stopped after
+            some load steps (the solid moved): the start of the pressures of the next step
+            (stale, a tip 8% away at rho_inf = 1) and, for reaction(), its given pressures
+            and tension (set_pressure after a solve moved the reaction by 1.0e-2) """
+        if not found and self._U is U:
+            return
+        self._pressure_start = self._pressure_forces()
+        self._solved         = (self._U, self._damping, self._load, self._U, [cavity.load() for cavity in self._cavities],
+                                [(form, form.pressure()) for form in self._pressure_forms()], None)
+        self._solved_tension = None if self._Active is None else (self._Active.Tension().state(), None, 0.0)
 
     def _give_back(self, before: tuple):
         """ the state of before a solve that did not move the solid """
@@ -950,7 +974,10 @@ class ElasticitySolver(NonlinearPhysics):
             # nothing solved in time since the last solve: the equations of now
             return(self._Assembler.reactions(self._U))
         w, damping, load, end, cavity_loads, acting, af = self._solved
-        if not solved and af != 0.0:
+        # a solve has no step: no w of its own, and the cavity pressures of w in the
+        # border are those of the last step
+        stepped = af is not None
+        if not solved and stepped and af != 0.0:
             # a state given after a step of the generalized-alpha method: its w, the
             # pressure being that of w
             first = self._spaces[0].size()
@@ -961,7 +988,7 @@ class ElasticitySolver(NonlinearPhysics):
         # stayed, and the next solve gave a tip of -0.26 where it is -0.88)
         kept    = self._damping
         cavity  = None
-        if self._Border is not None and self._Border.last_w() is not None:
+        if stepped and self._Border is not None and self._Border.last_w() is not None:
             cavity = self._Border.values()
         tension = None
         if self._solved_tension is not None:
