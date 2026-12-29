@@ -357,7 +357,13 @@ class NonlinearAssembler:
             assembler: their residual is 0 and their row and column those of the
             identity, so that a Newton correction leaves them unchanged and a
             symmetric matrix stays symmetric. """
-        self._fixed     = np.unique(np.asarray(dofs, dtype=np.int64))
+        fixed           = np.unique(np.asarray(dofs, dtype=np.int64))
+        if fixed.shape[0] > 0 and (fixed[0] < 0 or fixed[-1] >= self.size()):
+            # a negative one fixed the last unknowns with no word, and one too large left
+            # the new set with the mask and the Jacobian of the old one
+            raise ValueError('NonlinearAssembler: fixed unknowns from {} to {} for {} unknowns'.format(
+                fixed[0], fixed[-1], self.size()))
+        self._fixed     = fixed
         mask            = np.ones((self.size(), 1))
         mask[self._fixed] = 0.0
         self._free_mask = tf.constant(mask, dtype=self._dtype)

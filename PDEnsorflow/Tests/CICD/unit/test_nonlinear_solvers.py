@@ -1144,3 +1144,37 @@ def test_what_a_set_up_in_place_or_an_error_leaves():
     assembler.set_jacobian_addition(values[:-1])
     with pytest.raises(ValueError, match='values for'):
         assembler.jacobian_values(np.zeros((space.size(), 1)))
+
+
+def test_entries_that_do_not_fit_leave_nothing_behind():
+    """A block preconditioner given entries of different lengths raised before its parts
+    were set up, and solved with the old matrix, ready. Fixed unknowns out of range: a
+    negative one fixed the last unknown with no word, one too large left the new set with
+    the mask of the old one. A matrix whose conversion raised left the old one to the
+    next solve."""
+    import scipy.sparse as sp
+    from gpuSolve.linearsolvers import BlockPrecond, ConjGrad
+    from gpuSolve.matrices.scalarForm import ScalarForm
+    n, m  = 30, 10
+    A     = sp.diags(np.linspace(2.0, 5.0, n)) + sp.diags([-np.ones(n - 1)], [1])
+    B     = sp.random(n, m, density=0.3, random_state=1)
+    K     = sp.bmat([[A, B], [B.T, -sp.eye(m)]]).tocoo()
+    block = BlockPrecond(n, LUPrecond(), LUPrecond())
+    block.build_preconditioner(K.row, K.col, K.data, n + m)
+    with pytest.raises(ValueError):
+        block.update_preconditioner(K.row, K.col[:-3], 3.0 * K.data, n + m)
+    assert not block.ready()
+
+    space     = FunctionSpace(cube_mesh(2, 4), {'order': 1})
+    size      = space.size()
+    assembler = NonlinearAssembler([space], ScalarForm(diffusion=1.0))
+    assembler.set_fixed_dofs([0, 1])
+    for wrong in ([2, 3, size + 5], [-1]):
+        with pytest.raises(ValueError, match='fixed unknowns'):
+            assembler.set_fixed_dofs(wrong)
+        np.testing.assert_array_equal(assembler.fixed_dofs(), [0, 1])
+
+    for kind in (ConjGrad, GMRES):
+        solver = kind({})
+        with pytest.raises(RuntimeError, match='no matrix'):
+            solver.solve()

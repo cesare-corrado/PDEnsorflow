@@ -111,6 +111,8 @@ class GMRES:
         # a second matrix belongs to the system it came with: kept, it was added to the
         # next one (a residual of 0.5 against the new matrix). Give it again after this
         self._extra_csr = None
+        # a conversion that raises (no memory) kept the old matrix for the next solve
+        self._A, self._A_csr = None, None
         if isinstance(Amat, tf.sparse.SparseTensor):
             # an unordered COO makes an ill-formed CSR on the GPU
             Amat        = tf.sparse.reorder(Amat)
@@ -344,6 +346,8 @@ class GMRES:
         """
         # a solve that raises is not converged (converged() was that of the last one)
         self._converged = False
+        if self._A_csr is None:
+            raise RuntimeError('GMRES: no matrix; call set_matrix' )
         if self._Precond is not None and not getattr(self._Precond, 'ready', lambda: True)():
             # the graph loop of ConjGrad keeps the tensors of the preconditioner it traced:
             # after a set-up that failed it solved with the old one and converged

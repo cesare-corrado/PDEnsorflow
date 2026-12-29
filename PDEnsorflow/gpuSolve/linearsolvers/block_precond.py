@@ -60,6 +60,9 @@ class BlockPrecond(AbstractPrecond):
 
     def _setup(self, I: np.ndarray, J: np.ndarray, V: np.ndarray, msize: int, method: str):
         self._count_setup()
+        # entries that cannot be split (of different lengths) raised before the parts were
+        # set up: the old preconditioner stayed, ready
+        self._B = None
         I, J, V = np.asarray(I), np.asarray(J), np.asarray(V)
         n       = self._split
         top     = I < n
