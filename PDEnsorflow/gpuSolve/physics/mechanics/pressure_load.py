@@ -31,6 +31,10 @@ class PressureLoad(AbstractForm):
         """ set_pressure(pressure) sets the value of the pressure """
         self._pressure = pressure
 
+    def pressure(self) -> float:
+        """ pressure() returns the value of the pressure """
+        return(self._pressure)
+
     def parameters(self) -> dict:
         return({'pressure': self._load * self._pressure})
 

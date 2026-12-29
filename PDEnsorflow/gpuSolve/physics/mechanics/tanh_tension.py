@@ -162,7 +162,11 @@ class TanhTension(AbstractTension):
         self._time += float(dt)
 
     def state(self) -> tuple:
-        return((self._time,))
+        # with the activation times: a set_activation after a step changed the reaction of
+        # the step (0.68), and a failed step kept it
+        return((self._time, self._activation))
 
     def set_state(self, state: tuple):
         self._time = state[0]
+        if len(state) > 1:
+            self._activation = state[1]

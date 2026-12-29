@@ -232,7 +232,11 @@ and a step that fails or is interrupted (1.0), also after a step and `set_U`, an
 or the same mesh again, given a state before its set-up has no reactions of the old one (0.005);
 a solve that fails or is interrupted keeps the velocity and the reactions of before (0.35 to 0); a state given with `set_U` has no linear prediction (5 Newton
 iterations instead of 4); a step given back leaves no interpolation of the tension in the
-assembler (a tip -0.026487 where it is -0.026312).
+assembler (a tip -0.026487 where it is -0.026312). A pressure given with `set_pressure` at
+each step is the changing load L(t) p0 also with the generalized-alpha method (w took the
+value of the end of the step: first order, 1.05e-3 where it is 1.00e-4); the reaction of a
+step keeps its pressures and its activation times and that of the same state given with
+`set_U` (5.0e-3, 0.68 and 0.20 away), and an interrupted `reaction()` gives back the tension.
 Damping of Rayleigh: the mass damping in the Jacobian, the stiffness of the volume against
 differences, a free flight slowed as the scalar ODE with the same scheme (a translation is
 not damped by the stiffness term), and the relaxation with the time constant
