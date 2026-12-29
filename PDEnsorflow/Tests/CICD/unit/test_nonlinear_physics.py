@@ -307,3 +307,30 @@ def test_default_preconditioner_where_convection_dominates():
         history = solver.NonlinearSolver().linear_history()
         print('linear iterations', history)
         assert max(history) < 80
+
+
+def test_conditions_per_component_in_time_wrong_arguments_and_not_finite():
+    """A function of time giving one value per component was refused (the inflow was
+    dropped). A function of x only (TypeError) or an empty node array stayed and made
+    every set-up fail. A NaN left its unknown at the start of Newton, with no error."""
+    from gpuSolve.physics import PressureCorrectionSolver
+    left  = lambda x: x[:, 0] < 1.0e-9
+    walls = lambda x: np.minimum(x[:, 1], 1.0 - x[:, 1]) < 1.0e-9
+    for kind in (NavierStokesSolver, PressureCorrectionSolver):
+        solver = kind({'mu': 0.5, 'dt': 0.05})
+        solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+        solver.impose(walls)
+        with pytest.raises(ValueError, match='selects no node'):
+            solver.impose(np.zeros(0, dtype=np.int64))
+        solver.impose(left, lambda x: np.stack([x[:, 1], 0.0 * x[:, 1]], axis=1))
+        with pytest.raises(TypeError):
+            solver.step()
+        solver.impose(left, lambda x, t: np.stack([np.where(x[:, 1] > 0.99, np.nan, 1.0), 0.0 * x[:, 1]], axis=1))
+        with pytest.raises(ValueError, match='not finite'):
+            solver.step()
+        solver.impose(left, lambda x, t: (1.0 + t, 0.0))
+        assert solver.step()
+        on = solver.space().coordinates()[:, 0] < 1.0e-9
+        inflow = solver.velocity()[on & ~walls(solver.space().coordinates())]
+        assert inflow.shape[0] > 0
+        np.testing.assert_allclose(inflow, np.tile([1.05, 0.0], (inflow.shape[0], 1)), rtol=0.0, atol=1.0e-12)

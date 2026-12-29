@@ -1279,11 +1279,12 @@ def test_selections_that_take_nothing_and_a_region_out_of_range(capsys):
     solver.set_material(NeoHooke({'mu': 1.0}))
     solver.impose(lambda x: x[:, 0] < 1.0e-9, lambda x, t: np.array([0.0, 0.0, 0.0]))
     assert solver.solve()
-    for empty in (lambda x: x[:, 0] < -5.0, np.zeros(0, dtype=np.int64)):
-        solver.impose(empty)
-        with pytest.raises(ValueError, match='selects no node'):
-            solver.finalize_for_run()
-        assert solver.solve()
+    solver.impose(lambda x: x[:, 0] < -5.0)
+    with pytest.raises(ValueError, match='selects no node'):
+        solver.finalize_for_run()
+    assert solver.solve()
+    with pytest.raises(ValueError, match='selects no node'):
+        solver.impose(np.zeros(0, dtype=np.int64))
     for add in (lambda s: s.add_pressure(lambda x: x[:, 0] < -5.0, 0.01),
                 lambda s: s.add_support(lambda x: x[:, 0] < -5.0, {'stiffness': 1.0}),
                 lambda s: s.add_cavity(lambda x: x[:, 0] < -5.0)):
