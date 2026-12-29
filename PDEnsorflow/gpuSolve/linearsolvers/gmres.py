@@ -344,7 +344,7 @@ class GMRES:
         """
         # a solve that raises is not converged (converged() was that of the last one)
         self._converged = False
-        if self._Precond is not None and not self._Precond.ready():
+        if self._Precond is not None and not getattr(self._Precond, 'ready', lambda: True)():
             # the graph loop of ConjGrad keeps the tensors of the preconditioner it traced:
             # after a set-up that failed it solved with the old one and converged
             raise RuntimeError('GMRES: the preconditioner is not set up (the last set-up failed)')

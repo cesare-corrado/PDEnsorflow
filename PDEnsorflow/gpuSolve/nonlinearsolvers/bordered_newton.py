@@ -74,8 +74,12 @@ class BorderedNewton(Newton):
         if self._Border is None or self._Border.size() == 0:
             self._border_history = []
             return(super().solve(U0))
+        # the values of the start, for an error: the border was at a value of an iteration
+        # that no U goes with (the caller has none, solve raised)
+        start = None
         try:
             border                  = self._Border
+            start                   = np.array(border.values(), dtype=np.float64)
             self._converged         = False
             self._niters            = 0
             self._linear_history    = []
@@ -107,8 +111,11 @@ class BorderedNewton(Newton):
             if self._verbose or not self._converged:
                 self.summary()
             return(U)
-        except Exception as err:
-            print(f"Unexpected {err=}, {type(err)=}")
+        except BaseException as err:
+            if start is not None:
+                self._Border.set_values(start)
+            if isinstance(err, Exception):
+                print(f"Unexpected {err=}, {type(err)=}")
             raise
         finally:
             # used once: a solve that raised before using it left it to the next one

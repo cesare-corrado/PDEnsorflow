@@ -103,7 +103,10 @@ once), sums entries given twice, and a solve that raises is not converged. After
 that failed, CG (also its graph loop, which solved with the old preconditioner) and a block
 preconditioner (applied half updated, 0.225 away) refuse to run; a solve that raised leaves no
 reference residual to the next one (a target of 1e-7 where it is 1.8e-9), nor a bordered line
-search a trial border.
+search a trial border. The graph loop of CG sees a preconditioner built again in place (146
+iterations where 5 are enough), a Jacobi build that fails leaves no inverse, an error in any
+Newton iteration gives the border of the start back, and a Jacobian addition has one value
+per entry (a column broadcast to a square).
 
 `set_reference_residual` makes the next solve stop at `toll_rel` times the given norm, once.
 

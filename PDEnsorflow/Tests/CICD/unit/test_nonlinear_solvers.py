@@ -1055,3 +1055,92 @@ def test_what_a_failure_leaves_to_the_next_solve():
     with pytest.raises(FloatingPointError):
         bordered.solve(tf.zeros((n, 1), tf.float64))
     np.testing.assert_array_equal(border.values(), [0.0])
+
+
+def test_what_a_set_up_in_place_or_an_error_leaves():
+    """The graph loop of CG kept the preconditioner it traced: one built again in place took
+    146 iterations where 5 are enough. A Jacobi build that failed (not on the diagonal)
+    kept the old inverse, ready. An error in a later Newton iteration left the border at
+    the value of an earlier one. A Jacobian addition given as a column broadcast to a
+    square of the entries."""
+    import scipy.sparse as sp
+    from gpuSolve.linearsolvers import ConjGrad
+    from gpuSolve.matrices.scalarForm import ScalarForm
+    from gpuSolve.nonlinearsolvers import BorderedNewton
+    n  = 400
+    A  = (sp.diags(np.linspace(1.0, 1.0e4, n)) + sp.diags([-0.3 * np.ones(n - 1), -0.3 * np.ones(n - 1)], [-1, 1])).tocoo()
+    At = tf.sparse.reorder(tf.sparse.SparseTensor(np.stack([A.row, A.col], 1).astype(np.int64), tf.constant(A.data), A.shape))
+    for graph in (False, True):
+        precond = JacobiPrecond({'dtype': tf.float64})
+        precond.build_preconditioner(np.arange(n), np.arange(n), np.ones(n), n)
+        cg      = ConjGrad({'precond': precond, 'use_graph_loop': graph, 'toll': 0.0, 'toll_rel': 1.0e-10, 'maxiter': 2000, 'check_every': 1})
+        cg.set_matrix(At)
+        cg.set_RHS(tf.ones((n, 1), dtype=tf.float64))
+        cg.set_X0(tf.zeros((n, 1), dtype=tf.float64))
+        cg.solve()
+        assert cg.niters() > 100
+        precond.build_preconditioner(A.row, A.col, A.data, n)
+        cg.set_X0(tf.zeros((n, 1), dtype=tf.float64))
+        cg.solve()
+        assert cg.converged() and cg.niters() < 10, (graph, cg.niters())
+    with pytest.raises(ValueError):
+        precond.build_preconditioner(A.row[:-5], A.col, A.data, n)
+    assert not precond.ready()
+
+    m, b, w = 20, np.ones((20, 1)), np.ones((1, 20)) / 20.0
+    S       = sp.diags([-np.ones(m - 1), 2.5 * np.ones(m), -np.ones(m - 1)], [-1, 0, 1]).tocoo()
+    order   = np.argsort(S.row * m + S.col)
+    rows, cols = S.row[order], S.col[order]
+
+    class Border:
+        def __init__(self):
+            self._lam = np.zeros(1)
+        def size(self):
+            return(1)
+        def values(self):
+            return(self._lam)
+        def set_values(self, lam):
+            self._lam = np.array(lam, dtype=np.float64)
+        def residual(self, U):
+            return(w @ U.numpy()[:, 0] - 0.3)
+        def columns(self, U):
+            return(-b)
+        def rows(self, U):
+            return(w.copy())
+        def diagonal(self, U):
+            return(np.zeros((1, 1)))
+    border = Border()
+
+    class Problem:
+        calls = 0
+        def size(self):
+            return(m)
+        def pattern(self):
+            return(rows, cols)
+        def residual(self, U):
+            self.calls += 1
+            if self.calls >= 3:
+                raise FloatingPointError('mesh inverted')
+            u = U.numpy()[:, 0]
+            return(tf.constant((S @ u + u**3 - b[:, 0] * border.values()[0])[:, None]))
+        def jacobian_values(self, U):
+            J = (S + sp.diags(3.0 * U.numpy()[:, 0]**2)).tocsr()
+            return(tf.constant(np.asarray(J[rows, cols]).ravel()))
+        def matrix(self, values):
+            return(CSRSparseMatrix(tf.sparse.SparseTensor(np.stack([rows, cols], 1).astype(np.int64), values, (m, m))))
+    problem  = Problem()
+    bordered = BorderedNewton(problem, GMRES({'maxiter': 100}), {'toll': 1.0e-10})
+    bordered.set_border(border)
+    with pytest.raises(FloatingPointError):
+        bordered.solve(tf.zeros((m, 1), tf.float64))
+    assert problem.calls == 3
+    np.testing.assert_array_equal(border.values(), [0.0])
+
+    space     = FunctionSpace(cube_mesh(2, 4), {'order': 1})
+    assembler = NonlinearAssembler([space], ScalarForm(diffusion=1.0))
+    values    = assembler.jacobian_values(np.zeros((space.size(), 1)))
+    assembler.set_jacobian_addition(tf.reshape(values, (-1, 1)))
+    np.testing.assert_allclose(assembler.jacobian_values(np.zeros((space.size(), 1))).numpy(), 2.0 * values.numpy(), rtol=1.0e-14)
+    assembler.set_jacobian_addition(values[:-1])
+    with pytest.raises(ValueError, match='values for'):
+        assembler.jacobian_values(np.zeros((space.size(), 1)))

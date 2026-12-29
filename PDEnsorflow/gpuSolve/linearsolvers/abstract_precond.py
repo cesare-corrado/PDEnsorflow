@@ -42,6 +42,16 @@ class AbstractPrecond(metaclass=ABCMeta):
             last set-up failed); a solver refuses it """
         return(True)
 
+    def setups(self) -> int:
+        """ setups() returns the number of set-ups (builds and updates) begun: the graph
+            loop of ConjGrad traces again when it changes """
+        return(getattr(self, '_setups', 0))
+
+    def _count_setup(self):
+        """ one more set-up (the derived classes call it; their __init__ need not call
+            this one) """
+        self._setups = self.setups() + 1
+
     def set_state(self, U: tf.Tensor):
         """
         set_state(U): receives the solution at which a nonlinear solver assembled the matrix,

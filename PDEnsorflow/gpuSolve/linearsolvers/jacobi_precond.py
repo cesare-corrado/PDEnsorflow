@@ -31,6 +31,10 @@ class JacobiPrecond(AbstractPrecond):
         Since the preconditioner is diagonal, we do not convert I0 and J0
         to tf.constant and we evaluate the inverse directly
         """
+        self._count_setup()
+        # a set-up that fails for any reason (entries of different lengths, no memory on the
+        # device) keeps no preconditioner of the last matrix: it stayed, ready
+        self._V, self._V_other = None, None
         self._dim = msize
         # vectorised diagonal extraction replaces the Python
         # loop over all non-zeros (was O(nnz) with per-entry python overhead).
@@ -44,7 +48,6 @@ class JacobiPrecond(AbstractPrecond):
             # an infinite inverse: GMRES stopped at once with no word (a field with no
             # diagonal block, e.g. the pressure, has explicit zeros there). No preconditioner
             # of the last matrix is kept
-            self._V, self._V_other = None, None
             raise ValueError('JacobiPrecond: zero on the diagonal; a saddle-point matrix needs a '
                              'block preconditioner')
         # in the precision of the values: the inverse is the one of before
