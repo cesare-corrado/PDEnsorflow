@@ -802,3 +802,77 @@ def test_a_state_given_before_a_set_up_and_an_initial_condition_that_fails():
         solver._preconditioner = good
         solver.finalize_for_run()
         np.testing.assert_allclose(solver.reaction(bottom), ready, rtol=0.0, atol=1.0e-12)
+
+
+def test_a_dropped_total_pressure_errors_kept_and_arrays_on_the_device(tmp_path):
+    """The coupling of a total pressure stayed after a set-up that dropped it (4.6% of the
+    speed on a mesh of as many nodes); the error of a failed initial condition was hidden
+    by one of the given state that came back (of the wrong size, or None after a new mesh);
+    a derived class with no __init__ did not read mesh_file_name; the element arrays can
+    stay on the device (device_arrays), with the same results."""
+    walls = lambda x: np.minimum(x[:, 1], 1.0 - x[:, 1]) < 1.0e-9
+    right = lambda x: x[:, 0] > 2.0 - 1.0e-9
+    low   = lambda x: (x[:, 0] < 1.0e-9) & (x[:, 1] < 0.45)
+    high  = lambda x: (x[:, 0] < 1.0e-9) & (x[:, 1] > 0.55)
+    knots = np.array([0.0, 0.1, 0.2, 0.3, 0.38, 0.5, 0.62, 0.7, 0.8, 0.9, 1.0])
+
+    def warp(x):
+        x       = x.copy()
+        x[:, 1] = np.interp(x[:, 1], np.linspace(0.0, 1.0, 11), knots)
+        return(x)
+    other  = box_mesh((10, 10), (2.0, 1.0), warp)
+    solver = PressureCorrectionSolver({'mu': 0.1, 'dt': 0.05})
+    solver.set_mesh(box_mesh((10, 10), (2.0, 1.0)))
+    solver.impose(walls)
+    solver.impose(right, 0.0, 1)
+    solver.impose_pressure(low, 1.0, False)
+    solver.impose_pressure(high, 0.5, True)
+    assert solver.step()
+    solver.set_mesh(other)
+    with pytest.raises(ValueError, match='meet'):
+        solver.finalize_for_run()
+    fresh = PressureCorrectionSolver({'mu': 0.1, 'dt': 0.05})
+    fresh.set_mesh(other)
+    fresh.impose(walls)
+    fresh.impose(right, 0.0, 1)
+    fresh.impose_pressure(low, 1.0, False)
+    for _ in range(4):
+        assert solver.step() and fresh.step()
+    np.testing.assert_allclose(solver.velocity(), fresh.velocity(), rtol=0.0, atol=1.0e-12)
+
+    bottom = lambda x: x[:, 1] < 1.0e-9
+    for kind in (NavierStokesSolver, PressureCorrectionSolver):
+        solver = kind({'mu': 0.5, 'dt': 0.05})
+        solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+        solver.impose(bottom)
+        solver.set_U(np.zeros(7))
+        solver._preconditioner = 'unknown'
+        with pytest.raises(ValueError, match='preconditioner'):
+            solver.set_initial_condition(lambda x: np.zeros((x.shape[0], 2)))
+        solver = kind({'mu': 0.5, 'dt': 0.05})
+        solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+        solver.impose(bottom)
+        solver.set_U(np.zeros(182))
+        solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+        with pytest.raises(ValueError, match='broadcast'):
+            solver.set_initial_condition(np.zeros((5, 2)))
+
+    class Derived(NavierStokesSolver):
+        def _finish_set_up(self, kept):
+            pass
+    mesh = box_mesh((3, 2))
+    mesh.saveMesh(str(tmp_path / 'square'))
+    name = str(next(tmp_path.glob('square*')))
+    assert Derived({'mesh_file_name': name}).Domain() is not None
+
+    flows = []
+    for kind in (NavierStokesSolver, PressureCorrectionSolver):
+        for on_device in (False, True):
+            solver = kind({'mu': 0.5, 'dt': 0.05, 'device_arrays': on_device})
+            solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+            solver.impose(walls)
+            solver.impose_pressure(_left, 1.0, False)
+            for _ in range(2):
+                assert solver.step()
+            flows.append(solver.velocity())
+        np.testing.assert_allclose(flows[-1], flows[-2], rtol=1.0e-13, atol=1.0e-15)

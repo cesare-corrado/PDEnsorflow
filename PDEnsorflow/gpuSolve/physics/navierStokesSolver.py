@@ -63,6 +63,10 @@ class NavierStokesSolver(NonlinearPhysics):
         self._dt : float              = 0.01
         # 1 implicit Euler, 2 BDF2 (the first step is implicit Euler)
         self._time_order : int        = 2
+        # the element arrays on the device for the whole run (NonlinearAssembler): no copy
+        # at every assembly, the same results (5 to 7% of a step on a GPU, 96k unknowns);
+        # False (default) sends each batch when it is integrated, the least device memory
+        self._device_arrays : bool    = False
         super().__init__(config)
 
         self._Form : NavierStokesForm = None
@@ -91,9 +95,9 @@ class NavierStokesSolver(NonlinearPhysics):
         if self._time_order not in (1, 2):
             # 3 raised a KeyError at the second step, after a first one had succeeded
             raise ValueError('NavierStokesSolver: time_order {}, expected 1 or 2'.format(self._time_order))
-        if type(self) is NavierStokesSolver:
-            # a derived class reads it at the end of its own __init__ (its set_mesh may
-            # need its attributes)
+        if type(self).__init__ is NavierStokesSolver.__init__:
+            # a derived class with an __init__ of its own reads it at the end of it (its
+            # set_mesh may need its attributes); one without, here (it was not read)
             self._load_given_mesh()
 
     def set_mesh(self, mesh: Triangulation):
@@ -105,6 +109,9 @@ class NavierStokesSolver(NonlinearPhysics):
         self._Uold           = None
         self._new_mesh       = True
         self._kept_equations = None
+        # a state given with set_U goes with the old mesh (the flag stayed, and a failed
+        # initial condition gave back None: its error hid the real one)
+        self._given_state    = False
 
     def impose(self, select, value=0.0, components=None):
         """ impose(select,value,components) imposes the velocity, see
@@ -150,12 +157,18 @@ class NavierStokesSolver(NonlinearPhysics):
             its size is wrong. Without a given state the state of the set-up stays (a
             state of None, with the solver ready, failed every later call) """
         U, was_given = given
-        if not was_given:
+        if not was_given or U is None:
             return
         if not self._ready_for_run:
-            # as set_U gives it: the forms of the last set-up start at rest at the present
-            # time (those of a failed set-up stayed at time 0, 11.5% away)
-            self.set_U(U)
+            if self._Assembler is not None and self._spaces is not None and self._spaces[0].Domain() is self._Domain \
+                    and int(tf.size(U)) != self._Assembler.size():
+                # of the wrong size: set_U raised here and its error hid the real one; the
+                # next set-up says so
+                self._U, self._given_state = U, True
+            else:
+                # as set_U gives it: the forms of the last set-up start at rest at the
+                # present time (those of a failed set-up stayed at time 0, 11.5% away)
+                self.set_U(U)
         elif int(tf.size(U)) == self._Assembler.size():
             # the flag left set made the next set-up drop the equations (reaction 5.6% away)
             self.set_U(U)
@@ -241,7 +254,8 @@ class NavierStokesSolver(NonlinearPhysics):
         x            = self._spaces[0].coordinates()[self._spaces[0].vertices()][:, :, :dim]
         volume       = np.abs(np.linalg.det(x[:, 1:] - x[:, :1])) / (2.0 if dim == 2 else 6.0)
         self._Form.set_element_size(volume**(1.0 / dim))
-        self._Assembler = NonlinearAssembler(self._spaces, self._Form, {'quad_degree': self._quad_degree, 'batch_mb': self._batch_mb})
+        self._Assembler = NonlinearAssembler(self._spaces, self._Form, {'quad_degree': self._quad_degree, 'batch_mb': self._batch_mb,
+                                                                       'device_arrays': self._device_arrays})
         self._SlipForms = [SlipWall(penalty, self._rho, self._Form.divergence_factor(), self._Form) for _, penalty in self._slip]
         for form, (select, _) in zip(self._SlipForms, self._slip):
             self._Assembler.add_boundary_form(form, select)

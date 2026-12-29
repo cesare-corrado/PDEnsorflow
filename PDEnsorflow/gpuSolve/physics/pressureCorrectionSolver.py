@@ -240,7 +240,7 @@ class PressureCorrectionSolver(NavierStokesSolver):
             self._NonlinearSolver = None
             velocity, pressure  = self._spaces
             self._Velocity      = NonlinearAssembler([velocity], MomentumForm(self._Form), {
-                'quad_degree': self._quad_degree, 'batch_mb': self._batch_mb})
+                'quad_degree': self._quad_degree, 'batch_mb': self._batch_mb, 'device_arrays': self._device_arrays})
             for select, penalty in self._slip:
                 self._Velocity.add_boundary_form(SlipMomentum(penalty, self._rho, self._Form.divergence_factor(), self._Form), select)
             # the points of open facets only: those of a wall, with the velocity imposed, are
@@ -296,6 +296,9 @@ class PressureCorrectionSolver(NavierStokesSolver):
             work of the correction, and must not act twice. """
         self._D = self._coupling_matrix((1, 0), [])
         self._G = self._coupling_matrix((0, 1), [select for select, _, _ in self._pressures])
+        # that of an earlier set-up stayed when no total pressure is left (a set-up that
+        # dropped it): 4.6% of the speed away on a mesh of as many nodes, a failure on another
+        self._Gtotal = None
         if any(total for _, _, total in self._pressures):
             self._Gtotal = self._coupling_matrix((0, 1), [select for select, _, total in self._pressures if not total])
         self._Gweak  = None
