@@ -124,11 +124,14 @@ class NavierStokesSolver(NonlinearPhysics):
             self._given_state    = True
             self._kept_equations = None
 
-    def _drop_given_state(self):
+    def _drop_given_state(self) -> tuple:
         """ a state given with set_U and not set up yet goes: an initial condition takes
-            its place (one of the wrong size made the set-up of set_initial_condition fail) """
+            its place (one of the wrong size made the set-up of set_initial_condition fail).
+            Returns what it was, for an initial condition that fails """
+        given = (self._U, self._given_state)
         if self._given_state:
             self._U, self._given_state = None, False
+        return(given)
 
     def _start_at_rest(self, time: float):
         """ the equations of a start at that time: no time term (order 0, as a new form)
@@ -187,8 +190,12 @@ class NavierStokesSolver(NonlinearPhysics):
         if self._mu == 0.0 and self._graddiv == 0.0:
             print('WARNING: NavierStokesSolver with mu = 0 and graddiv = 0: the flow loses accuracy with time')
         # the dimension of the mesh (a space of order 2 for it took 0.24 s on 384k tetrahedra)
-        dim          = self._facets_of_mesh().space_dim()
-        self._spaces = [FunctionSpace(self._Domain, {'order': 2, 'ncomp': dim}), FunctionSpace(self._Domain, {'order': 1})]
+        # the space of order 1 of the checks of the selections is the pressure space: its
+        # facets were found again (0.75 s on 384k tetrahedra)
+        pressure     = self._facets_of_mesh()
+        self._facet_space = None
+        dim          = pressure.space_dim()
+        self._spaces = [FunctionSpace(self._Domain, {'order': 2, 'ncomp': dim}), pressure]
         self._Form   = NavierStokesForm({name: getattr(self, '_' + name) for name in (
             'rho', 'mu', 'convection', 'cs', 'graddiv', 'symmetric_stress', 'body_force')})
         x            = self._spaces[0].coordinates()[self._spaces[0].vertices()][:, :, :dim]
@@ -280,11 +287,16 @@ class NavierStokesSolver(NonlinearPhysics):
     def set_initial_condition(self, velocity, time: float = 0.0):
         """ set_initial_condition(velocity,time): an array (nnodes,ncomp) on the nodes of
             space(), or a function of their position (n,3) that returns it """
-        self._drop_given_state()
-        self._require_ready()
-        u          = velocity(self._spaces[0].coordinates()) if callable(velocity) else velocity
-        U          = np.zeros((self._Assembler.size(), 1))
-        U[:self._spaces[0].size(), 0] = np.asarray(u, dtype=np.float64).ravel()
+        given = self._drop_given_state()
+        try:
+            self._require_ready()
+            u     = velocity(self._spaces[0].coordinates()) if callable(velocity) else velocity
+            U     = np.zeros((self._Assembler.size(), 1))
+            U[:self._spaces[0].size(), 0] = np.asarray(u, dtype=np.float64).ravel()
+        except BaseException:
+            # the state given with set_U stays (it went with the error)
+            self._U, self._given_state = given
+            raise
         self._U    = tf.constant(U)
         self._Uold = None
         self._time = time
