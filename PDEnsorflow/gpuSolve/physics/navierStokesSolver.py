@@ -197,6 +197,19 @@ class NavierStokesSolver(NonlinearPhysics):
         self._pressures.append((select, value, total))
         self._ready_for_run = False
 
+    def reaction(self, select) -> np.ndarray:
+        """ reaction(select): see NonlinearPhysics; with the force of the slip walls on the
+            selected nodes (a slip wall has no fixed unknown, and its force was left out:
+            0 for a fluid at rest on a slip floor, where a wall carries its weight, 1) """
+        total = super().reaction(select)
+        if self._Assembler is None or len(self._SlipForms) == 0:
+            return(total)
+        # the force of a slip wall on the fluid is minus its part of the residual (the
+        # residual of all the forms is 0 at the free unknowns, the force of the others)
+        nodes = self._spaces[0].boundary_nodes(select)
+        R     = self._Assembler.reactions(self._U, self._SlipForms)[:self._spaces[0].size()].numpy()
+        return(total - np.sum(R.reshape(-1, self._spaces[0].ncomp())[nodes], axis=0))
+
     def _set_time(self, time: float):
         """ the time of the data: the body force and the given pressures """
         self._Form.set_time(time)
@@ -257,16 +270,14 @@ class NavierStokesSolver(NonlinearPhysics):
         kept = self._U
         if not self._new_mesh and not self._given_state and self._kept_equations is None and self._Form is not None and self._Assembler is not None:
             self._kept_equations = self._equations()
+        # the forms of the last set-up, for one that fails
+        before = (self._spaces, self._Form, self._Assembler, self._SlipForms, self._PressureForms)
         try:
             super().finalize_for_run()
             self._ready_for_run = False
             self._finish_set_up(kept)
         except BaseException:
-            # the new form and assembler of a set-up that failed have time 0 and no old
-            # states: reaction() moved by 1.8% until the next set-up
-            if (not self._new_mesh and not self._given_state and self._kept_equations is not None
-                    and self._Form is not None and self._Assembler is not None and self._U is kept):
-                self._set_equations(self._kept_equations)
+            self._after_failed_set_up(before, kept)
             raise
         if self._U is not kept:
             # the old state of the other mesh made the next step fail (incompatible shapes)
@@ -287,6 +298,26 @@ class NavierStokesSolver(NonlinearPhysics):
         """ the rest of the set-up of a derived solver, before the equations are given
             back; kept is the state before it """
         pass
+
+    def _after_failed_set_up(self, before: tuple, kept: tf.Tensor):
+        """ what reaction() reads after a set-up that failed: the forms of the last set-up,
+            with its equations, on the same mesh (the new ones had time 0 and no old states,
+            1.8% away, and a pressure that the set-up dropped, 2.8%). A state given with
+            set_U starts at rest at the present time, as set_U gives it to a ready solver
+            (the new form read the given pressures at time 0: 11.5% away). Not ready: the
+            next step sets up again """
+        spaces, form, assembler = before[0], before[1], before[2]
+        if (not self._new_mesh and assembler is not None and spaces is not None and spaces[0].Domain() is self._Domain
+                and self._U is kept and self._U is not None and int(tf.size(self._U)) == assembler.size()):
+            self._spaces, self._Form, self._Assembler, self._SlipForms, self._PressureForms = before
+            if self._given_state:
+                self._start_at_rest(self._time)
+            elif self._kept_equations is not None:
+                self._set_equations(self._kept_equations)
+        elif self._Form is not None and self._Assembler is not None and self._U is not None \
+                and int(tf.size(self._U)) == self._Assembler.size():
+            # a first set-up, or a new mesh: the new forms, at the present time
+            self._start_at_rest(self._time)
 
     def _complete_conditions(self, fixed: np.ndarray) -> np.ndarray:
         self._open_facets = self._find_open_facets(fixed)

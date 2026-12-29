@@ -533,17 +533,22 @@ class NonlinearAssembler:
         R = self.reactions(U)
         return(R if self._free_mask is None else R * self._free_mask)
 
-    def reactions(self, U: tf.Tensor) -> tf.Tensor:
-        """ reactions(U) returns the residual without the imposed values. At a solution
-            it is 0 on the free unknowns, and on the fixed ones it is the force that
-            holds them: the sum on a wall is the total force on the body, more accurate
-            than the integral of the stress. """
+    def reactions(self, U: tf.Tensor, forms: list = None) -> tf.Tensor:
+        """ reactions(U,forms) returns the residual without the imposed values. At a
+            solution it is 0 on the free unknowns, and on the fixed ones it is the force
+            that holds them: the sum on a wall is the total force on the body, more
+            accurate than the integral of the stress. With forms (boundary forms of
+            add_boundary_form), only their part: no domain form and no global term """
         U    = tf.convert_to_tensor(U)
         sums = [tf.zeros((space.nnodes(), space.ncomp()), dtype=self._dtype) for space in self._spaces]
         prm  = self._parameters()
         for g, part, _ in self._batches():
+            if forms is not None and not any(self._groups[g]['form'] is form for form in forms):
+                continue
             sums = self._residual_batch(g, part, U, self._old, prm[g], sums)
         R    = tf.concat([tf.reshape(s, (-1, 1)) for s in sums], axis=0)
+        if forms is not None:
+            return(R)
         for term, _ in self._global_terms:
             extra = tf.reshape(tf.cast(term(U), self._dtype), (-1, 1))
             R     = R + tf.pad(extra, [[0, R.shape[0] - extra.shape[0]], [0, 0]])
