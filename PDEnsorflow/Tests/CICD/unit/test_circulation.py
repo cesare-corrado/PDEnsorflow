@@ -463,6 +463,23 @@ def test_a_failed_set_up_of_the_circulation_is_not_ready():
     for _ in range(2):
         with pytest.raises(ValueError, match='circulation for 2'):
             solver.advance(10.0, load=1.0)
+    # an error in the set-up of the circulation itself, after that of the solid: the
+    # next advance ran with the Newton method of the solid alone
+    import gpuSolve.physics.elasticitySolver as elasticity
+    solver.set_circulation(Windkessel({'cavities': [WK]}))
+    bordered = elasticity.BorderedNewton
+
+    def broken(*args, **kwargs):
+        raise RuntimeError('no solver')
+    elasticity.BorderedNewton = broken
+    try:
+        with pytest.raises(RuntimeError, match='no solver'):
+            solver.finalize_for_run()
+    finally:
+        elasticity.BorderedNewton = bordered
+    assert solver.advance(1.0, load=1.0)
+    assert type(solver.NonlinearSolver()).__name__ == 'BorderedNewton'
+
 
 
 def test_a_failed_try_from_the_prediction_at_a_constant_load_is_tried_again():
