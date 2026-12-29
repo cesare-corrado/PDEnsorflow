@@ -67,6 +67,12 @@ class NavierStokesSolver(NonlinearPhysics):
         # at every assembly, the same results (5 to 7% of a step on a GPU, 96k unknowns);
         # False (default) sends each batch when it is integrated, the least device memory
         self._device_arrays : bool    = False
+        # the pinned pressure point also in the Poisson problem of the PCD preconditioner
+        # of an enclosed flow (no open boundary), whose stiffness is singular otherwise.
+        # Off by default, which keeps the iterations: on, 13 to 25 GMRES iterations
+        # instead of 14 to 35 on a lid-driven cavity (7.6 s instead of 9.8 s), the same
+        # flow to 8 digits
+        self._pcd_pinned : bool       = False
         super().__init__(config)
 
         self._Form : NavierStokesForm = None
@@ -95,10 +101,6 @@ class NavierStokesSolver(NonlinearPhysics):
         if self._time_order not in (1, 2):
             # 3 raised a KeyError at the second step, after a first one had succeeded
             raise ValueError('NavierStokesSolver: time_order {}, expected 1 or 2'.format(self._time_order))
-        if type(self).__init__ is NavierStokesSolver.__init__:
-            # a derived class with an __init__ of its own reads it at the end of it (its
-            # set_mesh may need its attributes); one without, here (it was not read)
-            self._load_given_mesh()
 
     def set_mesh(self, mesh: Triangulation):
         """ set_mesh(mesh) assigns the mesh; the flow starts again at rest, at the time it
@@ -109,10 +111,10 @@ class NavierStokesSolver(NonlinearPhysics):
         self._Uold           = None
         self._new_mesh       = True
         self._kept_equations = None
-        self._drop_empty_selections()
         # a state given with set_U goes with the old mesh (the flag stayed, and a failed
         # initial condition gave back None: its error hid the real one)
         self._given_state    = False
+        self._drop_empty_selections()
 
     def impose(self, select, value=0.0, components=None):
         """ impose(select,value,components) imposes the velocity, see
@@ -388,7 +390,12 @@ class NavierStokesSolver(NonlinearPhysics):
             return(LUPrecond({'symmetric_pattern': True}))
         velocity, pressure = self._spaces
         primal = LUPrecond() if self._preconditioner == 'lu' else AMGPrecond({'dtype': tf.float64, 'block_size': velocity.ncomp(), 'smoother': 'auto'})
-        schur  = PCDSchur(velocity, pressure, self._Form, self._open_nodes if self._open_nodes.shape[0] > 0 else None)
+        held   = None
+        if self._open_nodes.shape[0] > 0:
+            held = self._open_nodes
+        elif self._pcd_pinned and self._pinned.shape[0] > 0:
+            held = self._pinned
+        schur  = PCDSchur(velocity, pressure, self._Form, held)
         schur.set_fixed(self._pinned)
         return(BlockPrecond(velocity.size(), primal, schur))
 

@@ -4,7 +4,7 @@
 
     Copyright 2022-2023 Cesare Corrado (c.corrado@imperial.ac.uk)
 """
-from abc import ABCMeta, abstractmethod
+from abc import abstractmethod
 import numpy as np
 import tensorflow as tf
 from gpuSolve.entities.functionspace import FunctionSpace
@@ -12,9 +12,10 @@ from gpuSolve.entities.triangulation import Triangulation
 from gpuSolve.linearsolvers import AbstractPrecond, GMRES
 from gpuSolve.matrices.nonlinearAssembler import NonlinearAssembler
 from gpuSolve.nonlinearsolvers import AbstractNonlinearSolver, Broyden, Newton
+from gpuSolve.physics.loads_mesh_after_init import LoadsMeshAfterInit
 
 
-class NonlinearPhysics(metaclass=ABCMeta):
+class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
     """
     class NonlinearPhysics
     This class holds the mesh, the imposed values of field 0 (displacement or
@@ -66,7 +67,7 @@ class NonlinearPhysics(metaclass=ABCMeta):
         self._ready_for_run : bool    = False
 
     def _load_given_mesh(self):
-        """ reads the mesh of mesh_file_name, at the end of the __init__ of a derived class:
+        """ reads the mesh of mesh_file_name, once the object is built (LoadsMeshAfterInit):
             set_mesh of a derived class needs its attributes (read here, the __init__ of
             ElasticitySolver failed, and the rest of it gave back the defaults) """
         if self._mesh_file_name is not None and self._Domain is None:
@@ -86,7 +87,15 @@ class NonlinearPhysics(metaclass=ABCMeta):
         self.set_mesh(mesh)
 
     def set_mesh(self, mesh: Triangulation):
-        """ set_mesh(mesh) assigns the mesh """
+        """ set_mesh(mesh) assigns the mesh; the conditions given as nodes of another mesh
+            are dropped (with a warning): their numbers are not those of the new one, which
+            failed every set-up when it had fewer nodes, and took other nodes otherwise """
+        if self._Domain is not None and mesh is not self._Domain:
+            kept = [condition for condition in self._conditions if callable(condition[0])]
+            if len(kept) < len(self._conditions):
+                print('WARNING: {}: {} conditions given as nodes of the old mesh are dropped'.format(
+                    type(self).__name__, len(self._conditions) - len(kept)))
+            self._conditions = kept
         self._Domain        = mesh
         self._ready_for_run = False
 
@@ -101,6 +110,11 @@ class NonlinearPhysics(metaclass=ABCMeta):
             components: the components to impose, all of them by default
         Where two conditions meet, the last one wins.
         """
+        if components is not None:
+            chosen = np.atleast_1d(np.asarray(components))
+            if not np.issubdtype(chosen.dtype, np.integer) or np.any(chosen < 0):
+                # -1 took the last component of the node before, 2.5 the component 2
+                raise ValueError('{}: components {}; give their indices'.format(type(self).__name__, components))
         self._conditions.append((select, value, components))
         self._ready_for_run = False
 
@@ -114,6 +128,15 @@ class NonlinearPhysics(metaclass=ABCMeta):
                 raise ValueError('{}: no mesh; call loadMesh or set_mesh'.format(type(self).__name__))
             self._setup_problem()
             field         = self._spaces[0]
+            wrong         = [condition for condition in self._conditions if condition[2] is not None
+                             and np.any(np.atleast_1d(condition[2]) >= field.ncomp())]
+            if len(wrong) > 0:
+                # a component of a mesh of more dimensions: node*ncomp + 2 is component 0 of
+                # the next node in 2D, and other nodes took the value with no word. Dropped,
+                # so that the next set-up can run
+                self._conditions = [condition for condition in self._conditions if not any(condition is w for w in wrong)]
+                raise ValueError('{}: {} conditions on a component above {} are dropped'.format(
+                    type(self).__name__, len(wrong), field.ncomp() - 1))
             self._imposed = []
             fixed         = []
             for select, value, components in self._conditions:

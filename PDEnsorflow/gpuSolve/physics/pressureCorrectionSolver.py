@@ -106,7 +106,6 @@ class PressureCorrectionSolver(NavierStokesSolver):
         # the velocity iterations of the last sweep: 0 when there was nothing to solve
         # (iterations() gave those of an earlier sweep)
         self._velocity_iterations : int = 0
-        self._load_given_mesh()
 
     # ---- set-up -------------------------------------------------------------
     def finalize_for_run(self):
@@ -511,7 +510,8 @@ class PressureCorrectionSolver(NavierStokesSolver):
         self._velocity_iterations = 0
         if float(tf.norm(force)) > self._toll:
             u      = u + self._Momentum.linear_correction(u, force)
-            self._velocity_iterations = self._LinearSolver.niters()
+            # all the tries (a failed one is tried again with a new preconditioner)
+            self._velocity_iterations = int(sum(self._Momentum.linear_history()))
             if not self._LinearSolver.converged() and not self._LinearSolver.residual() <= self._toll:
                 return(None)
         divergence = tf.raw_ops.SparseMatrixMatMul(a=self._D, b=u)
