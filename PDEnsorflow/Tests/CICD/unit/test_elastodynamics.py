@@ -1152,3 +1152,25 @@ def test_a_failed_first_step_and_a_mesh_file(tmp_path):
                          (NavierStokesSolver, {'mu': 1.0}), (PressureCorrectionSolver, {'mu': 1.0})):
         solver = kind(dict(config, mesh_file_name=name))
         np.testing.assert_array_equal(np.asarray(solver.Domain().Pts()), np.asarray(mesh.Pts()))
+
+
+def test_two_openings_that_touch_are_refused():
+    """Two openings of a lining that share a vertex were one, with one cap whose apex is
+    the mean of both rings: a volume 2.2% away, with no word."""
+    from gpuSolve.physics.mechanics import CavityVolume
+
+    def lining(holes):
+        def select(x):
+            keep = np.ones(x.shape[0], dtype=bool)
+            for low, high in holes:
+                keep &= ~np.all((x > np.asarray(low) - 1.0e-9) & (x < np.asarray(high) + 1.0e-9), axis=1)
+            return(keep)
+        return(select)
+    space  = FunctionSpace(box_mesh((4, 4, 4)), {'order': 1, 'ncomp': 3})
+    apart  = CavityVolume(lining([((0.0, 0.0, 0.0), (0.0, 0.5, 0.5)), ((0.0, 0.75, 0.0), (0.5, 1.0, 0.0))]))
+    apart.setup(space)
+    assert apart.openings() == 2
+    np.testing.assert_allclose(apart.volume(np.zeros((space.nnodes(), 3))), 1.0, rtol=1.0e-13)
+    touch  = CavityVolume(lining([((0.0, 0.0, 0.0), (0.0, 0.5, 0.5)), ((0.0, 0.5, 0.0), (0.5, 1.0, 0.0))]))
+    with pytest.raises(ValueError, match='two openings'):
+        touch.setup(space)
