@@ -109,6 +109,7 @@ class NavierStokesSolver(NonlinearPhysics):
         self._Uold           = None
         self._new_mesh       = True
         self._kept_equations = None
+        self._drop_empty_selections()
         # a state given with set_U goes with the old mesh (the flag stayed, and a failed
         # initial condition gave back None: its error hid the real one)
         self._given_state    = False
@@ -181,6 +182,11 @@ class NavierStokesSolver(NonlinearPhysics):
         self._Assembler.set_old_states([])
         self._set_time(time)
 
+    def _assembler_on_device(self) -> bool:
+        """ device_arrays for the assembler of the whole problem: that of the solver; a
+            derived class that uses it only for its outputs keeps them on the host """
+        return(self._device_arrays)
+
     def _check_selection(self, select):
         """ refuses a selection that takes no boundary facet of the present mesh: kept,
             it made every later set-up fail, and nothing could remove it. Before a set-up,
@@ -190,6 +196,23 @@ class NavierStokesSolver(NonlinearPhysics):
             return
         if self._facets_of_mesh().facet_nodes(select).shape[0] == 0:
             raise ValueError('NavierStokesSolver: the selection takes no boundary facet')
+
+    def _drop_empty_selections(self):
+        """ drops the selections, given before the mesh or for the old one, that take no
+            boundary facet of the new mesh, then says so: kept, they made every set-up
+            fail (no boundary facet selected), and nothing could remove them """
+        space = self._facets_of_mesh()
+
+        def empty(select) -> bool:
+            return(callable(select) and space.facet_nodes(select).shape[0] == 0)
+        count = 0
+        for name in ('_conditions', '_slip', '_pressures'):
+            kept  = [item for item in getattr(self, name) if not empty(item[0])]
+            count += len(getattr(self, name)) - len(kept)
+            setattr(self, name, kept)
+        if count > 0:
+            raise ValueError('NavierStokesSolver: {} selections take no boundary facet of the new mesh; '
+                             'they are dropped'.format(count))
 
     def _facets_of_mesh(self) -> FunctionSpace:
         """ a space of order 1 of the present mesh: its facets and their centres are
@@ -255,7 +278,7 @@ class NavierStokesSolver(NonlinearPhysics):
         volume       = np.abs(np.linalg.det(x[:, 1:] - x[:, :1])) / (2.0 if dim == 2 else 6.0)
         self._Form.set_element_size(volume**(1.0 / dim))
         self._Assembler = NonlinearAssembler(self._spaces, self._Form, {'quad_degree': self._quad_degree, 'batch_mb': self._batch_mb,
-                                                                       'device_arrays': self._device_arrays})
+                                                                       'device_arrays': self._assembler_on_device()})
         self._SlipForms = [SlipWall(penalty, self._rho, self._Form.divergence_factor(), self._Form) for _, penalty in self._slip]
         for form, (select, _) in zip(self._SlipForms, self._slip):
             self._Assembler.add_boundary_form(form, select)
