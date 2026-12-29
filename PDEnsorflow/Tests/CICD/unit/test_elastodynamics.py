@@ -1232,3 +1232,37 @@ def test_the_target_of_a_predicted_step_under_a_ramp_of_the_load():
         first.append(seen[0] if predictor == 'linear' else solver.NonlinearSolver().residual_history()[0])
     print('first residual without the prediction, target with it', first)
     np.testing.assert_allclose(first[1], first[0], rtol=1.0e-10)
+
+
+def test_a_second_set_up_that_fails_is_not_ready(monkeypatch):
+    """A second set-up interrupted in a boundary form left the new form with the old
+    solver and assembler, marked ready: the next solve gave a tip 21% away. A component
+    above the dimension is refused by impose once the mesh is known."""
+    import gpuSolve.matrices.nonlinearAssembler as assembly
+    from gpuSolve.physics.mechanics import NeoHooke
+    tips = []
+    for interrupted in (False, True):
+        solver = ElasticitySolver({'kappa': 50.0, 'preconditioner': 'lu', 'body_force': (0.0, 0.0, -0.01)})
+        solver.set_mesh(box_mesh((6, 2, 2), (6.0, 1.0, 1.0)))
+        solver.set_material(NeoHooke({'mu': 1.0}))
+        solver.impose(lambda x: x[:, 0] < 1.0e-9)
+        solver.add_pressure(lambda x: x[:, 2] > 1.0 - 1.0e-9, 0.002)
+        solver.finalize_for_run()
+        assert solver.solve(0.5)
+        if interrupted:
+            add = assembly.NonlinearAssembler.add_boundary_form
+
+            def broken(self, *args, **kwargs):
+                raise KeyboardInterrupt('interrupted')
+            monkeypatch.setattr(assembly.NonlinearAssembler, 'add_boundary_form', broken)
+            with pytest.raises(KeyboardInterrupt):
+                solver.finalize_for_run()
+            monkeypatch.setattr(assembly.NonlinearAssembler, 'add_boundary_form', add)
+        assert solver.solve(1.0)
+        tips.append(solver.displacement()[np.argmax(solver.space().coordinates()[:, 0]), 2])
+    np.testing.assert_allclose(tips[1], tips[0], rtol=1.0e-9)
+
+    plane = ElasticitySolver({'kappa': 50.0, 'preconditioner': 'lu'})
+    plane.set_mesh(box_mesh((2, 2)))
+    with pytest.raises(ValueError, match='for a field of 2'):
+        plane.impose(lambda x: x[:, 0] < 1.0e-9, 0.0, [0, 2])

@@ -1142,6 +1142,13 @@ class ElasticitySolver(NonlinearPhysics):
         self._time += dt
         return(True)
 
+    def _field_ncomp(self) -> int:
+        """ the components of the displacement: the dimension of the present mesh """
+        if self._Domain is None:
+            return(None)
+        known = super()._field_ncomp()
+        return(known if known is not None else FunctionSpace(self._Domain, {'order': 1}).space_dim())
+
     def _present_time(self) -> float:
         """ the time at which a condition is checked at the set-up """
         return(self._time)
@@ -1211,8 +1218,11 @@ class ElasticitySolver(NonlinearPhysics):
         return(self.field(0))
 
     def pressure(self) -> np.ndarray:
-        """ pressure() returns the mean Cauchy stress at the mesh points, positive in
-            tension (mixed formulation) """
+        """ pressure() returns the pressure unknown of the mixed formulation at the mesh
+            points, the multiplier of the volume term, positive in tension: the mean Cauchy
+            stress of the volumetric part only. An active stress and the terms of a
+            material in C (the fibres of HolzapfelOgden) add their own trace (a free cube
+            contracting at 0.5 kPa has a Cauchy stress of 0 and a pressure of -T l / 3) """
         if not self._mixed:
             raise ValueError('ElasticitySolver: the pressure is an unknown of the mixed formulation only')
         return(self.field(1)[:, 0])

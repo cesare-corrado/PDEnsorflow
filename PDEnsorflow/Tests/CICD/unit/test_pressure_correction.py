@@ -970,14 +970,18 @@ def test_derived_classes_components_and_nodes_of_another_mesh(tmp_path, capsys):
 
     walls = lambda x: np.minimum(x[:, 1], 1.0 - x[:, 1]) < 1.0e-9
     for kind in (NavierStokesSolver, PressureCorrectionSolver):
+        # given before the mesh: dropped at the set-up; with the mesh: refused at once
         solver = kind({'mu': 0.5, 'dt': 0.05})
-        solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
         solver.impose(walls)
         with pytest.raises(ValueError, match='give their indices'):
             solver.impose(_left, 1.0, -1)
         solver.impose(_left, 1.0, 2)
+        solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
         with pytest.raises(ValueError, match='component above 1 are dropped'):
             solver.finalize_for_run()
+        assert solver.step()
+        with pytest.raises(ValueError, match='for a field of 2'):
+            solver.impose(_left, 1.0, 2)
         assert solver.step()
         solver.impose(np.arange(3))
         assert solver.step()
