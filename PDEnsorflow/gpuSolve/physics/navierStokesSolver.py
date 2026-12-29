@@ -129,6 +129,10 @@ class NavierStokesSolver(NonlinearPhysics):
         else:
             self._given_state    = True
             self._kept_equations = None
+            if self._Assembler is not None and self._spaces is not None and self._spaces[0].Domain() is self._Domain:
+                # reaction() as after the set-up (it kept the old states of the last step
+                # with the given state, 4e-4 away for the same state)
+                self._start_at_rest(self._time)
 
     def _drop_given_state(self) -> tuple:
         """ a state given with set_U and not set up yet goes: an initial condition takes
@@ -149,7 +153,9 @@ class NavierStokesSolver(NonlinearPhysics):
         if not was_given:
             return
         if not self._ready_for_run:
-            self._U, self._given_state = U, True
+            # as set_U gives it: the forms of the last set-up start at rest at the present
+            # time (those of a failed set-up stayed at time 0, 11.5% away)
+            self.set_U(U)
         elif int(tf.size(U)) == self._Assembler.size():
             # the flag left set made the next set-up drop the equations (reaction 5.6% away)
             self.set_U(U)
@@ -311,8 +317,12 @@ class NavierStokesSolver(NonlinearPhysics):
             (the new form read the given pressures at time 0: 11.5% away). Not ready: the
             next step sets up again """
         spaces, form, assembler = before[0], before[1], before[2]
+        # no state (U None): one given with set_U that an initial condition dropped, which
+        # comes back after this (_give_back_state)
         if (not self._new_mesh and assembler is not None and spaces is not None and spaces[0].Domain() is self._Domain
-                and self._U is kept and self._U is not None and int(tf.size(self._U)) == assembler.size()):
+                and (self._U is kept or kept is None) and (kept is None or int(tf.size(kept)) == assembler.size())):
+            # the zeros that a set-up gives to no state go too
+            self._U = kept
             self._spaces, self._Form, self._Assembler, self._SlipForms, self._PressureForms = before
             if self._given_state:
                 self._start_at_rest(self._time)

@@ -772,3 +772,33 @@ def test_the_force_of_a_slip_wall_and_a_failed_set_up():
     with pytest.raises(ValueError):
         solver.finalize_for_run()
     np.testing.assert_allclose(solver.reaction(bottom), ready, rtol=0.0, atol=1.0e-12)
+
+
+def test_a_state_given_before_a_set_up_and_an_initial_condition_that_fails():
+    """A state given with set_U to a solver that is not ready kept the old states of the
+    last step in reaction() (4e-4 away for the same state); an initial condition whose
+    set-up failed left the forms of that set-up at time 0 (11.5%)."""
+    bottom = lambda x: x[:, 1] < 1.0e-9
+    lid    = lambda x: x[:, 1] > 1.0 - 1.0e-9
+    for kind in (NavierStokesSolver, PressureCorrectionSolver):
+        solver = kind({'mu': 0.5, 'dt': 0.05})
+        solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+        solver.impose(bottom)
+        solver.impose(lid, (1.0, 0.0))
+        solver.impose_pressure(_left, lambda t: 1.0 + 10.0 * t, False)
+        for _ in range(3):
+            assert solver.step()
+        U     = solver.U()
+        solver.set_U(U)
+        ready = solver.reaction(bottom)
+        solver.impose(bottom)
+        solver.set_U(U)
+        np.testing.assert_allclose(solver.reaction(bottom), ready, rtol=0.0, atol=1.0e-12)
+        good  = solver._preconditioner
+        solver._preconditioner = 'unknown'
+        with pytest.raises(ValueError):
+            solver.set_initial_condition(lambda x: np.zeros((x.shape[0], 2)), solver.ctime())
+        np.testing.assert_allclose(solver.reaction(bottom), ready, rtol=0.0, atol=1.0e-12)
+        solver._preconditioner = good
+        solver.finalize_for_run()
+        np.testing.assert_allclose(solver.reaction(bottom), ready, rtol=0.0, atol=1.0e-12)
