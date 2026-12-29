@@ -156,9 +156,8 @@ class PressureCorrectionSolver(NavierStokesSolver):
             facets twice and the points took the last value, a third flow 1.3e-2 away);
             (2) one on the facets of a slip wall (its points are not those of the Poisson
             problem: 5.7e-2 from the flow of NavierStokesSolver); (3) two of different
-            values that meet at a point (the point takes one value, and the force on the
-            facets of the other is wrong: 0.5 of the speed at a corner, the same on a finer
-            mesh). Without a mesh it waits for finalize_for_run """
+            values that meet at a point: checked at the set-up (_check_meeting). Without a
+            mesh it waits for finalize_for_run """
         if self._Domain is None:
             return
         space  = self._facets_of_mesh()
@@ -167,9 +166,6 @@ class PressureCorrectionSolver(NavierStokesSolver):
 
         def taken(select) -> np.ndarray:
             return(np.ones(facets.shape[0], dtype=bool) if select is None else np.asarray(select(centre), dtype=bool))
-
-        def same(a: tuple, b: tuple) -> bool:
-            return(a[2] == b[2] and not callable(a[1]) and not callable(b[1]) and float(a[1]) == float(b[1]))
         walls = [taken(select) for select, _ in slip]
         given = [taken(select) for select, _, _ in pressures]
         for i, mask in enumerate(given):
@@ -179,7 +175,18 @@ class PressureCorrectionSolver(NavierStokesSolver):
                 if np.any(mask & given[j]):
                     raise ValueError('PressureCorrectionSolver: the selection shares facets with a given pressure; '
                                      'give one pressure there (a function of the time for one that changes)')
-                if not same(pressures[i], pressures[j]) and np.intersect1d(facets[mask], facets[given[j]]).shape[0] > 0:
+
+    def _check_meeting(self):
+        """ refuses two given pressures of different values (or a function of the time)
+            that share a point of the Poisson problem: the point takes one value, and the
+            force on the facets of the other is wrong (0.5 of the speed at a corner, the
+            same on a finer mesh). The points are the open ones (_pressure_nodes): two that
+            meet at a point of a wall only are right (they were refused) """
+        for i, a in enumerate(self._pressures):
+            for j in range(i):
+                b    = self._pressures[j]
+                same = a[2] == b[2] and not callable(a[1]) and not callable(b[1]) and float(a[1]) == float(b[1])
+                if not same and np.intersect1d(self._pressure_nodes[i], self._pressure_nodes[j]).shape[0] > 0:
                     raise ValueError('PressureCorrectionSolver: two given pressures of different values meet at a '
                                      'point; leave an open facet between them, or use NavierStokesSolver')
 
@@ -206,6 +213,7 @@ class PressureCorrectionSolver(NavierStokesSolver):
             # (2.4e-2 of the speed); NavierStokesSolver does nothing there
             self._pressure_nodes = [np.intersect1d(pressure.boundary_nodes(select), self._open_nodes)
                                     for select, _, _ in self._pressures]
+            self._check_meeting()
             for select, _, total in self._pressures:
                 if total:
                     self._Velocity.add_boundary_form(DynamicPressure(self._rho), select)
@@ -333,8 +341,7 @@ class PressureCorrectionSolver(NavierStokesSolver):
                     raise ValueError('PressureCorrectionSolver: {} pressures for {} points'.format(p.shape[0], self._spaces[1].size()))
             super().set_initial_condition(velocity, time)
         except BaseException:
-            # the state given with set_U stays (it went with the error)
-            self._U, self._given_state = given
+            self._give_back_state(given)
             raise
         self._psi       = []
         self._projected = []

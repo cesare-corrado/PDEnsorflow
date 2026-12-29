@@ -133,6 +133,21 @@ class NavierStokesSolver(NonlinearPhysics):
             self._U, self._given_state = None, False
         return(given)
 
+    def _give_back_state(self, given: tuple):
+        """ after an initial condition that failed: the state given with set_U comes back
+            (it went with the error). Not set up, as it was; set up (the set-up of the
+            initial condition ran), as set_U gives it to a ready solver, or not at all if
+            its size is wrong. Without a given state the state of the set-up stays (a
+            state of None, with the solver ready, failed every later call) """
+        U, was_given = given
+        if not was_given:
+            return
+        if not self._ready_for_run:
+            self._U, self._given_state = U, True
+        elif int(tf.size(U)) == self._Assembler.size():
+            # the flag left set made the next set-up drop the equations (reaction 5.6% away)
+            self.set_U(U)
+
     def _start_at_rest(self, time: float):
         """ the equations of a start at that time: no time term (order 0, as a new form)
             and no old states; reaction() had those of the last step, and the data of its
@@ -294,8 +309,7 @@ class NavierStokesSolver(NonlinearPhysics):
             U     = np.zeros((self._Assembler.size(), 1))
             U[:self._spaces[0].size(), 0] = np.asarray(u, dtype=np.float64).ravel()
         except BaseException:
-            # the state given with set_U stays (it went with the error)
-            self._U, self._given_state = given
+            self._give_back_state(given)
             raise
         self._U    = tf.constant(U)
         self._Uold = None
