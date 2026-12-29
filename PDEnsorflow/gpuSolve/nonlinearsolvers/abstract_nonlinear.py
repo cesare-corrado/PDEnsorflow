@@ -294,7 +294,14 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
         return(tf.identity(self._LinearSolver.X()))
 
     def linear_correction(self, U: tf.Tensor, F: tf.Tensor) -> tf.Tensor:
-        """ linear_correction(U,F) returns D, with J(U) D = -F """
+        """ linear_correction(U,F) returns D, with J(U) D = -F; njacobian(),
+            linear_history() and nlinear_failed() are then those of this correction (it
+            added to those of the last solve). With F = 0 the linear solver does not run:
+            its converged() and niters() are those of its last solve """
+        self._linear_history = []
+        self._njacobian      = 0
+        self._nprecond       = 0
+        self._nlinear_failed = 0
         self._set_jacobian(U)
         return(self._solve_linear(-F, self._linear_toll))
 

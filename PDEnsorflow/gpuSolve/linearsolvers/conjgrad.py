@@ -416,6 +416,8 @@ class ConjGrad:
         solve()
         solves the linear system using CG
         """
+        # a solve that raises is not converged (converged() was that of the last one)
+        self._converged = False
         try:
             if self._verbose:
                 t0 = time()

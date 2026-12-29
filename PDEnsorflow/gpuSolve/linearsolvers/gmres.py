@@ -342,6 +342,8 @@ class GMRES:
         solve()
         solves the linear system using restarted GMRES
         """
+        # a solve that raises is not converged (converged() was that of the last one)
+        self._converged = False
         try:
             t0      = time()
             target  = max(self._toll, self._toll_rel * float(tf.norm(self._RHS)))

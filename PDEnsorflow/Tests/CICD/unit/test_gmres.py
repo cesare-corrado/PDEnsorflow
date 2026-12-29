@@ -292,3 +292,20 @@ def test_jacobi_refuses_a_zero_on_the_diagonal():
     precond = JacobiPrecond({'dtype': tf.float64})
     with pytest.raises(ValueError, match='zero on the diagonal'):
         precond.build_preconditioner(rows, cols, vals, 2)
+    # nor one missing from the pattern (a pressure with no point fixed: its rows were 0)
+    with pytest.raises(ValueError, match='zero on the diagonal'):
+        precond.build_preconditioner(rows[:3], cols[:3], vals[:3], 2)
+    with pytest.raises(RuntimeError, match='no preconditioner'):
+        precond.solve_precond_system(tf.ones((2, 1), dtype=tf.float64))
+    # entries given twice are summed (the last one was taken; a zero part was refused)
+    precond.build_preconditioner(np.array([0, 0, 1, 1]), np.array([0, 0, 1, 1]), np.array([2.0, 3.0, 2.0, 0.0]), 2)
+    np.testing.assert_allclose(precond.solve_precond_system(tf.ones((2, 1), dtype=tf.float64)).numpy()[:, 0], [0.2, 0.5])
+    # a solve that raises is not converged (converged() was that of the last solve)
+    A      = sp.csr_matrix(np.array([[2.0, 1.0], [1.0, 3.0]]))
+    solver = _solve(A, np.ones((2, 1)), tf.float64)
+    assert solver.converged()
+    solver.set_precond(JacobiPrecond({'dtype': tf.float64}))
+    solver.set_X0(tf.zeros((2, 1), dtype=tf.float64))
+    with pytest.raises(RuntimeError):
+        solver.solve()
+    assert not solver.converged()
