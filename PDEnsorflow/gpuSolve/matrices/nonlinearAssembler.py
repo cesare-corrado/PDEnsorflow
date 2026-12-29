@@ -85,6 +85,8 @@ class NonlinearAssembler:
         self._old : list             = []
         self._fixed : np.ndarray     = None
         self._free_mask : tf.Tensor  = None
+        # the free unknowns on the host, for extra_jacobian
+        self._free_host : np.ndarray = None
         # with device_arrays: for each group number, the (arrays of the batch, slice)
         # on the device, made at the first assembly
         self._device_batches : dict  = {}
@@ -187,11 +189,18 @@ class NonlinearAssembler:
                 data.pop(name, None)
             group['form_keys'] = list(new.keys())
             data.update(new)
-            for part, piece in self._device_batches.get(g, []):
-                for name in gone:
-                    part['data'].pop(name, None)
-                for name in changed:
-                    part['data'][name] = tf.constant(data[name][piece])
+            try:
+                for part, piece in self._device_batches.get(g, []):
+                    for name in gone:
+                        part['data'].pop(name, None)
+                    for name in changed:
+                        part['data'][name] = tf.constant(data[name][piece])
+            except BaseException:
+                # half updated (no memory, an interruption), the copies on the device were
+                # never repaired: the host had the new values, and nothing changed again
+                # (a residual 25% away). The next assembly cuts the group again
+                self._device_batches.pop(g, None)
+                raise
 
     def __batch_size(self, nq: int) -> int:
         """ elements per batch, from the memory of the local matrices and of the
@@ -259,10 +268,12 @@ class NonlinearAssembler:
             part = sp.csr_matrix(part)
             part.resize((self.size(), self.size()))
             total = total + part
-        if self._fixed is not None:
-            free  = sp.diags(self._free_mask.numpy()[:, 0])
-            total = free @ total @ free
         total = total.tocoo()
+        if self._fixed is not None:
+            # the entries of free rows and columns alone: the product with two diagonal
+            # matrices of the size of the problem took 31 times as long, the same values
+            keep  = self._free_host[total.row] & self._free_host[total.col]
+            total = sp.coo_matrix((total.data[keep], (total.row[keep], total.col[keep])), shape=total.shape)
         total.eliminate_zeros()
         return(tf.sparse.reorder(tf.sparse.SparseTensor(np.stack([total.row, total.col], axis=1).astype(np.int64),
                                                         tf.constant(total.data, dtype=self._dtype), (self.size(), self.size()))))
@@ -357,21 +368,29 @@ class NonlinearAssembler:
             assembler: their residual is 0 and their row and column those of the
             identity, so that a Newton correction leaves them unchanged and a
             symmetric matrix stays symmetric. """
-        dofs            = np.asarray(dofs)
-        if dofs.size > 0 and not np.issubdtype(dofs.dtype, np.integer):
-            # a mask became the unknowns 0 and 1, and 2.7 became 2, with no word
-            raise ValueError('NonlinearAssembler: fixed unknowns of type {}; give their indices'.format(dofs.dtype))
-        fixed           = np.unique(dofs.astype(np.int64))
-        if fixed.shape[0] > 0 and (fixed[0] < 0 or fixed[-1] >= self.size()):
-            # a negative one fixed the last unknowns with no word, and one too large left
-            # the new set with the mask and the Jacobian of the old one
-            raise ValueError('NonlinearAssembler: fixed unknowns from {} to {} for {} unknowns'.format(
-                fixed[0], fixed[-1], self.size()))
-        self._fixed     = fixed
+        fixed           = NonlinearAssembler.indices(dofs, self.size(), 'NonlinearAssembler')
         mask            = np.ones((self.size(), 1))
-        mask[self._fixed] = 0.0
-        self._free_mask = tf.constant(mask, dtype=self._dtype)
+        mask[fixed]     = 0.0
+        # the mask before the set: one that failed on the device left the new set with the
+        # old mask
+        free            = tf.constant(mask, dtype=self._dtype)
+        self._fixed     = fixed
+        self._free_mask = free
+        self._free_host = mask[:, 0] > 0.0
         self.__setup_fixed_entries()
+
+    @staticmethod
+    def indices(dofs: np.ndarray, size: int, owner: str) -> np.ndarray:
+        """ indices(dofs,size,owner) returns the sorted unknowns of dofs, int64, after
+            checking that they are indices from 0 to size-1: a mask became the unknowns 0
+            and 1, 2.7 became 2, and -1 the last unknown, with no word """
+        dofs  = np.atleast_1d(np.asarray(dofs))
+        if dofs.size > 0 and not np.issubdtype(dofs.dtype, np.integer):
+            raise ValueError('{}: fixed unknowns of type {}; give their indices'.format(owner, dofs.dtype))
+        fixed = np.unique(dofs.astype(np.int64))
+        if fixed.shape[0] > 0 and (fixed[0] < 0 or fixed[-1] >= size):
+            raise ValueError('{}: fixed unknowns from {} to {} for {} unknowns'.format(owner, fixed[0], fixed[-1], size))
+        return(fixed)
 
     def old_states(self) -> list:
         """ old_states() returns the vectors given to set_old_states """
@@ -553,7 +572,8 @@ class NonlinearAssembler:
             that holds them: the sum on a wall is the total force on the body, more
             accurate than the integral of the stress. With forms (boundary forms of
             add_boundary_form), only their part: no domain form and no global term """
-        U    = tf.convert_to_tensor(U)
+        # in the precision of the assembler (float64 values in one of float32 raised)
+        U    = tf.cast(tf.convert_to_tensor(U), self._dtype)
         sums = [tf.zeros((space.nnodes(), space.ncomp()), dtype=self._dtype) for space in self._spaces]
         prm  = self._parameters()
         groups = None if forms is None else [g for g, group in enumerate(self._groups) if any(group['form'] is form for form in forms)]
@@ -627,7 +647,7 @@ class NonlinearAssembler:
 
     def jacobian_values(self, U: tf.Tensor) -> tf.Tensor:
         """ jacobian_values(U) returns the entries of the Jacobian in the order of pattern() """
-        U = tf.convert_to_tensor(U)
+        U = tf.cast(tf.convert_to_tensor(U), self._dtype)
         if self._pattern is None:
             self.__setup_pattern(self._find_blocks(U))
         # variables, to add every batch in place: a sum of tensors needs three
@@ -659,7 +679,7 @@ class NonlinearAssembler:
             states: no inertia, no viscous term), in the block of the first field and 0
             elsewhere; the rows and the columns of the fixed unknowns are kept. It is the
             stiffness K(U) of a damping of Rayleigh """
-        U = tf.convert_to_tensor(U)
+        U = tf.cast(tf.convert_to_tensor(U), self._dtype)
         if self._pattern is None:
             self.__setup_pattern(self._find_blocks(U))
         block = (0, 0)

@@ -1207,3 +1207,72 @@ def test_fixed_unknowns_given_as_a_mask_or_out_of_range():
     alone     = NonlinearAssembler([space], ScalarForm())
     alone.add_boundary_form(boundary)
     np.testing.assert_allclose(assembler.reactions(U, [boundary]).numpy(), alone.reactions(U).numpy(), rtol=1.0e-13, atol=1.0e-15)
+
+
+def test_a_device_update_that_fails_and_inputs_of_another_type(monkeypatch):
+    """An update of the element data that failed on the device was never repaired (a
+    residual 25% away after the retry). MassSchur and PCDSchur took a mask or -1 as other
+    unknowns. A float32 assembler refused float64 values, and MassSchur in float32 could
+    not be built. The derivative of the global terms keeps the free entries only."""
+    import scipy.sparse as sp
+    import gpuSolve.matrices.nonlinearAssembler as assembly
+    from gpuSolve.linearsolvers import MassSchur
+    from gpuSolve.matrices.abstractForm import AbstractForm
+    from gpuSolve.matrices.scalarForm import ScalarForm
+
+    class Weighted(AbstractForm):
+        def __init__(self, n):
+            self.k = np.ones(n)
+        def element_data(self):
+            return({'k': self.k})
+        def residual(self, fields, old, x, data, params):
+            u, du = fields[0]
+            return({0: (None, data['k'][:, None, None, None] * du)})
+        def tangent(self, fields, old, x, data, params):
+            u, du = fields[0]
+            eye   = tf.eye(du.shape[-1], dtype=u.dtype)
+            one   = tf.ones_like(u)
+            return({(0, 0): (None, None, None, (data['k'][:, None, None] * one)[..., None, None, None] * eye[None, None, None, :, None, :])})
+    space  = FunctionSpace(cube_mesh(2, 4), {'order': 1})
+    form   = Weighted(space.vertices().shape[0])
+    U      = tf.constant(np.random.default_rng(0).normal(size=(space.size(), 1)))
+    device = NonlinearAssembler([space], form, {'device_arrays': True, 'batch': 10})
+    device.residual(U)
+    form.k = 2.0 * np.ones(space.vertices().shape[0])
+    constant = tf.constant
+    calls    = {'n': 0}
+
+    def flaky(*args, **kwargs):
+        calls['n'] += 1
+        if calls['n'] == 3:
+            raise MemoryError('no memory on the device')
+        return(constant(*args, **kwargs))
+    monkeypatch.setattr(assembly.tf, 'constant', flaky)
+    with pytest.raises(MemoryError):
+        device.update_element_data()
+    monkeypatch.setattr(assembly.tf, 'constant', constant)
+    device.update_element_data()
+    reference = NonlinearAssembler([space], form, {'batch': 10})
+    np.testing.assert_allclose(device.residual(U).numpy(), reference.residual(U).numpy(), rtol=1.0e-14, atol=1.0e-14)
+
+    mask = np.zeros(space.size(), dtype=bool)
+    mask[[5, 7]] = True
+    schur = MassSchur(space, 1.0)
+    for wrong in (mask, [2.7], [-1]):
+        with pytest.raises(ValueError, match='fixed unknowns'):
+            schur.set_fixed(wrong)
+
+    single = NonlinearAssembler([space], ScalarForm(diffusion=1.0), {'dtype': tf.float32})
+    assert single.residual(U).dtype == tf.float32
+    assert single.jacobian_values(U).dtype == tf.float32
+    MassSchur(space, 1.0, {'dtype': tf.float32})
+
+    n      = space.size()
+    part   = sp.random(n, n, density=0.2, random_state=3)
+    double = NonlinearAssembler([space], ScalarForm(diffusion=1.0))
+    double.add_global_term(lambda U: tf.zeros((n, 1), tf.float64), lambda U: part)
+    double.set_fixed_dofs(np.arange(0, n, 3))
+    free   = np.ones(n)
+    free[::3] = 0.0
+    J      = double.extra_jacobian(U)
+    np.testing.assert_array_equal(tf.sparse.to_dense(J).numpy(), (sp.diags(free) @ part @ sp.diags(free)).toarray())
