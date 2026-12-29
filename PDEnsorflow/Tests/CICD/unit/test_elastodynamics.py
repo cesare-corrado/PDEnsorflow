@@ -963,3 +963,112 @@ def test_an_interrupted_reaction_gives_back_the_tension():
             assert solver.solve()
         tips.append(solver.displacement()[:, 0].min())
     np.testing.assert_allclose(tips[1], tips[0], rtol=0.0, atol=1.0e-12)
+
+
+def test_a_solve_stopped_after_a_load_step_is_the_start_of_the_steps():
+    """A solve that stopped after some load steps (it failed, or was interrupted) left the
+    pressure of the start of the next step at that of the set-up: with rho_inf = 1 the tip
+    was 8% away from that of a solve to the same load."""
+    import contextlib
+    import io
+    from gpuSolve.physics.mechanics import NeoHooke
+    tips = []
+    for route in ('clean', 'interrupted', 'failed'):
+        solver = ElasticitySolver({'kappa': 50.0, 'mixed': False, 'order': 1, 'rho': 1.0, 'time_scheme': 'generalized_alpha',
+                                   'rho_inf': 1.0, 'preconditioner': 'lu', 'toll': 1.0e-12, 'toll_rel': 1.0e-12, 'load_step': 0.5})
+        solver.set_mesh(box_mesh((4, 1, 1), (4.0, 1.0, 1.0)))
+        solver.set_material(NeoHooke({'mu': 5.0}))
+        solver.impose(lambda x: x[:, 0] < 1.0e-9)
+        solver.add_pressure(lambda x: x[:, 2] < 1.0e-9, 0.05)
+        solver.finalize_for_run()
+        newton = solver.NonlinearSolver()
+        solve  = newton.solve
+        calls  = [0]
+        def second(*args):
+            calls[0] += 1
+            if calls[0] == 2:
+                if route == 'interrupted':
+                    raise KeyboardInterrupt
+                newton._maxiter = 0
+            return(solve(*args))
+        with contextlib.redirect_stdout(io.StringIO()):
+            if route == 'clean':
+                assert solver.solve(0.5)
+            else:
+                newton.solve = second
+                if route == 'interrupted':
+                    with pytest.raises(KeyboardInterrupt):
+                        solver.solve(1.0)
+                else:
+                    assert not solver.solve(1.0)
+                newton.solve, newton._maxiter = solve, 50
+            assert solver.load() == 0.5
+            for _ in range(3):
+                assert solver.advance(0.5, load=0.5)
+        deflection = solver.displacement()[:, 2]
+        tips.append(deflection[np.argmax(np.abs(deflection))])
+    print('tips', tips)
+    np.testing.assert_allclose(tips[1:], [tips[0], tips[0]], rtol=1.0e-10, atol=0.0)
+
+
+def test_the_reaction_of_a_solve_keeps_its_pressure_and_an_added_pressure_starts_at_zero():
+    """After a solve, set_pressure changed reaction() (1.0e-2); a pressure added between two
+    steps acted at w with its value of the end (1.17e-2 from the same pressure set from 0)."""
+    import contextlib
+    import io
+    clamp = lambda x: x[:, 0] < 1.0e-9
+    solver, form = _pressed_beam('generalized_alpha', 0.02)
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert solver.solve(1.0)
+    before = solver.reaction(clamp)
+    form.set_pressure(0.04)
+    np.testing.assert_allclose(solver.reaction(clamp), before, rtol=0.0, atol=1.0e-12)
+    results = []
+    for route in ('set_pressure', 'added'):
+        from gpuSolve.physics.mechanics import NeoHooke
+        solver = ElasticitySolver({'kappa': 50.0, 'mixed': False, 'order': 1, 'rho': 1.0, 'time_scheme': 'generalized_alpha',
+                                   'rho_inf': 0.5, 'preconditioner': 'lu', 'toll': 1.0e-12, 'toll_rel': 1.0e-12})
+        solver.set_mesh(box_mesh((4, 1, 1), (4.0, 1.0, 1.0)))
+        solver.set_material(NeoHooke({'mu': 5.0}))
+        solver.impose(clamp)
+        solver.add_pressure(lambda x: x[:, 1] < 1.0e-9, 0.01)
+        bottom = solver.add_pressure(lambda x: x[:, 2] < 1.0e-9, 0.0) if route == 'set_pressure' else None
+        solver.finalize_for_run()
+        with contextlib.redirect_stdout(io.StringIO()):
+            for i in range(6):
+                if i == 3 and route == 'set_pressure':
+                    bottom.set_pressure(0.05)
+                elif i == 3:
+                    solver.add_pressure(lambda x: x[:, 2] < 1.0e-9, 0.05)
+                assert solver.advance(0.5, load=1.0)
+        results.append(solver.displacement())
+    print('added against set from 0', np.abs(results[1] - results[0]).max(), 'max u', np.abs(results[0]).max())
+    np.testing.assert_allclose(results[1], results[0], rtol=0.0, atol=1.0e-12)
+
+
+def test_an_interrupted_reset_of_the_supports_keeps_their_stiffness():
+    """An error in reset_supports() left the springs with no normal stiffness."""
+    import contextlib
+    import io
+    from gpuSolve.physics.mechanics import NeoHooke
+    solver  = ElasticitySolver({'kappa': 50.0, 'mixed': False, 'order': 1, 'preconditioner': 'lu'})
+    solver.set_mesh(box_mesh((2, 1, 1), (2.0, 1.0, 1.0)))
+    solver.set_material(NeoHooke({'mu': 5.0}))
+    solver.impose(lambda x: x[:, 0] < 1.0e-9)
+    support = solver.add_support(lambda x: x[:, 2] > 1.0 - 1.0e-9, {'stiffness': 0.0, 'damping': 0.0, 'normal_stiffness': 2.0,
+                                                                   'normal_damping': 0.0}, resettable=True)
+    solver.add_pressure(lambda x: x[:, 2] < 1.0e-9, 0.2)
+    solver.finalize_for_run()
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert solver.solve(1.0)
+    assembler = solver.Assembler()
+    reactions = assembler.reactions
+    def without_springs(U):
+        if support.normal_stiffness() == 0.0:
+            raise KeyboardInterrupt
+        return(reactions(U))
+    assembler.reactions = without_springs
+    with pytest.raises(KeyboardInterrupt):
+        solver.reset_supports()
+    assembler.reactions = reactions
+    assert support.normal_stiffness() == 2.0
