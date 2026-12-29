@@ -116,6 +116,10 @@ class AMGPrecond(AbstractPrecond):
         self._require_hierarchy()
         return(float(sum(self._nnz)) / self._nnz[0])
 
+    def ready(self) -> bool:
+        """ ready() returns False with no hierarchy (none yet, or the last set-up failed) """
+        return(len(self._sizes) > 0)
+
     def _require_hierarchy(self):
         """ raises when no hierarchy is built (none yet, or the last set-up failed): an
             IndexError of an empty list before """

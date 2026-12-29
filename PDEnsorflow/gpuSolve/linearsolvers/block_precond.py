@@ -66,12 +66,22 @@ class BlockPrecond(AbstractPrecond):
         A       = np.logical_and(top, left)
         B       = np.logical_and(top, ~left)
         D       = np.logical_and(~top, ~left)
-        getattr(self._Primal, method)(I[A], J[A], np.where(I[A] == J[A], 1.0 + self._shift, 1.0) * V[A], n)
-        getattr(self._Schur, method)(I[D] - n, J[D] - n, V[D], msize - n)
-        # CSR order, whatever the order of the entries received
-        M       = sp.csr_matrix((V[B], (I[B], J[B] - n)), shape=(n, msize - n)).tocoo()
-        self._B = CSRSparseMatrix(tf.sparse.SparseTensor(np.stack([M.row, M.col], axis=1).astype(np.int64),
-                                                         tf.constant(M.data, dtype=self._dtype), M.shape))._matrix
+        try:
+            getattr(self._Primal, method)(I[A], J[A], np.where(I[A] == J[A], 1.0 + self._shift, 1.0) * V[A], n)
+            getattr(self._Schur, method)(I[D] - n, J[D] - n, V[D], msize - n)
+            # CSR order, whatever the order of the entries received
+            M       = sp.csr_matrix((V[B], (I[B], J[B] - n)), shape=(n, msize - n)).tocoo()
+            self._B = CSRSparseMatrix(tf.sparse.SparseTensor(np.stack([M.row, M.col], axis=1).astype(np.int64),
+                                                             tf.constant(M.data, dtype=self._dtype), M.shape))._matrix
+        except BaseException:
+            # half set up (the inverse of A of the new matrix, the Schur part and B of the
+            # old one) it applied with no word: 0.225 from either
+            self._B = None
+            raise
+
+    def ready(self) -> bool:
+        """ ready() returns False when the last set-up failed (or none was made) """
+        return(self._B is not None and self._Primal.ready() and self._Schur.ready())
 
     def build_preconditioner(self, I: np.ndarray, J: np.ndarray, V: np.ndarray, msize: int):
         """ build_preconditioner(I,J,V,msize): sets up the two preconditioners from
@@ -88,6 +98,8 @@ class BlockPrecond(AbstractPrecond):
 
     def solve_precond_system(self, residual: tf.constant) -> tf.constant:
         """ solve_precond_system(residual): the block triangular solve """
+        if self._B is None:
+            raise RuntimeError('BlockPrecond: not set up (the last set-up failed, or none was made)')
         r = tf.cast(residual, self._dtype)
         p = self._Schur.solve_precond_system(r[self._split:])
         u = self._Primal.solve_precond_system(r[:self._split] - tf.raw_ops.SparseMatrixMatMul(a=self._B, b=p))

@@ -49,6 +49,10 @@ class LUPrecond(AbstractPrecond):
                     setattr(self, attribute, config[attribute[1:]])
         self._factors        = None
 
+    def ready(self) -> bool:
+        """ ready() returns False with no factors (none yet, or the last set-up failed) """
+        return(self._factors is not None)
+
     def build_preconditioner(self, I: np.ndarray, J: np.ndarray, V: np.ndarray, msize: int):
         """ build_preconditioner(I,J,V,msize): factorises the matrix in sparse coo
             form; raises RuntimeError when it is singular """

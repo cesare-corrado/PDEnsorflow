@@ -110,6 +110,9 @@ class BorderedNewton(Newton):
         except Exception as err:
             print(f"Unexpected {err=}, {type(err)=}")
             raise
+        finally:
+            # used once: a solve that raised before using it left it to the next one
+            self._reference_residual = None
 
     def _linear_tolerance(self) -> float:
         """ the tolerance of the next linear solve: with adaptive_toll, that of Eisenstat
@@ -171,18 +174,23 @@ class BorderedNewton(Newton):
         scale  = (max(self._residual_history[-1], force, self._target), max(self._border_history[-1], change, self._toll_border))
         merit  = self._residual_history[-1] / scale[0] + self._border_history[-1] / scale[1]
         s      = 1.0
-        for _ in range(self._max_halvings + 1):
-            border.set_values(lam + s * dlam)
-            Unew  = U + tf.constant(s, dtype=dU.dtype) * dU
-            Rnew  = self._Problem.residual(Unew)
-            gnew  = np.asarray(border.residual(Unew), dtype=np.float64)
-            norm  = float(tf.norm(Rnew))
-            gmax  = float(np.abs(gnew).max())
-            value = norm / scale[0] + gmax / scale[1]
-            if np.isfinite(value) and (self._line_search_on == 'none' or value <= (1.0 - 1.0e-4 * s) * merit):
-                self._residual_history.append(norm)
-                self._border_history.append(gmax)
-                return(Unew, Rnew, lam + s * dlam, gnew)
-            s *= 0.5
+        try:
+            for _ in range(self._max_halvings + 1):
+                border.set_values(lam + s * dlam)
+                Unew  = U + tf.constant(s, dtype=dU.dtype) * dU
+                Rnew  = self._Problem.residual(Unew)
+                gnew  = np.asarray(border.residual(Unew), dtype=np.float64)
+                norm  = float(tf.norm(Rnew))
+                gmax  = float(np.abs(gnew).max())
+                value = norm / scale[0] + gmax / scale[1]
+                if np.isfinite(value) and (self._line_search_on == 'none' or value <= (1.0 - 1.0e-4 * s) * merit):
+                    self._residual_history.append(norm)
+                    self._border_history.append(gmax)
+                    return(Unew, Rnew, lam + s * dlam, gnew)
+                s *= 0.5
+        except BaseException:
+            # an error (an interruption) left the border at a trial value
+            border.set_values(lam)
+            raise
         border.set_values(lam)
         return(None)
