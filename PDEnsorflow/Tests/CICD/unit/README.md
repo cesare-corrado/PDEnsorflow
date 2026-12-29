@@ -112,7 +112,7 @@ Stress and tangent against automatic differentiation of the energy, rigid rotati
 a block in closed form, manufactured solutions with one and two fields.
 
 The material `HolzapfelOgden` has terms of C itself, not only of its part without change of
-volume; both volume laws are checked, on the Jacobian and on a block under pressure. Its default switch is the step (the definition of the benchmark, whose tables use the smooth one with k = 100): the smooth one is not convex below I = 1, and a cantilever with it stops at a load of 0.39.
+volume; both volume laws are checked, on the Jacobian and on a block under pressure. Its default switch is the step (the definition of the benchmark, whose tables use the smooth one with k = 100): the smooth one is not convex below I = 1, and a cantilever with it stops at a load of 0.39. At rest no fibre is stretched (f . C f - 1 is the rounding of the unit vector: the step took some fibres as stretched, others on the GPU, a stiffness 0.22 away).
 
 `Guccione` and `NeoHooke` with values per element, and `RegionMaterial`: against the same
 material with the number of each element, and a block of two halves solved both ways.
@@ -245,7 +245,8 @@ step keeps its pressures and its activation times and that of the same state giv
 `set_U` (5.0e-3, 0.68 and 0.20 away), and an interrupted `reaction()` gives back the tension.
 A solve stopped after some load steps is the start of the next steps (a tip 8% away at
 rho_inf = 1); the reaction of a solve keeps its pressures (1.0e-2); a pressure added between
-steps starts from 0 at w (1.17e-2); an interrupted `reset_supports` keeps the stiffness.
+steps starts from 0 at w (1.17e-2); an interrupted `reset_supports` keeps the stiffness. A new
+mesh starts the clock of `TanhTension` again (9.9 kPa where a new run has 2.1).
 Damping of Rayleigh: the mass damping in the Jacobian, the stiffness of the volume against
 differences, a free flight slowed as the scalar ODE with the same scheme (a translation is
 not damped by the stiffness term), and the relaxation with the time constant

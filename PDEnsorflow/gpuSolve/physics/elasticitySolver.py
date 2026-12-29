@@ -40,7 +40,7 @@ class ElasticitySolver(NonlinearPhysics):
     when rho_inf = 1); the displacement is that of the end, the pressure that of the time
     where the equations hold. The viscosity of the material, the damping of Rayleigh
     (mass_damping rho M + stiffness_damping K, with K the stiffness of the volume at the
-    beginning of the step) and the dashpots of add_support act in both cases. solve() finds a state of rest: it
+    beginning of the step, with the active tension of the step) and the dashpots of add_support act in both cases. solve() finds a state of rest: it
     has none of these terms, and sets the velocity to zero.
 
     A circulation (set_circulation) joins the cavities of add_cavity to a model of zero
@@ -392,7 +392,11 @@ class ElasticitySolver(NonlinearPhysics):
     def _damping_force(self, U: tf.Tensor) -> tf.Tensor:
         """ stiffness_damping K v, with K the stiffness at the beginning of the step and v
             the velocity of the configuration of the equations; its derivative is in the
-            Jacobian (set_jacobian_addition). Zero outside a step in time """
+            Jacobian (set_jacobian_addition). Zero outside a step in time. K of the
+            beginning keeps the term linear in the step, but at large motion its change
+            over the step makes the scheme of first order (a cantilever: orders 1.1 to 1.2
+            against 1.8 to 2.1 without it; 2.0 at small amplitude); K holds the tangent of
+            the active tension advanced to the end of the step """
         if self._damping is None:
             return(tf.zeros((1, 1), dtype=U.dtype))
         K, rate, v0 = self._damping
@@ -909,6 +913,9 @@ class ElasticitySolver(NonlinearPhysics):
         for cavity, pressure in zip(self._cavities, self._given_pressures):
             cavity.set_pressure(pressure)
         self._U             = None
+        if self._Active is not None:
+            # the clock of a tension that start() does not set (TanhTension kept running)
+            self._Active.Tension().restart()
         # those of the old mesh (a set_U before the set-up kept them, 0.005 away)
         self._kept_reactions = None
         self._old_set_up     = True

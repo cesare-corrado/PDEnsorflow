@@ -77,15 +77,15 @@ class HolzapfelOgden(AbstractMaterial):
         return(slope * eye, 2.0 * self._b * slope[..., None, None] * contract('AB,CD->ABCD', eye, eye))
 
     # ---- the terms of the directions, of C -----------------------------------
-    def _along(self, I: tf.Tensor, a: float, b: float) -> tuple:
-        """ the term of a direction, with its two derivatives with respect to I """
-        x      = I - 1.0
+    def _along(self, x: tf.Tensor, a: float, b: float) -> tuple:
+        """ the term of a direction, with its two derivatives with respect to I, from
+            x = I - 1 """
         grow   = tf.exp(b * x * x)
         e      = 0.5 * a / b * (grow - 1.0)
         e1     = a * x * grow
         e2     = a * grow * (1.0 + 2.0 * b * x * x)
         if self._switch is None:
-            h  = tf.cast(x > 0.0, I.dtype)
+            h  = tf.cast(x > 0.0, x.dtype)
             return(h * e, h * e1, h * e2)
         h      = tf.sigmoid(self._switch * x)
         h1     = self._switch * h * (1.0 - h)
@@ -102,9 +102,15 @@ class HolzapfelOgden(AbstractMaterial):
         """ (energy, first derivative, second derivative, 2 dI/dC) of the three terms """
         f, s = data['fibre'], data['sheet']
         I    = lambda x, y: contract('...A,...AB,...B->...', x, C, y)
+        # I - 1 as f . (C - 1) f, zero at rest: f . C f - 1 is |f|^2 - 1 there, +-2e-16 by
+        # the rounding of the unit vectors, and the step switch took a fibre as stretched
+        # at some points and not at others (the tangent of af, 300 times a), with another
+        # choice on the GPU: the stiffness at rest differed by 0.22, and a step with the
+        # damping of the stiffness by 1.3e-2
+        x    = lambda y: contract('...A,...AB,...B->...', y, C - tf.eye(C.shape[-1], dtype=C.dtype), y)
         M    = lambda x, y: contract('eqA,eqB->eqAB', x, y)
-        return([(*self._along(I(f, f), self._af, self._bf), 2.0 * M(f, f)),
-                (*self._along(I(s, s), self._as, self._bs), 2.0 * M(s, s)),
+        return([(*self._along(x(f), self._af, self._bf), 2.0 * M(f, f)),
+                (*self._along(x(s), self._as, self._bs), 2.0 * M(s, s)),
                 (*self._across(I(f, s)), M(f, s) + M(s, f))])
 
     def energy_of_volume(self, C: tf.Tensor, data: dict) -> tf.Tensor:

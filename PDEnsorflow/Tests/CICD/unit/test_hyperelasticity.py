@@ -352,6 +352,24 @@ def test_holzapfel_ogden_default_switch_is_the_step():
     step   = HolzapfelOgden(fibre)
     assert step._switch is None
     I      = tf.constant(np.linspace(0.9, 1.1, 2001), dtype=tf.float64)
-    curve  = [material._along(I, material._af, material._bf)[2].numpy().min() for material in (smooth, step)]
+    curve  = [material._along(I - 1.0, material._af, material._bf)[2].numpy().min() for material in (smooth, step)]
     print('least second derivative of the fibre term (kPa): smooth', curve[0], 'step', curve[1])
     assert curve[0] < -2.0 and curve[1] >= 0.0
+
+
+def test_a_fibre_at_rest_is_not_stretched():
+    """At rest f . C f - 1 is |f|^2 - 1, +-2e-16 by the rounding of the unit vectors: the
+    step switch took the fibre as stretched at some points (the tangent of af, 300 times
+    a), and the GPU at others (the stiffness at rest differed by 0.22)."""
+    rng    = np.random.default_rng(3)
+    nelem  = 200
+    fibres = rng.normal(size=(nelem, 3))
+    sheets = rng.normal(size=(nelem, 3))
+    data   = None
+    D      = []
+    for scale in (1.0, 0.0):
+        material = HolzapfelOgden({'fibres': fibres, 'sheets': sheets, 'af': 18.472 * scale, 'as': 2.481 * scale})
+        data     = {k: tf.constant(v) for k, v in material.element_data().items()}
+        C        = tf.constant(np.broadcast_to(np.eye(3), (nelem, 2, 3, 3)).copy())
+        D.append(material.derivatives_of_volume(C, data, True)[1].numpy())
+    np.testing.assert_array_equal(D[0], D[1])
