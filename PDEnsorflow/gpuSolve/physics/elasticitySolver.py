@@ -982,6 +982,8 @@ class ElasticitySolver(NonlinearPhysics):
             new mesh with the last pressure of the old run). A circulation keeps its state:
             give a new one with set_circulation to start it again. """
         super().set_mesh(mesh)
+        # also for the same object: set_Pts moved its nodes
+        self._facet_space = None
         self._drop_empty_selections()
         for cavity, pressure in zip(self._cavities, self._given_pressures):
             cavity.set_pressure(pressure)

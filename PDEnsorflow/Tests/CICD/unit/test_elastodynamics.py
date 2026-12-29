@@ -1336,3 +1336,29 @@ def test_an_interrupted_start_of_the_damping_leaves_no_damping():
         assert solver.solve(1.0)
         tips.append(solver.displacement()[np.argmax(solver.space().coordinates()[:, 0]), 2])
     np.testing.assert_allclose(tips[1], tips[0], rtol=1.0e-12)
+
+
+def test_a_moved_mesh_drops_the_selections_and_one_value_from_a_function():
+    """set_Pts and set_mesh with the same object kept the facets of the old nodes: a
+    pressure that took nothing stayed. A function of one value for one component was
+    refused."""
+    from gpuSolve.physics.mechanics import NeoHooke
+    mesh   = box_mesh((4, 2, 2), (4.0, 1.0, 1.0))
+    solver = ElasticitySolver({'kappa': 50.0, 'preconditioner': 'lu'})
+    solver.set_mesh(mesh)
+    solver.set_material(NeoHooke({'mu': 1.0}))
+    solver.impose(lambda x: x[:, 0] < 1.0e-9)
+    solver.add_pressure(lambda x: x[:, 0] > 4.0 - 1.0e-9, 0.01)
+    assert solver.solve()
+    mesh.set_Pts(mesh.Pts() * 0.5)
+    solver.set_mesh(mesh)
+    solver.impose(lambda x: x[:, 0] > 2.0 - 1.0e-9, lambda x, t: np.array([0.1]), [0])
+    assert solver.solve()
+    np.testing.assert_allclose(solver.displacement()[:, 0].max(), 0.1, rtol=1.0e-12)
+
+    turned = ElasticitySolver({'kappa': 50.0, 'preconditioner': 'lu'})
+    turned.set_mesh(box_mesh((1, 1), (1.0, 1.0)))
+    with pytest.raises(ValueError, match='a condition of shape'):
+        turned._condition_values(lambda x, t: np.stack([x[:, 0], 2.0 * x[:, 0]]), np.array([[0.0, 0.0], [1.0, 0.0]]), 0.0, 2)
+    np.testing.assert_allclose(turned._condition_values(lambda x, t: np.stack([x[:, 0], 2.0 * x[:, 0]], axis=1),
+                                                        np.array([[0.0, 0.0], [1.0, 0.0]]), 0.0, 2), [[0.0, 0.0], [1.0, 2.0]])
