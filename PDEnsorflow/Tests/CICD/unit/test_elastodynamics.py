@@ -1181,6 +1181,28 @@ def test_two_openings_that_touch_are_refused():
         apart.setup(other)
     with pytest.raises(RuntimeError, match='not set up'):
         apart.volume(np.zeros((other.nnodes(), 3)))
+    # the other public results too: the force on the caps was zeros of the new mesh
+    U = np.zeros((other.size(), 1))
+    for result in (lambda: apart.cap_residual(U), lambda: apart.cap_jacobian(U), apart.lining_sign,
+                   lambda: apart.lining_gradient(np.zeros((other.nnodes(), 3))),
+                   lambda: apart.cap_gradient(np.zeros((other.nnodes(), 3)))):
+        with pytest.raises(RuntimeError, match='not set up'):
+            result()
+
+
+def test_a_closed_lining_in_two_dimensions():
+    """A closed curve in 2D could not be set up (the mean nodes of no opening raised),
+    while a closed surface in 3D could."""
+    from gpuSolve.physics.mechanics import CavityVolume
+    for order in (1, 2):
+        space  = FunctionSpace(box_mesh((4, 4), (2.0, 1.0)), {'order': order, 'ncomp': 2})
+        cavity = CavityVolume(lambda x: np.ones(x.shape[0], dtype=bool))
+        cavity.setup(space)
+        assert cavity.openings() == 0
+        np.testing.assert_allclose(cavity.volume(np.zeros((space.nnodes(), 2))), 2.0, rtol=1.0e-13)
+        # under u = 0.1 x the area grows by 1.1^2
+        x = space.coordinates()[:, :2]
+        np.testing.assert_allclose(cavity.volume(0.1 * x), 2.0 * 1.21, rtol=1.0e-13)
 
 
 def test_the_target_of_a_predicted_step_under_a_ramp_of_the_load():

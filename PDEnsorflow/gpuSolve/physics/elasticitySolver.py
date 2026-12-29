@@ -448,29 +448,36 @@ class ElasticitySolver(NonlinearPhysics):
         # the new form has no rates: reaction() lost the inertia and the damping of the
         # last step (a free residual of 1.3e-2)
         self._set_rates(*self._rates)
-        self._Border = None
-        if self._Circulation is not None:
-            self._Border = CavityBorder(self._cavities, self._Circulation, self._Assembler.free_mask())
-            self._Border.setup(self._spaces[0].size(), np.zeros(self._spaces[0].size()))
-            if old is not None and old.Circulation() is self._Circulation and old.size() == len(self._cavities):
-                # a second set-up of the same circulation: the solid and the circulation are
-                # where the last step left them. The rest volumes put in the chambers were
-                # 187 mm3 off until the next step; and with _circulation_U dropped, that
-                # step forgot the pressures of w, which a failure did not give back (a
-                # free residual of 0.65)
-                if old.last_w() is not None:
-                    self._Border.commit(old.last_w())
-            else:
-                self._Circulation.set_cavity_volumes(self._Border.rest())
-                self._circulation_U = None
-            solver = BorderedNewton(self._Assembler, self._LinearSolver,
-                                    {'toll': self._toll, 'toll_rel': self._toll_rel, 'linear_toll': self._linear_toll,
-                                     'adaptive_toll': self._adaptive_toll, 'warm_columns': self._warm_columns,
-                                     'maxiter': self._maxiter, 'line_search_on': self._LINE_SEARCH, 'verbose': self._verbose})
-            # the energy of the solid: solve(), with no border, is Newton's with it (the
-            # residual search failed four load steps of a bending cantilever); the bordered
-            # step uses its own merit search for any choice but 'none'
-            self._NonlinearSolver = solver
+        try:
+            self._Border = None
+            if self._Circulation is not None:
+                self._Border = CavityBorder(self._cavities, self._Circulation, self._Assembler.free_mask())
+                self._Border.setup(self._spaces[0].size(), np.zeros(self._spaces[0].size()))
+                if old is not None and old.Circulation() is self._Circulation and old.size() == len(self._cavities):
+                    # a second set-up of the same circulation: the solid and the circulation are
+                    # where the last step left them. The rest volumes put in the chambers were
+                    # 187 mm3 off until the next step; and with _circulation_U dropped, that
+                    # step forgot the pressures of w, which a failure did not give back (a
+                    # free residual of 0.65)
+                    if old.last_w() is not None:
+                        self._Border.commit(old.last_w())
+                else:
+                    self._Circulation.set_cavity_volumes(self._Border.rest())
+                    self._circulation_U = None
+                solver = BorderedNewton(self._Assembler, self._LinearSolver,
+                                        {'toll': self._toll, 'toll_rel': self._toll_rel, 'linear_toll': self._linear_toll,
+                                         'adaptive_toll': self._adaptive_toll, 'warm_columns': self._warm_columns,
+                                         'maxiter': self._maxiter, 'line_search_on': self._LINE_SEARCH, 'verbose': self._verbose})
+                # the energy of the solid: solve(), with no border, is Newton's with it (the
+                # residual search failed four load steps of a bending cantilever); the bordered
+                # step uses its own merit search for any choice but 'none'
+                self._NonlinearSolver = solver
+        except BaseException as err:
+            # the solver of the parent was marked ready: the next advance ran without the
+            # circulation, with a plain Newton method
+            self._ready_for_run = False
+            print(f"Unexpected {err=}, {type(err)=}")
+            raise
 
     def _new_preconditioner(self, fixed: np.ndarray) -> AbstractPrecond:
         if self._preconditioner == 'lu':

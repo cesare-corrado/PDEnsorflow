@@ -140,6 +140,9 @@ class CavityVolume:
             ends   = np.setdiff1d(facets[:, 1], facets[:, 0])
             if starts.shape[0] != ends.shape[0] or np.unique(facets[:, 0]).shape[0] != facets.shape[0]:
                 raise ValueError('CavityVolume: the lining is not made of curves with one direction')
+            if starts.shape[0] == 0:
+                # a closed curve: no cap (the mean nodes of no opening raised)
+                return(np.zeros((0, order + 1), dtype=int), sp.csr_matrix((0, n)), 0)
             graph  = sp.coo_matrix((np.ones(facets.shape[0]), (facets[:, 0], facets[:, 1])), shape=(n, n))
             _, label = connected_components(graph, directed=False)
             cap, rows = [], []
@@ -269,6 +272,8 @@ class CavityVolume:
         """ cap_residual(U) returns the force of the cavity pressure on the nodes of the
             openings, as a term of the residual of the displacement (the first unknowns of
             U), shape (nnodes*dim,1) """
+        # after a failed set-up the openings are 0: zeros of the new mesh with no word
+        self._require_setup()
         if self._openings == 0 or self._pressure == 0.0:
             return(np.zeros((self._nreal * self._dim, 1)))
         u = np.asarray(U)[:self._nreal * self._dim]
@@ -277,6 +282,7 @@ class CavityVolume:
     def cap_jacobian(self, U) -> sp.csr_matrix:
         """ cap_jacobian(U) returns the derivative of cap_residual, shape
             (nnodes*dim,nnodes*dim), or None when it is zero """
+        self._require_setup()
         if self._openings == 0 or self._pressure == 0.0:
             return(None)
         u    = np.asarray(U)[:self._nreal * self._dim]
@@ -330,15 +336,18 @@ class CavityVolume:
     def lining_gradient(self, displacement: np.ndarray) -> np.ndarray:
         """ lining_gradient(displacement) returns the part of dV/du from the lining: the force
             of a unit cavity pressure on it """
+        self._require_setup()
         return(self._orientation * self._surface_loads(displacement)[1][:self._nreal])
 
     def cap_gradient(self, displacement: np.ndarray) -> np.ndarray:
         """ cap_gradient(displacement) returns the part of dV/du from the caps, at the nodes
             of the openings: zero for a closed lining """
+        self._require_setup()
         L = self._surface_loads(displacement)[2]
         return(self._orientation * (L[:self._nreal] + self._means.T @ L[self._nreal:]))
 
     def lining_sign(self) -> float:
         """ lining_sign() returns the pressure of a PressureLoad on the lining for a unit
             cavity pressure: 1 when the normals out of the solid point into the cavity """
+        self._require_setup()
         return(-self._orientation)
