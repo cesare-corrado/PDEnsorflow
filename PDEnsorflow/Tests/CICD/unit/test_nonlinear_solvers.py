@@ -530,7 +530,8 @@ def test_the_linear_tolerance_stays_above_the_round_off():
         values = tf.constant(A.data, dtype=dtype)
         newton._values = values
         linear.set_matrix(tf.sparse.SparseTensor(np.stack([A.row, A.col], axis=1).astype(np.int64), values, A.shape))
-        newton._solve_linear(tf.ones((n, 1), dtype=dtype), 1.0e-6)
+        # the solve itself: _solve_linear gives the tolerances back
+        newton._solve_linear_owned(tf.ones((n, 1), dtype=dtype), 1.0e-6)
         assert np.isclose(linear.toll_rel(), expected, rtol=1.0e-12)
 
 
@@ -1385,3 +1386,18 @@ def test_a_boundary_form_or_an_update_that_fails_leaves_nothing_half_done(monkey
             solved = kind(problem, GMRES()).solve(tf.fill((n, 1), tf.constant(2.0, tf.float32)))
             assert solved.dtype == tf.float64
             np.testing.assert_allclose(solved.numpy(), 1.0, rtol=1.0e-6)
+
+
+def test_the_tolerances_of_the_linear_solver_are_given_back():
+    """Newton left toll 0 and its last toll_rel in a linear solver shared with other solves."""
+    n      = 6
+    exact  = 1.0 + 0.1 * np.arange(n)[:, None]
+    b      = exact**3 + exact + 0.2 * np.vstack([exact[1:], [[0.0]]])
+    prob   = _Algebraic(lambda u: u**3 + u - b, lambda u: 3 * u**2 + 1.0, n, coupling=0.2)
+    linear = _linear()
+    linear.set_toll(1.0e-5)
+    linear.set_toll_rel(0.0)
+    solver = Newton(prob, linear, {'toll': 1.0e-12, 'toll_rel': 0.0})
+    solver.solve(tf.zeros((n, 1), tf.float64))
+    assert solver.converged()
+    assert (linear.toll(), linear.toll_rel()) == (1.0e-5, 0.0)
