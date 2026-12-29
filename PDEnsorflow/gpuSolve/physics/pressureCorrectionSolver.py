@@ -108,6 +108,8 @@ class PressureCorrectionSolver(NavierStokesSolver):
             # the correction is grad(phi)/(rho a0) and the Poisson problem has rho a0 div u:
             # without density every step failed, with no reason given
             raise ValueError('PressureCorrectionSolver: rho = {} must be positive; use NavierStokesSolver for a flow without inertia'.format(self._rho))
+        # those given before the mesh
+        self._check_given(self._pressures, self._slip)
         super().finalize_for_run()
 
     def set_mesh(self, mesh: Triangulation):
@@ -137,22 +139,49 @@ class PressureCorrectionSolver(NavierStokesSolver):
             flow given 0 where it was open moved by 1.8e-2); kept, they had the given part
             of the first step of the run (1e-2) """
         given = self._given_nodes() if self._applied is not None and self._given_before is None else None
-        self._check_overlap(select)
+        self._check_given(self._pressures + [(select, value, total)], self._slip)
         super().impose_pressure(select, value, total)
         if given is not None:
             self._given_before = given
 
-    def _check_overlap(self, select):
-        """ refuses a given pressure on facets that one has already: NavierStokesSolver adds
-            the two values there; here the boundary term of the coupling came twice and the
-            points took the last value, a third flow (1.3e-2 of the speed away) """
+    def add_slip_wall(self, select, penalty: float):
+        """ add_slip_wall(select,penalty): as in NavierStokesSolver; not on the facets of a
+            given pressure (see _check_given) """
+        self._check_given(self._pressures, self._slip + [(select, penalty)])
+        super().add_slip_wall(select, penalty)
+
+    def _check_given(self, pressures: list, slip: list):
+        """ refuses given pressures that the method cannot hold: (1) two on the same
+            facets (NavierStokesSolver adds the two values; here the coupling counted the
+            facets twice and the points took the last value, a third flow 1.3e-2 away);
+            (2) one on the facets of a slip wall (its points are not those of the Poisson
+            problem: 5.7e-2 from the flow of NavierStokesSolver); (3) two of different
+            values that meet at a point (the point takes one value, and the force on the
+            facets of the other is wrong: 0.5 of the speed at a corner, the same on a finer
+            mesh). Without a mesh it waits for finalize_for_run """
+        if self._Domain is None:
+            return
         space  = self._facets_of_mesh()
-        centre = np.mean(space.coordinates()[space.boundary_facets()], axis=1)
-        new    = np.asarray(select(centre), dtype=bool)
-        for other, _, _ in self._pressures:
-            if np.any(new & np.asarray(other(centre), dtype=bool)):
-                raise ValueError('PressureCorrectionSolver: the selection shares facets with a given pressure; '
-                                 'give one pressure there (a function of the time for one that changes)')
+        facets = space.boundary_facets()
+        centre = np.mean(space.coordinates()[facets], axis=1)
+
+        def taken(select) -> np.ndarray:
+            return(np.ones(facets.shape[0], dtype=bool) if select is None else np.asarray(select(centre), dtype=bool))
+
+        def same(a: tuple, b: tuple) -> bool:
+            return(a[2] == b[2] and not callable(a[1]) and not callable(b[1]) and float(a[1]) == float(b[1]))
+        walls = [taken(select) for select, _ in slip]
+        given = [taken(select) for select, _, _ in pressures]
+        for i, mask in enumerate(given):
+            if any(np.any(mask & wall) for wall in walls):
+                raise ValueError('PressureCorrectionSolver: a given pressure on the facets of a slip wall')
+            for j in range(i):
+                if np.any(mask & given[j]):
+                    raise ValueError('PressureCorrectionSolver: the selection shares facets with a given pressure; '
+                                     'give one pressure there (a function of the time for one that changes)')
+                if not same(pressures[i], pressures[j]) and np.intersect1d(facets[mask], facets[given[j]]).shape[0] > 0:
+                    raise ValueError('PressureCorrectionSolver: two given pressures of different values meet at a '
+                                     'point; leave an open facet between them, or use NavierStokesSolver')
 
     def _given_nodes(self) -> np.ndarray:
         """ the pressure points of the given pressures of the present set-up """
@@ -291,17 +320,22 @@ class PressureCorrectionSolver(NavierStokesSolver):
         """ set_initial_condition(velocity,time,pressure): as in NavierStokesSolver, with
             the pressure at the mesh points, an array (npt,) or a function of their
             position. Unlike there the pressure matters: the first step starts from it. """
-        p = None
-        self._drop_given_state()
-        if pressure is not None:
-            # before the velocity: a pressure that fails left the new velocity at the new
-            # time with no pressure
-            self._require_ready()
-            p = pressure(self._spaces[1].coordinates()) if callable(pressure) else pressure
-            p = np.asarray(p, dtype=np.float64).reshape(-1, 1)
-            if p.shape[0] != self._spaces[1].size():
-                raise ValueError('PressureCorrectionSolver: {} pressures for {} points'.format(p.shape[0], self._spaces[1].size()))
-        super().set_initial_condition(velocity, time)
+        p     = None
+        given = self._drop_given_state()
+        try:
+            if pressure is not None:
+                # before the velocity: a pressure that fails left the new velocity at the
+                # new time with no pressure
+                self._require_ready()
+                p = pressure(self._spaces[1].coordinates()) if callable(pressure) else pressure
+                p = np.asarray(p, dtype=np.float64).reshape(-1, 1)
+                if p.shape[0] != self._spaces[1].size():
+                    raise ValueError('PressureCorrectionSolver: {} pressures for {} points'.format(p.shape[0], self._spaces[1].size()))
+            super().set_initial_condition(velocity, time)
+        except BaseException:
+            # the state given with set_U stays (it went with the error)
+            self._U, self._given_state = given
+            raise
         self._psi       = []
         self._projected = []
         self._applied   = None

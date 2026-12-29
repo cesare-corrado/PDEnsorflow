@@ -532,6 +532,13 @@ def test_a_given_state_starts_with_no_history(kind):
     solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
     with pytest.raises(ValueError, match='no boundary facet'):
         solver.impose_pressure(lambda x: x[:, 0] > 5.0, 0.0)
+    # an initial condition that fails keeps a state given with set_U (it went)
+    size   = fresh.U().shape[0]
+    given  = _driven(kind, mesh)
+    given.set_U(0.3 * np.ones((size, 1)))
+    with pytest.raises(ValueError):
+        given.set_initial_condition(np.zeros((7, 2)), 0.0)
+    np.testing.assert_array_equal(given.U(), 0.3 * np.ones((size, 1)))
     fresh  = _driven(kind, mesh)
     fresh.set_U(np.zeros((10, 1)))
     with pytest.raises(ValueError, match='set_U'):
@@ -581,6 +588,24 @@ def test_given_pressures_on_the_same_facets_or_on_walls():
     solver.impose_pressure(_left, 1.0, False)
     with pytest.raises(ValueError, match='shares facets'):
         solver.impose_pressure(lambda x: x[:, 0] < 0.2, 0.5, False)
+    # on a slip wall (5.7e-2 from NavierStokesSolver), in both orders
+    with pytest.raises(ValueError, match='slip wall'):
+        solver.add_slip_wall(lambda x: x[:, 0] < 0.2, 30.0)
+    solver.add_slip_wall(lambda x: x[:, 1] > 1.0 - 1.0e-9, 30.0)
+    with pytest.raises(ValueError, match='slip wall'):
+        solver.impose_pressure(lambda x: x[:, 0] > 1.8, 0.0, False)
+    # two of different values that meet at a point (0.5 of the speed at a corner); of the
+    # same value they may
+    with pytest.raises(ValueError, match='meet at a point'):
+        solver.impose_pressure(lambda x: x[:, 1] < 1.0e-9, 0.3, False)
+    solver.impose_pressure(lambda x: x[:, 1] < 1.0e-9, 1.0, False)
+    # before a mesh, and on the whole boundary: checked at the set-up (they raised)
+    other  = PressureCorrectionSolver({'mu': 0.5, 'dt': 0.5})
+    other.impose_pressure(None, 0.0, False)
+    other.add_slip_wall(_walls, 30.0)
+    other.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+    with pytest.raises(ValueError, match='slip wall'):
+        other.finalize_for_run()
     flows = []
     for select in (_left, lambda x: x[:, 0] < 0.2):
         solver = PressureCorrectionSolver({'mu': 0.0, 'dt': 0.05, 'linear_toll': 1.0e-10, 'graddiv': 0.1, 'sweeps': 6})
