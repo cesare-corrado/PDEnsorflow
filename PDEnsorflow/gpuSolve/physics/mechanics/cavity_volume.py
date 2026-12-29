@@ -168,7 +168,12 @@ class CavityVolume:
         open_  = edges[border]
         if open_.shape[0] == 0:
             return(np.zeros((0, facets.shape[1]), dtype=int), sp.csr_matrix((0, n)), 0)
-        ring   = np.unique(open_[:, :2])
+        ring, degree = np.unique(open_[:, :2], return_counts=True)
+        if np.any(degree > 2):
+            # two openings that share a vertex were one, with one cap whose apex is the mean
+            # of both rings: the cones crossed the cavity (a volume 2.2% away, with no word)
+            raise ValueError('CavityVolume: {} vertices are on the border of two openings; the rings of the '
+                             'openings must not touch'.format(int(np.sum(degree > 2))))
         graph  = sp.coo_matrix((np.ones(open_.shape[0]), (open_[:, 0], open_[:, 1])), shape=(n, n))
         _, label = connected_components(graph, directed=False)
         loops, label = np.unique(label[ring], return_inverse=True)
