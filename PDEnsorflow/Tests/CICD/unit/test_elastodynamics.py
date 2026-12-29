@@ -777,10 +777,14 @@ def test_a_solve_then_a_failed_step_keeps_the_reaction(scheme):
     import io
     from gpuSolve.physics.mechanics import PrescribedTension
     clamp = lambda x: x[:, 0] < 1.0e-9
-    for mode in ('fail', 'interrupt'):
+    for mode, given in (('fail', False), ('interrupt', False), ('fail', True), ('interrupt', True)):
         solver, tension = _tensed_beam(lambda nelem: PrescribedTension(1.0, nelem), scheme)
         with contextlib.redirect_stdout(io.StringIO()):
             assert solver.solve()
+            if given:
+                # a step, then its state given again: nothing was kept (1.0 at the clamp)
+                assert solver.advance(1.0, load=1.0)
+                solver.set_U(tf.identity(solver.U()))
         before  = solver.reaction(clamp)
         tension.set_tension(2.0)
         newton  = solver.NonlinearSolver()
@@ -796,7 +800,7 @@ def test_a_solve_then_a_failed_step_keeps_the_reaction(scheme):
             with pytest.raises(KeyboardInterrupt):
                 solver.advance(1.0, load=1.0)
             newton.solve = solve
-        print(scheme, mode, 'change of the reaction', np.abs(solver.reaction(clamp) - before).max())
+        print(scheme, mode, 'set_U', given, 'change of the reaction', np.abs(solver.reaction(clamp) - before).max())
         np.testing.assert_allclose(solver.reaction(clamp), before, rtol=0.0, atol=1.0e-11)
 
 
@@ -824,3 +828,41 @@ def test_a_new_mesh_with_a_given_state_has_no_old_reactions():
     fresh  = beam(10.0)
     print('reaction at rest on the new mesh', solver.reaction(clamp), 'new solver', fresh.reaction(clamp))
     np.testing.assert_allclose(solver.reaction(clamp), fresh.reaction(clamp), rtol=0.0, atol=1.0e-11)
+    # the same mesh object again: a start at rest too
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert fresh.solve()
+    fresh.set_mesh(fresh.Domain())
+    fresh.set_U(rest)
+    print('reaction at rest on the same mesh', fresh.reaction(clamp))
+    np.testing.assert_allclose(fresh.reaction(clamp), 0.0, rtol=0.0, atol=1.0e-11)
+
+
+@pytest.mark.parametrize('mode', ['fail', 'interrupt'])
+def test_a_solve_that_does_not_move_the_solid_keeps_its_motion(mode):
+    """A solve that failed or was interrupted dropped the velocity of the run (0.35 to 0)
+    and the reaction of the last step (a free residual of 0.084)."""
+    import contextlib
+    import io
+    from gpuSolve.physics.mechanics import PrescribedTension
+    clamp = lambda x: x[:, 0] < 1.0e-9
+    solver, tension = _tensed_beam(lambda nelem: PrescribedTension(1.0, nelem), 'bossak')
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert solver.advance(0.5, load=1.0)
+        tension.set_tension(1.5)
+        assert solver.advance(0.5, load=1.0)
+    before   = solver.reaction(clamp)
+    velocity = solver.velocity()
+    newton   = solver.NonlinearSolver()
+    if mode == 'fail':
+        newton._maxiter = 0
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert not solver.solve(1.0)
+    else:
+        def interrupt(U0):
+            raise KeyboardInterrupt
+        newton.solve = interrupt
+        with pytest.raises(KeyboardInterrupt):
+            solver.solve(1.0)
+    print(mode, 'velocity', np.abs(solver.velocity()).max(), 'change of the reaction', np.abs(solver.reaction(clamp) - before).max())
+    np.testing.assert_array_equal(solver.velocity(), velocity)
+    np.testing.assert_allclose(solver.reaction(clamp), before, rtol=0.0, atol=1.0e-11)

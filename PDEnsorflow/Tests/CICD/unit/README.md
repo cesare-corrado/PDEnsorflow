@@ -227,8 +227,9 @@ loads. A second `finalize_for_run` keeps the reaction of the step (it lost the i
 residual of 1.3e-2), and after a new active stress, or none, the reaction stays that of the
 step (reaction() failed, then it mixed the rates of the step with the new tension), and so
 after a pressure, a support or a new material after a solve (0.24 at the clamp), after a solve
-and a step that fails or is interrupted (1.0), and a new mesh given a state before its set-up
-has no reactions of the old one (0.005); a state given with `set_U` has no linear prediction (5 Newton
+and a step that fails or is interrupted (1.0), also after a step and `set_U`, and a new mesh,
+or the same mesh again, given a state before its set-up has no reactions of the old one (0.005);
+a solve that fails or is interrupted keeps the velocity and the reactions of before (0.35 to 0); a state given with `set_U` has no linear prediction (5 Newton
 iterations instead of 4); a step given back leaves no interpolation of the tension in the
 assembler (a tip -0.026487 where it is -0.026312).
 Damping of Rayleigh: the mass damping in the Jacobian, the stiffness of the volume against
