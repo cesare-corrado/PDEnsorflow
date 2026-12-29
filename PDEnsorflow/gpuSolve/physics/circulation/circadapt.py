@@ -85,7 +85,7 @@ class CircAdapt(AbstractCirculation):
     through the valves, and the length of the contractile element and the contractility of
     each chamber of zero dimension.
       * tubes: pressure from the volume (eq. 22), wave impedance (eq. 24);
-      * peripheral beds: q = q_ref (r dp / dp_ref)^k (eq. 52);
+      * peripheral beds: q = q_ref (dp / (r dp_ref))^k (eq. 52);
       * valves: inertia and Bernoulli loss (eqs. 57-63), the area of a closing valve shrinks
         with its flow (eq. 59) to its leak area, which a backward flow passes; the valves
         of the heart do not leak, the venous orifices SO and PO are open both ways;
@@ -201,6 +201,8 @@ class CircAdapt(AbstractCirculation):
             beat of its chambers. Joined to a solid (set_circulation) the time is that of
             the solid, given at every step (begin_step) """
         self._time = time * self._units[2]
+        # a finish_step at the pressures of the last flow took its state, of the old time
+        self._last = None
 
     def _tubes(self, V: np.ndarray) -> tuple:
         """ pressure, area and wave impedance of the tubes of volumes V, (B,4) """

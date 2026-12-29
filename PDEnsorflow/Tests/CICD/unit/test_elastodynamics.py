@@ -1134,6 +1134,16 @@ def test_a_failed_first_step_and_a_mesh_file(tmp_path):
         for k in range(10):
             assert retried.advance(1.0, calcium(k + 1.0))
     np.testing.assert_allclose(retried.displacement(), fresh.displacement(), rtol=0.0, atol=1.0e-13)
+    # a solve before the next step: the model started at the calcium of the failed step
+    # acted (113 kPa, a tip of -0.16 where a new solver has 0)
+    with contextlib.redirect_stdout(io.StringIO()):
+        failed = make()
+        failed._find = lambda *args, **kwargs: False
+        assert not failed.advance(20.0, 1.0)
+        del failed._find
+        assert failed.solve(1.0)
+    assert np.abs(failed._Active.Tension().point_data()['active_T']).max() == 0.0
+    np.testing.assert_allclose(failed.displacement(), 0.0, atol=1.0e-13)
 
     mesh = box_mesh((3, 1, 1), (3.0, 1.0, 1.0))
     mesh.saveMesh(str(tmp_path / 'box'))
