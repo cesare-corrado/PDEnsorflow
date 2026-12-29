@@ -155,6 +155,9 @@ class ElasticitySolver(NonlinearPhysics):
         self._unpredicted : np.ndarray    = None
         # (_solved, the reactions of its equations) computed before a setter changed them
         self._kept_reactions : tuple      = None
+        # True from set_mesh to the next set-up: the assembler is that of the old mesh,
+        # also when the new mesh is the same object
+        self._old_set_up : bool           = False
 
     def Material(self) -> AbstractMaterial:
         """ Material() returns the material """
@@ -417,6 +420,7 @@ class ElasticitySolver(NonlinearPhysics):
         # the pressures stay in the cavities; those of w of the last step were in the border
         old          = self._Border
         super().finalize_for_run()
+        self._old_set_up = False
         # the new form has no rates: reaction() lost the inertia and the damping of the
         # last step (a free residual of 1.3e-2)
         self._set_rates(*self._rates)
@@ -512,8 +516,33 @@ class ElasticitySolver(NonlinearPhysics):
     def solve(self, load: float = 1.0) -> bool:
         """ solve(load) brings the solid to the equilibrium under load times the
             loads; returns False, with the last equilibrium found, if it cannot. The
-            function of an imposed displacement receives the load as its time. """
+            function of an imposed displacement receives the load as its time. A solve
+            that fails or is stopped before it moves the solid keeps the velocity and the
+            reactions of before (they went: the velocity of a run became 0) """
         self._require_ready()
+        self._keep_reactions()
+        before = (self._U, self._rates, self._Scheme.state(), self._solved, self._solved_tension,
+                  self._last_step, self._kept_reactions)
+        try:
+            found = self._solve(load)
+        except BaseException:
+            self._give_back(before)
+            raise
+        if not found:
+            self._give_back(before)
+        return(found)
+
+    def _give_back(self, before: tuple):
+        """ the state of before a solve that did not move the solid """
+        U, rates, scheme, solved, solved_tension, last_step, kept = before
+        if self._U is not U:
+            return
+        self._set_rates(*rates)
+        self._Scheme.set_state(scheme)
+        self._solved, self._solved_tension, self._last_step, self._kept_reactions = solved, solved_tension, last_step, kept
+
+    def _solve(self, load: float) -> bool:
+        """ the solve of solve() """
         # a solve that keeps U (no iteration) has the equations of now
         self._kept_reactions = None
         self._set_rates(0.0, 0.0, [])
@@ -605,9 +634,10 @@ class ElasticitySolver(NonlinearPhysics):
             the step, if there is no solution: try a smaller dt.
         """
         self._require_ready()
-        if self._solved is None:
-            # the reactions of a solve, before the step changes the tension: a step that
-            # failed left those of the new tension (a free residual of 0.33)
+        if self._solved is None or self._solved[3] is not self._U:
+            # the reactions of a solve or of a state given with set_U, before the step
+            # changes the tension: a step that failed left those of the new tension (a
+            # free residual of 0.33)
             self._keep_reactions()
         kept = self._step_state()
         try:
@@ -812,6 +842,7 @@ class ElasticitySolver(NonlinearPhysics):
         self._U             = None
         # those of the old mesh (a set_U before the set-up kept them, 0.005 away)
         self._kept_reactions = None
+        self._old_set_up     = True
         self._Scheme        = None
         self._solved        = None
         self._solved_tension = None
@@ -846,21 +877,25 @@ class ElasticitySolver(NonlinearPhysics):
         """ keeps the reactions of the equations of the last step, or of the last solve
             (keyed on U), before a set-up or a setter changes them; a later step or solve
             drops them (another _solved, another U) """
-        if self._Assembler is None or self._U is None or self._spaces[0].Domain() is not self._Domain:
-            # nothing solved yet, or a new mesh with the assembler of the old one (a state
-            # given before its set-up took the reactions of the old mesh, 0.005 away)
+        if self._Assembler is None or self._U is None or self._old_set_up or self._spaces[0].Domain() is not self._Domain:
+            # nothing solved yet, or a new mesh (also the same object) with the assembler
+            # of the old one (a state given before its set-up took the reactions of the old
+            # mesh, 0.005 away)
             return
         if self._solved is not None and self._solved[3] is self._U:
             self._kept_reactions = (self._solved, self._solved_residual())
-        elif self._solved is None:
+        else:
+            # after a solve, or a state given with set_U after a step (nothing was kept:
+            # a failed step and a new material moved the reaction by 1.0 and 0.41)
             self._kept_reactions = (self._U, self._solved_residual())
 
     def _solved_residual(self) -> tf.Tensor:
         """ the residual without the imposed values of the equations last solved: zero on
             the free unknowns, the reactions on the fixed ones """
-        if self._solved is None and self._kept_reactions is not None and self._kept_reactions[0] is self._U:
+        solved = self._solved is not None and self._solved[3] is self._U
+        if not solved and self._kept_reactions is not None and self._kept_reactions[0] is self._U:
             return(self._kept_reactions[1])
-        if self._solved is None or self._solved[3] is not self._U:
+        if not solved:
             return(self._Assembler.reactions(self._U))
         if self._kept_reactions is not None and self._kept_reactions[0] is self._solved:
             return(self._kept_reactions[1])
