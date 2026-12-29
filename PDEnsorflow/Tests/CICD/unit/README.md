@@ -114,7 +114,8 @@ refused (a mask became the unknowns 0 and 1), also in `MassSchur` and `PCDSchur`
 a negative one. An update of the element data that fails on the device is repaired by the next
 one (a residual 25% away), and a set of fixed unknowns that fails leaves the old one whole; a
 float32 assembler takes float64 values, Newton a float32 start, and a float32 MassSchur a
-float64 residual, and the derivative of the
+float64 residual; a boundary form or an update of the element data that fails leaves no group
+half done, and a problem without `dtype()` takes a float32 start in its own precision, and the derivative of the
 global terms keeps the free entries (the same values, without two diagonal products).
 
 `set_reference_residual` makes the next solve stop at `toll_rel` times the given norm, once.
