@@ -357,7 +357,11 @@ class NonlinearAssembler:
             assembler: their residual is 0 and their row and column those of the
             identity, so that a Newton correction leaves them unchanged and a
             symmetric matrix stays symmetric. """
-        fixed           = np.unique(np.asarray(dofs, dtype=np.int64))
+        dofs            = np.asarray(dofs)
+        if dofs.size > 0 and not np.issubdtype(dofs.dtype, np.integer):
+            # a mask became the unknowns 0 and 1, and 2.7 became 2, with no word
+            raise ValueError('NonlinearAssembler: fixed unknowns of type {}; give their indices'.format(dofs.dtype))
+        fixed           = np.unique(dofs.astype(np.int64))
         if fixed.shape[0] > 0 and (fixed[0] < 0 or fixed[-1] >= self.size()):
             # a negative one fixed the last unknowns with no word, and one too large left
             # the new set with the mask and the Jacobian of the old one
@@ -515,9 +519,13 @@ class NonlinearAssembler:
         return([{name: tf.constant(value, dtype=self._dtype) for name, value in group['form'].parameters().items()}
                 for group in self._groups])
 
-    def _batches(self):
-        """ (group number, arrays of the batch, slice of the group) """
+    def _batches(self, groups: list = None):
+        """ (group number, arrays of the batch, slice of the group), of the groups given
+            (all by default): the arrays of the others are not sent to the device (79% of
+            the time of the reactions of a boundary form alone) """
         for g, group in enumerate(self._groups):
+            if groups is not None and g not in groups:
+                continue
             if self._device_arrays:
                 if g not in self._device_batches:
                     self._device_batches[g] = list(self.__cut(group))
@@ -548,9 +556,8 @@ class NonlinearAssembler:
         U    = tf.convert_to_tensor(U)
         sums = [tf.zeros((space.nnodes(), space.ncomp()), dtype=self._dtype) for space in self._spaces]
         prm  = self._parameters()
-        for g, part, _ in self._batches():
-            if forms is not None and not any(self._groups[g]['form'] is form for form in forms):
-                continue
+        groups = None if forms is None else [g for g, group in enumerate(self._groups) if any(group['form'] is form for form in forms)]
+        for g, part, _ in self._batches(groups):
             sums = self._residual_batch(g, part, U, self._old, prm[g], sums)
         R    = tf.concat([tf.reshape(s, (-1, 1)) for s in sums], axis=0)
         if forms is not None:
@@ -565,9 +572,7 @@ class NonlinearAssembler:
             shape (e,q), with fields as in AbstractForm """
         U     = tf.cast(tf.convert_to_tensor(U), self._dtype)
         total = 0.0
-        for g, part, _ in self._batches():
-            if g > 0:
-                break
+        for g, part, _ in self._batches([0]):
             group  = self._groups[g]
             grads  = [tf.einsum('qad,edJ->eqaJ', dN, part['contra']) for _, dN in group['shapes']]
             total += float(tf.reduce_sum(part['wdx'] * function(self._evaluate(U, group, part['nodes'], grads))))
@@ -582,9 +587,7 @@ class NonlinearAssembler:
             object is traced again """
         U   = tf.cast(tf.convert_to_tensor(U), self._dtype)
         out = []
-        for g, part, _ in self._batches():
-            if g > 0:
-                break
+        for g, part, _ in self._batches([0]):
             if traced:
                 out.append(self.__traced(function)(part, U).numpy())
                 continue
@@ -663,9 +666,7 @@ class NonlinearAssembler:
         sums  = {b: tf.Variable(tf.zeros((p['npairs'], self._spaces[b[0]].ncomp() * self._spaces[b[1]].ncomp()), dtype=self._dtype))
                  for b, p in self._pattern.items()}
         prm   = self._parameters()
-        for g, part, piece in self._batches():
-            if g > 0:
-                break
+        for g, part, piece in self._batches([0]):
             local = self._jacobian_batch(g, part, U, [], prm[g])[block]
             sums[block].scatter_add(tf.IndexedSlices(local, self._batch_slots(g, block, piece)))
             del local

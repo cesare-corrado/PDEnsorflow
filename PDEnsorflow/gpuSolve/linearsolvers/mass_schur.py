@@ -48,6 +48,11 @@ class MassSchur(AbstractPrecond):
     def set_fixed(self, fixed: np.ndarray):
         """ set_fixed(fixed): the pressure unknowns with an imposed value, whose
             row in the matrix is that of the identity """
+        fixed             = np.asarray(fixed, dtype=np.int64)
+        if fixed.size > 0 and (fixed.min() < 0 or fixed.max() >= self._Space.size()):
+            # a negative one fixed the last unknown with no word
+            raise ValueError('MassSchur: fixed unknowns from {} to {} for {} unknowns'.format(
+                fixed.min(), fixed.max(), self._Space.size()))
         mask              = np.zeros((self._Space.size(), 1))
         mask[fixed]       = 1.0
         self._fixed       = tf.constant(mask, dtype=self._dtype) if len(fixed) > 0 else None

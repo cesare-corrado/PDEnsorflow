@@ -129,6 +129,8 @@ class GMRES:
         """ set_extra_matrix(extra) adds a second sparse matrix to the one of the system, in
             the products and not in the preconditioner: e.g. a derivative that has not the
             pattern of the first. None removes it. """
+        # a conversion that raises kept the old one
+        self._extra_csr = None
         self._extra_csr = None if extra is None else CSRSparseMatrix(tf.sparse.reorder(extra))._matrix
 
     def set_RHS(self, RHS: tf.constant):
