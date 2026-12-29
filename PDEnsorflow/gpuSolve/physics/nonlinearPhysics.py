@@ -231,10 +231,13 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
         n = x.shape[0]
         if callable(value):
             v       = np.asarray(value(x, time), dtype=np.float64)
-            allowed = [(), (n, ncomp), (1, ncomp)] + ([(n,)] if ncomp == 1 else []) + ([(ncomp,)] if ncomp > 1 else [])
-            if ncomp > 1 and v.shape == (ncomp,) and n == ncomp and np.asarray(value(x[:1], time)).shape != (ncomp,):
-                # one value per node, as many nodes as components: it went to the components
-                allowed = []
+            allowed = [(), (n, ncomp), (1, ncomp)] + ([(n,), (1,)] if ncomp == 1 else []) + ([(ncomp,)] if ncomp > 1 else [])
+            if ncomp > 1 and n == ncomp and v.shape in ((ncomp,), (n, ncomp)):
+                # as many nodes as components: (n,) per node or (ncomp,n) turned went to
+                # the wrong place. On n+1 nodes the three shapes differ
+                probe = np.asarray(value(np.concatenate([x, x[:1]]), time)).shape
+                if probe != {(ncomp,): (ncomp,), (n, ncomp): (n + 1, ncomp)}[v.shape]:
+                    allowed = []
         else:
             v       = np.asarray(value, dtype=np.float64)
             allowed = [(), (ncomp,)]
