@@ -1142,6 +1142,10 @@ class ElasticitySolver(NonlinearPhysics):
         self._time += dt
         return(True)
 
+    def _present_time(self) -> float:
+        """ the time at which a condition is checked at the set-up """
+        return(self._time)
+
     def _imposed_values(self, time: float, factor: float) -> tuple:
         """ the imposed unknowns and their values; during a step of the generalized-alpha
             method those of w, for the load factor of w """

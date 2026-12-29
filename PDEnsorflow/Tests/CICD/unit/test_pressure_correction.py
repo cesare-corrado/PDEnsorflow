@@ -1001,3 +1001,33 @@ def test_derived_classes_components_and_nodes_of_another_mesh(tmp_path, capsys):
     print('GMRES iterations, PCD without and with the pinned point', iterations)
     np.testing.assert_allclose(energy[1], energy[0], rtol=1.0e-8)
     assert iterations[1] < iterations[0]
+
+
+def test_conditions_of_a_wrong_shape_or_on_wrong_nodes(capsys):
+    """A value of a wrong shape failed every step (and nothing removed it); one value per
+    node with as many nodes as components went to the components, with no word. A mask
+    of nodes became the nodes 0 and 1, a node out of range failed every set-up, and
+    repeated components gave the first one the second value."""
+    walls = lambda x: np.minimum(x[:, 1], 1.0 - x[:, 1]) < 1.0e-9
+    for kind in (NavierStokesSolver, PressureCorrectionSolver):
+        solver = kind({'mu': 0.5, 'dt': 0.05})
+        solver.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+        solver.impose(walls)
+        with pytest.raises(ValueError, match='give their indices'):
+            solver.impose(np.ones(10, dtype=bool))
+        with pytest.raises(ValueError, match='once each'):
+            solver.impose(_left, (1.0, 2.0), [0, 0])
+        for wrong in ((_left, (1.0, 0.0, 0.0), None), (np.array([10**6]), 0.0, None),
+                      (_left, lambda x, t: x[:, 1], None)):
+            solver.impose(*wrong)
+            with pytest.raises(ValueError):
+                solver.finalize_for_run()
+            assert 'the condition is dropped' in capsys.readouterr().out
+            assert solver.step()
+        # one value per node for one component: the parabolic inflow
+        solver.impose(_left, lambda x, t: 4.0 * x[:, 1] * (1.0 - x[:, 1]), [0])
+        assert solver.step()
+        U = solver.U().numpy()[:solver.space().size(), 0].reshape(-1, 2)
+        x = solver.space().coordinates()
+        on = np.abs(x[:, 0]) < 1.0e-9
+        np.testing.assert_allclose(U[on, 0], 4.0 * x[on, 1] * (1.0 - x[on, 1]), atol=1.0e-12)

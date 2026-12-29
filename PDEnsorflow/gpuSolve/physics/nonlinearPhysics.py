@@ -105,24 +105,31 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
             select:     function of the facet centres (n,3) -> facets to take, or an
                         array of nodes of the space of field 0
             value:      a number, one number per component, or a function
-                        (x (n,3), t) -> (n,ncomponents); the load factor of a solid
-                        multiplies it
+                        (x (n,3), t) -> (n,ncomponents), or (n,) for one component;
+                        the load factor of a solid multiplies it
             components: the components to impose, all of them by default
         Where two conditions meet, the last one wins.
         """
         if components is not None:
             chosen = np.atleast_1d(np.asarray(components))
-            if not np.issubdtype(chosen.dtype, np.integer) or np.any(chosen < 0):
-                # -1 took the last component of the node before, 2.5 the component 2
-                raise ValueError('{}: components {}; give their indices'.format(type(self).__name__, components))
+            if (not np.issubdtype(chosen.dtype, np.integer) or np.any(chosen < 0)
+                    or np.unique(chosen).shape[0] != chosen.shape[0]):
+                # -1 took the last component of the node before, 2.5 the component 2, and
+                # [0, 0] gave component 0 the second value
+                raise ValueError('{}: components {}; give their indices, once each'.format(type(self).__name__, components))
+        if select is not None and not callable(select):
+            nodes = np.atleast_1d(np.asarray(select))
+            if nodes.size > 0 and (not np.issubdtype(nodes.dtype, np.integer) or np.any(nodes < 0)):
+                # a mask became the nodes 0 and 1
+                raise ValueError('{}: nodes of type {}; give their indices'.format(type(self).__name__, nodes.dtype))
         self._conditions.append((select, value, components))
         self._ready_for_run = False
 
     def finalize_for_run(self):
         """ finalize_for_run() builds the spaces, the assembler and the solvers """
         try:
-            # a derived class with an __init__ of its own that does not read it (a subclass
-            # of NavierStokesSolver: no mesh, with no word)
+            # read when the object was built (LoadsMeshAfterInit); here for a mesh_file_name
+            # given after it
             self._load_given_mesh()
             if self._Domain is None:
                 raise ValueError('{}: no mesh; call loadMesh or set_mesh'.format(type(self).__name__))
@@ -139,11 +146,23 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
                     type(self).__name__, len(wrong), field.ncomp() - 1))
             self._imposed = []
             fixed         = []
-            for select, value, components in self._conditions:
+            for condition in list(self._conditions):
+                select, value, components = condition
                 nodes = field.boundary_nodes(select) if callable(select) else np.unique(np.asarray(select))
                 if nodes.shape[0] == 0:
                     raise ValueError('{}: a boundary condition selects no node'.format(type(self).__name__))
                 components = np.arange(field.ncomp()) if components is None else np.atleast_1d(components)
+                try:
+                    if nodes[-1] >= field.nnodes():
+                        raise ValueError('{}: node {} of {} nodes'.format(type(self).__name__, nodes[-1], field.nnodes()))
+                    # the value once, now: a wrong shape failed every step, and one value
+                    # per node with as many nodes as components went to the components
+                    self._condition_values(value, field.coordinates()[nodes], self._present_time(), components.shape[0])
+                except ValueError:
+                    # dropped, so that the next set-up can run (nothing else removed it)
+                    self._conditions = [kept for kept in self._conditions if kept is not condition]
+                    print('WARNING: {}: the condition is dropped'.format(type(self).__name__))
+                    raise
                 dofs       = field.dofs(nodes, components)
                 self._imposed.append((dofs, field.coordinates()[nodes], value, components.shape[0]))
                 fixed.append(dofs)
@@ -179,12 +198,31 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
         """ hook: the imposed unknowns, with those that the derived class adds """
         return(fixed)
 
+    def _present_time(self) -> float:
+        """ hook: the time of the solver, at which a condition is checked at the set-up """
+        return(0.0)
+
+    def _condition_values(self, value, x: np.ndarray, time: float, ncomp: int) -> np.ndarray:
+        """ the values of a condition at the nodes x, shape (n,ncomp), from a number, one
+            number per component, or a function of (x,t) giving (n,ncomp), (n,) for one
+            component or a number; ValueError for any other shape """
+        n = x.shape[0]
+        if callable(value):
+            v       = np.asarray(value(x, time), dtype=np.float64)
+            allowed = [(), (n, ncomp)] + ([(n,)] if ncomp == 1 else [])
+        else:
+            v       = np.asarray(value, dtype=np.float64)
+            allowed = [(), (ncomp,)]
+        if v.shape not in allowed:
+            raise ValueError('{}: a condition of shape {} for {} nodes and {} components'.format(
+                type(self).__name__, v.shape, n, ncomp))
+        return(np.broadcast_to(v.reshape(n, 1) if v.shape == (n,) else v, (n, ncomp)))
+
     def _imposed_values(self, time: float, factor: float) -> tuple:
         """ the imposed unknowns and their values """
         values = np.full(self._Assembler.size(), np.nan)
         for dofs, x, value, ncomp in self._imposed:
-            v            = value(x, time) if callable(value) else value
-            values[dofs] = factor * np.broadcast_to(np.asarray(v, dtype=np.float64), (x.shape[0], ncomp)).ravel()
+            values[dofs] = factor * self._condition_values(value, x, time, ncomp).ravel()
         dofs = np.flatnonzero(~np.isnan(values))
         return(dofs, values[dofs])
 
