@@ -88,8 +88,10 @@ class ElasticitySolver(NonlinearPhysics):
         # sends each batch when it is integrated, the least device memory
         self._device_arrays : bool   = False
         # with a circulation, start the solves of the columns of the cavities from those
-        # of the last Newton iteration (see BorderedNewton); False (default) from zero
-        self._warm_columns : bool    = False
+        # of the last Newton iteration (see BorderedNewton); True by default (owner
+        # decision, 29 December 2026: the closed loop of a ventricle 80 s instead of 100 s,
+        # the same volume to 1e-6 mL); False from zero
+        self._warm_columns : bool    = True
         # the start of the Newton method in a time step: 'constant' (default) the last
         # solution and cavity pressures; 'linear' their extrapolation from the last two
         # steps, closer to the solution when the motion is smooth. The Newton method
