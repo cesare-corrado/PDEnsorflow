@@ -539,6 +539,17 @@ def test_a_given_state_starts_with_no_history(kind):
     with pytest.raises(ValueError):
         given.set_initial_condition(np.zeros((7, 2)), 0.0)
     np.testing.assert_array_equal(given.U(), 0.3 * np.ones((size, 1)))
+    # as set_U gives it to a ready solver: a second set-up keeps the equations of the
+    # step (the flag left set moved the reaction by 5.6%)
+    assert given.step()
+    reaction = given.reaction(_walls)
+    given.finalize_for_run()
+    np.testing.assert_allclose(given.reaction(_walls), reaction, rtol=0.0, atol=1.0e-11)
+    # with no given state the state of the set-up stays (None: every later call failed)
+    bare   = _driven(kind, mesh)
+    with pytest.raises(ValueError):
+        bare.set_initial_condition(np.zeros((7, 2)), 0.0)
+    assert bare.U() is not None and bare.step()
     fresh  = _driven(kind, mesh)
     fresh.set_U(np.zeros((10, 1)))
     with pytest.raises(ValueError, match='set_U'):
@@ -594,11 +605,22 @@ def test_given_pressures_on_the_same_facets_or_on_walls():
     solver.add_slip_wall(lambda x: x[:, 1] > 1.0 - 1.0e-9, 30.0)
     with pytest.raises(ValueError, match='slip wall'):
         solver.impose_pressure(lambda x: x[:, 0] > 1.8, 0.0, False)
-    # two of different values that meet at a point (0.5 of the speed at a corner); of the
-    # same value they may
-    with pytest.raises(ValueError, match='meet at a point'):
-        solver.impose_pressure(lambda x: x[:, 1] < 1.0e-9, 0.3, False)
+    # of the same value they may meet
     solver.impose_pressure(lambda x: x[:, 1] < 1.0e-9, 1.0, False)
+    # two of different values that meet at an open point (0.5 of the speed at a corner),
+    # refused at the set-up; at a point of a wall only they may (they were refused)
+    corner = PressureCorrectionSolver({'mu': 0.5, 'dt': 0.5})
+    corner.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+    corner.impose_pressure(_left, 1.0, False)
+    corner.impose_pressure(lambda x: x[:, 1] < 1.0e-9, 0.3, False)
+    with pytest.raises(ValueError, match='meet at a point'):
+        corner.finalize_for_run()
+    wall   = PressureCorrectionSolver({'mu': 0.5, 'dt': 0.5})
+    wall.set_mesh(box_mesh((6, 3), (2.0, 1.0)))
+    wall.impose(_walls)
+    wall.impose_pressure(lambda x: x[:, 0] < 0.2, 1.0, False)
+    wall.impose_pressure(lambda x: (x[:, 0] > 0.2) & (x[:, 0] < 0.6) & _walls(x), 0.0, False)
+    wall.finalize_for_run()
     # before a mesh, and on the whole boundary: checked at the set-up (they raised)
     other  = PressureCorrectionSolver({'mu': 0.5, 'dt': 0.5})
     other.impose_pressure(None, 0.0, False)
