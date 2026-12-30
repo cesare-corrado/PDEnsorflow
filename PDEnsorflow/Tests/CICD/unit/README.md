@@ -368,7 +368,9 @@ monolithic solver). The standard form with an open end prints a warning.
 ### `test_nonlinear_physics.py` &mdash; `ElasticitySolver`, `NavierStokesSolver`, `BlockPrecond`
 The same beam with every solver, imposed displacements, load stepping, GMRES
 iterations that do not grow with the mesh, inflow and open boundaries, Euler vortex,
-and a channel where convection dominates with the default preconditioner.
+and a channel where convection dominates with the default preconditioner. The
+`layout` of a condition table (per node or per component) is checked on as many nodes
+as components and through a step.
 
 ### `test_matrices.py` &mdash; `gpuSolve.matrices.assemble_matrices_dict`
 Assembles the mass and stiffness matrices of uniform 1D edge meshes and checks

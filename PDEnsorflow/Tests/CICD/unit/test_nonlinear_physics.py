@@ -380,3 +380,31 @@ def test_one_value_per_node_of_a_table_of_its_own_nodes_is_refused():
     table  = np.array([1.0, 2.0])
     with pytest.raises(ValueError, match='a condition of shape'):
         solver._condition_values(lambda x, t: table[np.arange(x.shape[0])], np.array([[0.0, 1.0], [1.0, 1.0]]), 0.0, 2)
+
+
+def test_the_layout_of_a_fixed_table():
+    """With as many nodes as components, a fixed table (ncomp,n) was read as (n,ncomp):
+    layout says which one it is."""
+    solver = NavierStokesSolver({'mu': 0.5, 'dt': 0.05})
+    solver.set_mesh(box_mesh((3, 3)))
+    table  = np.array([[1.0, 2.0], [3.0, 4.0]])
+    x      = np.array([[0.0, 1.0], [1.0, 1.0]])
+    np.testing.assert_array_equal(solver._condition_values(lambda x, t: table, x, 0.0, 2, 'nodes'), table)
+    np.testing.assert_array_equal(solver._condition_values(lambda x, t: table, x, 0.0, 2, 'components'), table.T)
+    # three nodes: (2,3) per component, (3,2) per node; the other shape is refused
+    x3     = np.array([[0.0, 1.0], [0.5, 1.0], [1.0, 1.0]])
+    rows   = np.arange(6.0).reshape(2, 3)
+    np.testing.assert_array_equal(solver._condition_values(lambda x, t: rows, x3, 0.0, 2, 'components'), rows.T)
+    np.testing.assert_array_equal(solver._condition_values(lambda x, t: rows.T, x3, 0.0, 2, 'nodes'), rows.T)
+    for layout, wrong in (('nodes', rows), ('components', rows.T), ('nodes', np.array([1.0, 2.0]))):
+        with pytest.raises(ValueError, match='a condition of shape'):
+            solver._condition_values(lambda x, t, w=wrong: w, x3, 0.0, 2, layout)
+    with pytest.raises(ValueError, match='layout'):
+        solver.impose(None, 0.0, None, 'rows')
+    # through a step: the inflow of the top lid, given per component
+    solver.impose(None)
+    solver.finalize_for_run()
+    lid    = solver.space().coordinates()[:, 1] > 1.0 - 1.0e-9
+    solver.impose(np.flatnonzero(lid), lambda x, t: np.stack([np.ones(x.shape[0]), np.zeros(x.shape[0])]), None, 'components')
+    assert solver.step()
+    np.testing.assert_allclose(solver.velocity()[lid], np.tile([1.0, 0.0], (int(lid.sum()), 1)), rtol=0.0, atol=1.0e-12)

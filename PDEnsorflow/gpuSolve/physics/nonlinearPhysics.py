@@ -99,8 +99,8 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
         self._Domain        = mesh
         self._ready_for_run = False
 
-    def impose(self, select, value=0.0, components=None):
-        """ impose(select,value,components) imposes field 0 on a part of the boundary
+    def impose(self, select, value=0.0, components=None, layout: str = None):
+        """ impose(select,value,components,layout) imposes field 0 on a part of the boundary
         Input:
             select:     function of the facet centres (n,3) -> facets to take, or an
                         array of nodes of the space of field 0
@@ -108,8 +108,15 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
                         (x (n,3), t) -> (n,ncomponents), or (n,) for one component;
                         the load factor of a solid multiplies it
             components: the components to impose, all of them by default
+            layout:     how to read a table returned by a function: None reads it from
+                        its shape; 'nodes' asks (n,ncomponents), one row per node;
+                        'components' asks (ncomponents,n), one row per component.
+                        With as many nodes as components only these two are sure: a
+                        fixed table is read as one row per node when layout is None
         Where two conditions meet, the last one wins.
         """
+        if layout not in (None, 'nodes', 'components'):
+            raise ValueError("{}: layout '{}', expected None, 'nodes' or 'components'".format(type(self).__name__, layout))
         if components is not None:
             chosen = np.atleast_1d(np.asarray(components))
             if (not np.issubdtype(chosen.dtype, np.integer) or np.any(chosen < 0)
@@ -129,7 +136,7 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
             if not np.issubdtype(nodes.dtype, np.integer) or np.any(nodes < 0):
                 # a mask became the nodes 0 and 1
                 raise ValueError('{}: nodes of type {}; give their indices'.format(type(self).__name__, nodes.dtype))
-        self._conditions.append((select, value, components))
+        self._conditions.append((select, value, components, layout))
         self._ready_for_run = False
 
     def finalize_for_run(self):
@@ -158,7 +165,7 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
             self._imposed = []
             fixed         = []
             for condition in list(self._conditions):
-                select, value, components = condition
+                select, value, components, layout = condition
                 components = np.arange(field.ncomp()) if components is None else np.atleast_1d(components)
                 try:
                     nodes = field.boundary_nodes(select) if callable(select) else np.unique(np.asarray(select))
@@ -169,7 +176,7 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
                         raise ValueError('{}: node {} of {} nodes'.format(type(self).__name__, nodes[-1], field.nnodes()))
                     # the value once, now: a wrong shape failed every step, and one value
                     # per node with as many nodes as components went to the components
-                    self._condition_values(value, field.coordinates()[nodes], self._present_time(), components.shape[0])
+                    self._condition_values(value, field.coordinates()[nodes], self._present_time(), components.shape[0], layout)
                 except Exception:
                     # dropped, so that the next set-up can run (nothing else removed it): a
                     # wrong shape, but also a function of x only (TypeError); an
@@ -178,7 +185,7 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
                     print('WARNING: {}: the condition is dropped'.format(type(self).__name__))
                     raise
                 dofs       = field.dofs(nodes, components)
-                self._imposed.append((dofs, field.coordinates()[nodes], value, components.shape[0]))
+                self._imposed.append((dofs, field.coordinates()[nodes], value, components.shape[0], layout))
                 fixed.append(dofs)
             fixed = np.unique(np.concatenate(fixed)) if len(fixed) > 0 else np.zeros(0, dtype=np.int64)
             fixed = self._complete_conditions(fixed)
@@ -222,15 +229,28 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
         """ hook: the time of the solver, at which a condition is checked at the set-up """
         return(0.0)
 
-    def _condition_values(self, value, x: np.ndarray, time: float, ncomp: int) -> np.ndarray:
+    def _condition_values(self, value, x: np.ndarray, time: float, ncomp: int, layout: str = None) -> np.ndarray:
         """ the values of a condition at the nodes x, shape (n,ncomp), from a number, one
             number per component, or a function of (x,t) giving (n,ncomp), (n,) for one
             component, (ncomp,) or (1,ncomp) for all the nodes, or a number (a table that
-            does not depend on x is read as (n,ncomp)); ValueError for
+            does not depend on x is read as (n,ncomp)); with layout 'nodes' a function must
+            give (n,ncomp), with 'components' (ncomp,n) (or (n,) for one component in both);
+            ValueError for
             any other shape and for a value that is not finite (NaN marks the unknowns with
             no value: the unknown stayed at the start of Newton) """
         n = x.shape[0]
-        if callable(value):
+        if callable(value) and layout is not None:
+            # the user said how the table is laid out: no guess from the shape
+            v       = np.asarray(value(x, time), dtype=np.float64)
+            given   = (n, ncomp) if layout == 'nodes' else (ncomp, n)
+            allowed = [(n, ncomp)]
+            if ncomp == 1 and v.shape == (n,):
+                v = v.reshape(n, 1)
+            elif v.shape == given:
+                v = v if layout == 'nodes' else v.T
+            else:
+                allowed = []
+        elif callable(value):
             v       = np.asarray(value(x, time), dtype=np.float64)
             allowed = [(), (n, ncomp), (1, ncomp)] + ([(n,), (1,)] if ncomp == 1 else []) + ([(ncomp,)] if ncomp > 1 else [])
             if ncomp > 1 and n == ncomp and v.shape in ((ncomp,), (n, ncomp)):
@@ -260,8 +280,8 @@ class NonlinearPhysics(metaclass=LoadsMeshAfterInit):
     def _imposed_values(self, time: float, factor: float) -> tuple:
         """ the imposed unknowns and their values """
         values = np.full(self._Assembler.size(), np.nan)
-        for dofs, x, value, ncomp in self._imposed:
-            values[dofs] = factor * self._condition_values(value, x, time, ncomp).ravel()
+        for dofs, x, value, ncomp, layout in self._imposed:
+            values[dofs] = factor * self._condition_values(value, x, time, ncomp, layout).ravel()
         dofs = np.flatnonzero(~np.isnan(values))
         return(dofs, values[dofs])
 
