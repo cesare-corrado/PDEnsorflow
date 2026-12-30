@@ -189,3 +189,23 @@ def test_the_pericardium():
         np.testing.assert_allclose(model.blood_volume(), blood, rtol=1.0e-12)
         runs.append(model.volumes()[:4].sum())
     assert runs[1] < runs[0]
+
+
+def test_triseg():
+    """TriSeg (Augustin et al., Appendix A.4): at the start the tensions balance at the
+    junction and the strains and pressures are those of the reference's tool (TriSeg on, at
+    t = 0: fibre strain LV -0.031, RV -0.062, septum -0.028; LV 3.68 and RV 0.76 mmHg);
+    the blood is conserved; a ventricle of the solid is refused."""
+    model = CircAdapt({'cavities': [], 'triseg': True})
+    Tx, Ty, Vm, Ls, _ = model._walls(model._y[None, :], model._y[None, 22:24])
+    scale = np.abs(Tx).max()
+    assert abs(Tx.sum()) < 1.0e-8 * scale and abs(Ty.sum()) < 1.0e-8 * scale
+    np.testing.assert_allclose(np.log(Ls[0] / 2.0), [-0.031, -0.062, -0.028], atol=1.5e-3)
+    _, p = model._rhs(0.0, model._y[None, :], np.zeros((1, 0)))
+    np.testing.assert_allclose(p[0, :2] / 133.322368, [3.68, 0.76], atol=0.06)
+    blood = model.blood_volume()
+    model.advance(100.0, 10.0)
+    np.testing.assert_allclose(model.blood_volume(), blood, rtol=1.0e-12)
+    for cavities in (['LV'], ['RV']):
+        with pytest.raises(ValueError, match='TriSeg'):
+            CircAdapt({'cavities': cavities, 'triseg': True})
