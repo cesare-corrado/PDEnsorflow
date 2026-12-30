@@ -125,6 +125,8 @@ class BorderedNewton(Newton):
                     break
                 step = self._bordered_step(U, R, lam, g)
                 if step is None:
+                    # the columns of a refused step were those of a state that is gone
+                    self._columns = None
                     break
                 U, R, lam, g = step
                 self._niters += 1
@@ -132,6 +134,7 @@ class BorderedNewton(Newton):
                 self.summary()
             return(U)
         except BaseException as err:
+            self._columns = None
             if start is not None:
                 self._Border.set_values(start)
             if isinstance(err, Exception):

@@ -232,7 +232,9 @@ class AbstractNonlinearSolver(metaclass=ABCMeta):
         # float32, against a tolerance of 1e-6), which looks like a failure of the
         # preconditioner and rebuilt it for nothing
         toll    = max(toll, 100.0 * float(np.finfo(rhs.dtype.as_numpy_dtype).eps))
-        zero    = float(tf.reduce_max(tf.abs(rhs))) == 0.0
+        # all zero, not a maximum of zero: the maximum of a NaN can depend on the device,
+        # and a NaN right-hand side came back as a solution of zeros
+        zero    = bool(tf.reduce_all(tf.equal(rhs, 0.0)))
         if zero:
             # the solution of J x = 0 is 0: from a guess that is not zero (a column of the
             # bordered solve started from the last one) the relative target 0 was never

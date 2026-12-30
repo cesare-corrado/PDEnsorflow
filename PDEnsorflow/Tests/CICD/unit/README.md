@@ -346,7 +346,7 @@ one value per component on as many nodes as components goes to the components; t
 solvers drop the old nodes after set_Pts;
 Newton gives back the tolerances of the linear solver; a function of a table of its own nodes is
 accepted; one value per node from such a table is refused; the same border given
-again keeps its warm columns; amg_dtype 'float32' gives the solution of float64; with the linear predictor the Newton target
+again keeps its warm columns; amg_dtype 'float32' gives the solution of float64; one build of AMG counts one set-up; a NaN\nright-hand side is not taken as zero; with the linear predictor the Newton target
 of a step under a ramp of the load is that of the step without it (12% away); a pressure refused at the set-up
 (on the facets of another, or of a slip wall) is dropped, and so is a selection that takes no
 facet of a new mesh (they made every set-up fail); a derived class with its own `__init__`

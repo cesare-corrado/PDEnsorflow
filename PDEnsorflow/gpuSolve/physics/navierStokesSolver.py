@@ -481,7 +481,8 @@ class NavierStokesSolver(NonlinearPhysics):
     def solve_steady(self) -> bool:
         """ solve_steady() finds the steady flow from the present state. Newton
             converges only near the solution when the Reynolds number is high: after
-            a failure the problem is solved with a larger viscosity first. Returns False,
+            a failure the problem is solved with a larger viscosity first (not at mu = 0:
+            there one Newton solve is tried, give a small mu to continue from). Returns False,
             and keeps the present state and equations, if it finds no steady flow (as
             step(); the flow of a larger viscosity stayed, 1.09 away) """
         self._require_ready()
