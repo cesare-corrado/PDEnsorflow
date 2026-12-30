@@ -280,7 +280,6 @@ class NavierStokesSolver(NonlinearPhysics):
         # the space of order 1 of the checks of the selections is the pressure space: its
         # facets were found again (0.75 s on 384k tetrahedra)
         pressure     = self._facets_of_mesh()
-        self._facet_space = None
         dim          = pressure.space_dim()
         self._spaces = [FunctionSpace(self._Domain, {'order': 2, 'ncomp': dim}), pressure]
         self._Form   = NavierStokesForm({name: getattr(self, '_' + name) for name in (
@@ -348,6 +347,9 @@ class NavierStokesSolver(NonlinearPhysics):
             # moved by 3.9% after a second set-up (an impose, a slip wall)
             self._set_equations(self._kept_equations)
         self._new_mesh       = False
+        # dropped only now: a set-up that failed keeps it for the next checks, which
+        # otherwise built the space of order 1 again (0.75 s on 384k tetrahedra)
+        self._facet_space    = None
         self._given_state    = False
         self._kept_equations = None
         self._ready_for_run  = True
