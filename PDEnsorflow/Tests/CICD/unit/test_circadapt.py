@@ -165,3 +165,27 @@ def test_the_venous_orifices_are_open_both_ways_whatever_their_area(area):
     500 mm^2 refused a smaller orifice and closed part of a larger one."""
     model = CircAdapt({'cavities': [], 'parameters': {'valve_area': [500.0e-6, 500.0e-6, 750.0e-6, 750.0e-6, area, area]}})
     np.testing.assert_allclose(model._values['valve_leak_area'], [0.0, 0.0, 0.0, 0.0, area, area])
+
+
+def test_the_pericardium():
+    """eqs. A.29-A.31 of Augustin et al.: p_ref (V/V_ref)^k on the chambers of zero
+    dimension, with V the blood and the walls of the four chambers and the septum; off by
+    default (no change), and none on a cavity of the solid."""
+    from gpuSolve.physics.circulation.circadapt import PERICARDIUM_PRESSURE
+    V   = np.array([[120.0e-6, 90.0e-6, 60.0e-6, 50.0e-6]])
+    Lsc = np.full((1, 4), 1.9)
+    C   = np.full((1, 4), 0.3)
+    off = CircAdapt({'cavities': ['LV']})
+    on  = CircAdapt({'cavities': ['LV'], 'parameters': {'pericardium_pressure': PERICARDIUM_PRESSURE}})
+    total = V.sum() + 169.0e-6 + 41.0e-6
+    expected = PERICARDIUM_PRESSURE * (total / 500.0e-6)**10
+    added = on._chambers(V, Lsc, C)[0] - off._chambers(V, Lsc, C)[0]
+    np.testing.assert_allclose(added, [[0.0, expected, expected, expected]], rtol=1.0e-12, atol=0.0)
+    # alone, the blood is still conserved and the chambers fill less
+    runs = []
+    for model in (CircAdapt({'cavities': []}), CircAdapt({'cavities': [], 'parameters': {'pericardium_pressure': 50.0 * PERICARDIUM_PRESSURE}})):
+        blood = model.blood_volume()
+        model.advance(850.0)
+        np.testing.assert_allclose(model.blood_volume(), blood, rtol=1.0e-12)
+        runs.append(model.volumes()[:4].sum())
+    assert runs[1] < runs[0]

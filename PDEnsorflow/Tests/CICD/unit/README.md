@@ -152,6 +152,7 @@ ventricle with the force on the cap. The loads kept for the last displacement gi
 values of a new cavity, also when the caller changes its array in place.
 
 ### `test_circadapt.py` &mdash; `CircAdapt`
+The optional pericardium adds p_ref (V/V_ref)^k to the chambers of zero dimension only (1e-12), keeps the blood, and fills the chambers less.
 The closed circulation alone conserves the blood (1e-12) and starts as the reference's
 tool does (mitral valve closed, aortic valve open at 240-260 ms, blood back into the
 pulmonary veins when the atrium contracts); the integration converges with the substep; a cavity given from outside with the

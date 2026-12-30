@@ -69,7 +69,20 @@ DEFAULTS = {
     'pressure_drop':      [90.007389 * MMHG, 11.250924 * MMHG],
     'resistance_factor':  [1.0, 1.0],
     'periphery_exponent': [1.0, 2.0],
+    # the pericardium (Augustin et al., eqs. A.29-A.31): p = p_ref (V / V_ref)^k added to
+    # the pressure of the chambers of zero dimension, V the blood and the walls of the four
+    # chambers and the septum. The reference's tool gives no values; fitted on its output
+    # (10 beats, 7331 points): k = 10, 0.07957 mmHg (10.609 Pa) at 500 mL, largest error
+    # 0.0006 mmHg (the rounding of its output). 0 here, no pericardium: the default of
+    # the model before it, and a cavity of the solid has its own (add_support)
+    'pericardium_pressure': 0.0,
+    'pericardium_volume':   500.0e-6,
+    'pericardium_exponent': 10.0,
+    # the wall of the septum, in the volume of the pericardium only (no TriSeg)
+    'septum_wall_volume':   41.0e-6,
 }
+# the pressure of the pericardium fitted on the reference's tool, at pericardium_volume
+PERICARDIUM_PRESSURE = 0.07957334 * MMHG
 # the sarcomere (um): reference length, series element at isometric contraction, length of
 # zero active and of zero passive stress, passive length scale
 LS_REF, LS_ISO, LS_ACT0, LS_PAS0, DLS_PAS = 2.0, 0.04, 1.51, 1.8, 0.6
@@ -94,8 +107,11 @@ class CircAdapt(AbstractCirculation):
       * a chamber that is a cavity of the solid has the pressure of the solid and no wave
         impedance; its volume follows the flows, as that of the solid does.
     The pressures at the port of a tube or of a chamber add its impedance times its net
-    inflow (eq. 55). The septum (TriSeg) and the pericardium are not modelled: a solid
-    ventricle and a ventricle of zero dimension do not interact.
+    inflow (eq. 55). The septum (TriSeg) is not modelled: a solid ventricle and a
+    ventricle of zero dimension do not interact. The pericardium (eqs. A.29-A.31 of
+    Augustin et al.) is off by default: give pericardium_pressure (Pa at
+    pericardium_volume; PERICARDIUM_PRESSURE is the value of the reference's tool). It
+    acts on the chambers of zero dimension; its volume has the cavities of the solid too.
     The pressures of the solid are linear in time during a step. The equations are
     integrated by the classical Runge-Kutta method with steps of at most substep; the
     derivative of the flows with respect to the pressures by differences, in one pass.
@@ -235,6 +251,10 @@ class CircAdapt(AbstractCirculation):
             + 0.01 * ktitin * v['active_stress'] * stretch**ktitin + 0.349 * v['passive_stress'] * stretch**10
         kappa   = wall / (4.0 * Am**2) * (dstress - 2.0 * stress)
         p       = stress * wall * Cm / Am
+        if v['pericardium_pressure'] != 0.0:
+            # eqs. A.29-A.31; a cavity of the solid takes the pressure of the solid instead
+            volume = V.sum(axis=1, keepdims=True) + wall.sum() + v['septum_wall_volume']
+            p      = p + self._alone * v['pericardium_pressure'] * (volume / v['pericardium_volume'])**v['pericardium_exponent']
         length  = 2.0 * mid**(1.0 / 3.0)
         area    = (np.maximum(V, 1.0e-9) + 0.1 * wall) / length
         Z       = np.sqrt(v['blood_density'] * length * np.abs(kappa)) / (5.0 * area)
