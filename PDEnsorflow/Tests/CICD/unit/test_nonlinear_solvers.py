@@ -1416,3 +1416,27 @@ def test_the_same_border_given_again_keeps_its_warm_columns():
     assert solver._columns is not None
     solver.set_border(other)
     assert solver._columns is None
+
+
+def test_one_build_of_amg_counts_one_set_up_and_a_nan_rhs_is_not_zero():
+    """An update of AMG that had to build counted 2 set-ups. A NaN right-hand side could
+    pass the test of a zero one (a maximum of NaN depends on the device)."""
+    import scipy.sparse as sp
+    A    = _anisotropic(8, 1.0, 1.0).tocoo()
+    amg  = AMGPrecond({'dtype': tf.float64})
+    amg.update_preconditioner(A.row, A.col, A.data, A.shape[0])
+    assert amg.setups() == 1
+    amg.update_preconditioner(A.row, A.col, A.data, A.shape[0])
+    assert amg.setups() == 2
+    n      = 50
+    B      = sp.diags([-np.ones(n - 1), 4.0 * np.ones(n), -np.ones(n - 1)], [-1, 0, 1]).tocoo()
+    linear = GMRES({'maxiter': 100, 'restart': 50})
+    newton = Newton(_Pattern(B), linear, {})
+    values = tf.constant(B.data, dtype=tf.float64)
+    newton._values = values
+    linear.set_matrix(tf.sparse.SparseTensor(np.stack([B.row, B.col], axis=1).astype(np.int64), values, B.shape))
+    rhs    = np.zeros((n, 1))
+    rhs[3] = np.nan
+    newton._solve_linear(tf.constant(rhs), 1.0e-6)
+    # a failed solve, not the solution 0 of a zero right-hand side
+    assert not linear.converged()

@@ -395,10 +395,11 @@ class AMGPrecond(AbstractPrecond):
             the matrices of all the levels are recomputed: the coarse spaces
             change little between two Newton iterations, the operators do not.
         """
-        self._count_setup()
         if len(self._sizes) == 0 or self._sizes[0] != msize:
+            # build_preconditioner counts it: counted here too, one set-up gave 2
             self.build_preconditioner(I, J, V, msize)
             return
+        self._count_setup()
         try:
             self._update(I, J, V, msize)
         except BaseException as err:
