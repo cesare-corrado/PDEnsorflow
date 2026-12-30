@@ -264,8 +264,9 @@ def test_a_seeded_state_changes_what_prepacing_produces(cable):
 # ---- the two strategies ------------------------------------------------------
 def test_one_cell_per_region_and_one_per_node_agree(cable):
     """A and B integrate the same ODEs; on a mesh whose cell parameters are
-    uniform they must agree to the bit, or one of the two is not doing what it
-    says."""
+    uniform they must agree to the round-off of float32, or one of the two is not
+    doing what it says. Not to the bit: TensorFlow 2.22 gives 1-ulp differences
+    between one cell and many (19.497095 against 19.497097)."""
     lats = np.linspace(0.0, 5.0, _NPT)
     results : list = []
     for group in (True, False):
@@ -279,10 +280,10 @@ def test_one_cell_per_region_and_one_per_node_agree(cable):
     assert by_node.ncells() == _NPT
     assert not by_region.per_node()
     assert by_node.per_node()
-    assert np.array_equal(np.asarray(grouped['Vm']), np.asarray(nodal['Vm']))
+    np.testing.assert_allclose(np.asarray(grouped['Vm']), np.asarray(nodal['Vm']), rtol=1.0e-6, atol=1.0e-6)
     for name, values in grouped['state_variables'].items():
-        assert np.array_equal(np.asarray(values),
-                              np.asarray(nodal['state_variables'][name]))
+        np.testing.assert_allclose(np.asarray(values), np.asarray(nodal['state_variables'][name]),
+                                   rtol=1.0e-6, atol=1.0e-6)
 
 
 def test_the_default_paces_one_cell_per_region(cable):
