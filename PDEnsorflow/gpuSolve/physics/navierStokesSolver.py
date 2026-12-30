@@ -118,12 +118,12 @@ class NavierStokesSolver(NonlinearPhysics):
         self._facet_space    = None
         self._drop_empty_selections()
 
-    def impose(self, select, value=0.0, components=None):
-        """ impose(select,value,components) imposes the velocity, see
+    def impose(self, select, value=0.0, components=None, layout: str = None):
+        """ impose(select,value,components,layout) imposes the velocity, see
             NonlinearPhysics.impose; select None is the whole boundary """
         if callable(select):
             self._check_selection(select)
-        super().impose((lambda x: np.ones(x.shape[0], dtype=bool)) if select is None else select, value, components)
+        super().impose((lambda x: np.ones(x.shape[0], dtype=bool)) if select is None else select, value, components, layout)
 
     def set_U(self, U: tf.Tensor):
         """ set_U(U) assigns the state, velocity and pressure: the next step starts from
