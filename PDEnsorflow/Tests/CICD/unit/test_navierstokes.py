@@ -364,3 +364,25 @@ def test_the_steps_after_a_steady_flow_set_up_their_preconditioner():
     assert sum(steady.NonlinearSolver().linear_history()) <= sum(fresh.NonlinearSolver().linear_history()) + 2
     with pytest.raises(ValueError, match='jacobi'):
         cavity('jacobi')
+
+
+def test_a_failed_set_up_keeps_the_space_of_order_1(monkeypatch):
+    """After a set-up that failed, the checks of the next one built the space of
+    order 1 again (0.75 s on 384k tetrahedra)."""
+    from gpuSolve.physics import NavierStokesSolver
+    import gpuSolve.physics.navierStokesSolver as module
+    solver = NavierStokesSolver({'mu': 0.01, 'preconditioner': 'direct'})
+    solver.set_mesh(box_mesh((4, 4)))
+    solver.impose(None)
+    first  = solver._facets_of_mesh()
+
+    def broken(*args, **kwargs):
+        raise RuntimeError('no assembler')
+
+    monkeypatch.setattr(module, 'NonlinearAssembler', broken)
+    with pytest.raises(RuntimeError):
+        solver.finalize_for_run()
+    monkeypatch.undo()
+    assert solver._facets_of_mesh() is first
+    solver.finalize_for_run()
+    assert solver.spaces()[1] is first
