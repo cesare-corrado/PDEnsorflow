@@ -78,8 +78,10 @@ DEFAULTS = {
     'pericardium_pressure': 0.0,
     'pericardium_volume':   500.0e-6,
     'pericardium_exponent': 10.0,
-    # the wall of the septum, in the volume of the pericardium only (no TriSeg)
+    # the septum: its wall (in the volume of the pericardium too) and, with TriSeg, its
+    # reference area (the default of the reference's tool)
     'septum_wall_volume':   41.0e-6,
+    'septum_reference_area': 5000.0e-6,
 }
 # the pressure of the pericardium fitted on the reference's tool, at pericardium_volume
 PERICARDIUM_PRESSURE = 0.07957334 * MMHG
@@ -126,6 +128,12 @@ class CircAdapt(AbstractCirculation):
         pressures: of the cavities at the beginning (units of the solid, default 0)
         chamber_impedance: the wave impedance of the chambers of zero dimension at their
             ports (eq. 39, default True); a cavity of the solid has none
+        triseg: the ventricles as three walls, LV free wall, RV free wall and septum, that
+            meet at a junction circle (Lumens et al. 2009; Augustin et al., Appendix A.4;
+            default False: two spheres). Only with both ventricles of zero dimension. The
+            septum has the sarcomere and the activation of the left ventricle. The junction
+            is solved to the balance of the tensions at every evaluation, as the reference's
+            tool does (it agrees to 1.6 mL; with the relaxation of eq. A.26, 5.8 mL)
     With no cavity the model runs alone: see advance.
     """
 
@@ -136,6 +144,7 @@ class CircAdapt(AbstractCirculation):
         self._units : tuple         = (1.0e3, 1.0e-9, 1.0e-3)
         self._pressures : list      = None
         self._chamber_impedance : bool = True
+        self._triseg : bool         = False
         if config is not None:
             for attribute in self.__dict__.keys():
                 if attribute[1:] in config.keys():
@@ -147,6 +156,9 @@ class CircAdapt(AbstractCirculation):
             for name in self._cavities:
                 if name not in CHAMBERS:
                     raise ValueError('CircAdapt: {} is not one of the chambers {}'.format(name, CHAMBERS))
+            if self._triseg and ('LV' in self._cavities or 'RV' in self._cavities):
+                # a ventricle of the solid has its own septum (Augustin et al., Appendix A.4)
+                raise ValueError('CircAdapt: TriSeg needs both ventricles of zero dimension')
             if len(set(self._cavities)) != len(self._cavities):
                 raise ValueError('CircAdapt: a chamber is given twice in {}'.format(self._cavities))
             area = np.asarray(self._parameters.get('valve_area', DEFAULTS['valve_area']), dtype=np.float64)
@@ -187,6 +199,11 @@ class CircAdapt(AbstractCirculation):
         self._y : np.ndarray         = np.concatenate([self._values['chamber_volume'],
                                                        self._values['tube_area'] * self._values['tube_length'],
                                                        np.zeros(6), np.full(4, 1.9), np.zeros(4)])
+        if self._triseg:
+            # the septal midwall volume and the radius of the junction at the balance of the
+            # tensions, and the sarcomere of the septum as those of the ventricles
+            self._y        = np.concatenate([self._y, [0.0, 0.0, 1.9, 0.0]])
+            self._y[22:24] = self._balance(self._y[None, :])[0]
         self._time : float           = 0.0
         self._dt : float             = None
         self._start : np.ndarray     = np.zeros(k) if self._pressures is None else np.asarray(self._pressures, dtype=np.float64) * self._units[0]
@@ -229,6 +246,93 @@ class CircAdapt(AbstractCirculation):
         Z      = np.sqrt(2.0 * v['blood_density'] * p * (v['tube_exponent'] - 3.0) / (3.0 * area * (v['tube_wall_area'] + 2.0 * area)))
         return(p, area, Z)
 
+    def _pericardium(self, V: np.ndarray) -> np.ndarray:
+        """ the pressure of the pericardium (B,1) for the chamber volumes V (B,4), eqs.
+            A.29, A.30 """
+        v      = self._values
+        volume = V.sum(axis=1, keepdims=True) + v['wall_volume'].sum() + v['septum_wall_volume']
+        return(v['pericardium_pressure'] * (volume / v['pericardium_volume'])**v['pericardium_exponent'])
+
+    def _fibre(self, Ef: np.ndarray, Lsc: np.ndarray, C: np.ndarray, active: np.ndarray, passive: np.ndarray) -> tuple:
+        """ stress, its derivative by the strain and sarcomere length of fibres of natural
+            strain Ef (eqs. 29-32 of Augustin et al., Appendix A.2) """
+        Ls      = LS_REF * np.exp(Ef)
+        Lnorm   = np.maximum(1.0e-4, Lsc / LS_ACT0 - 1.0)
+        tension = LS_ACT0 * active * C * Lnorm * (Ls - Lsc) / LS_ISO
+        stretch = Ls / LS_PAS0
+        ktitin  = 2.0 * LS_REF / DLS_PAS
+        stress  = tension + 0.01 * active * (stretch**ktitin - 1.0) + 0.0349 * passive * (stretch**10 - 1.0)
+        dstress = LS_ACT0 * active * C * Lnorm * Ls / LS_ISO \
+            + 0.01 * ktitin * active * stretch**ktitin + 0.349 * passive * stretch**10
+        return(stress, dstress, Ls)
+
+    def _walls(self, y: np.ndarray, junction: np.ndarray) -> tuple:
+        """ TriSeg (Augustin et al., Appendix A.4): for the LV free wall, the RV free wall
+            and the septum (B,3), with the septal midwall volume and the junction radius
+            junction (B,2): axial and radial tensions, midwall volume, sarcomere length,
+            contractile area and sheet stiffness """
+        v      = self._values
+        wall   = np.array([v['wall_volume'][0], v['wall_volume'][1], v['septum_wall_volume']])
+        ref    = np.array([v['reference_area'][0], v['reference_area'][1], v['septum_reference_area']])
+        dead   = np.array([self._dead[0], self._dead[1], 0.0])
+        active = np.array([v['active_stress'][0], v['active_stress'][1], v['active_stress'][0]])
+        passive = np.array([v['passive_stress'][0], v['passive_stress'][1], v['passive_stress'][0]])
+        Vsv, r = junction[:, 0], junction[:, 1]
+        half   = 0.5 * (wall[:2] + wall[2])
+        # the cap volumes: the LV free wall is convex to -x, the RV free wall to +x
+        Vm     = np.stack([Vsv - y[:, 0] - half[0], Vsv + y[:, 1] + half[1], Vsv], axis=1)
+        # x^3 + 3 r^2 x = 6 Vm / pi (Cardano)
+        a      = 3.0 * Vm / np.pi
+        q      = np.cbrt(a + np.sqrt(a * a + r[:, None]**6))
+        x      = q - r[:, None]**2 / q
+        total  = x * x + r[:, None]**2
+        Am     = np.maximum(np.pi * total - dead, 1.0e-6)
+        Lsc    = np.concatenate([y[:, 14:16], y[:, 24:25]], axis=1)
+        C      = np.concatenate([y[:, 18:20], y[:, 25:26]], axis=1)
+        stress, dstress, Ls = self._fibre(0.5 * np.log(Am / ref), Lsc, C, active, passive)
+        T      = stress * wall / (2.0 * Am)
+        Tx     = T * 2.0 * x * r[:, None] / total
+        Ty     = T * (r[:, None]**2 - x * x) / total
+        kappa  = wall / (4.0 * Am**2) * (dstress - 2.0 * stress)
+        return(Tx, Ty, Vm, Ls, kappa)
+
+    def _balance(self, y: np.ndarray, steps: int = 60) -> np.ndarray:
+        """ the junction (B,2) at which the tensions balance, by Newton from a flat septum """
+        v     = self._values
+        lv    = y[:, 0] + 0.5 * (v['wall_volume'][0] + v['septum_wall_volume'])
+        J     = np.stack([np.zeros_like(lv), np.cbrt(3.0 * lv / (2.0 * np.pi))], axis=1)
+        for _ in range(steps):
+            J = J + self._junction_step(y, J)
+        return(J)
+
+    def _settle(self, y: np.ndarray) -> np.ndarray:
+        """ the junction (B,2) at the balance of the tensions, by Newton from the one in
+            the state y """
+        junction = y[:, 22:24]
+        for _ in range(20):
+            step     = self._junction_step(y, junction)
+            junction = junction + step
+            if np.all(np.abs(step) <= 1.0e-10 * (np.abs(junction) + 1.0e-5)):
+                break
+        return(junction)
+
+    def _junction_step(self, y: np.ndarray, junction: np.ndarray) -> np.ndarray:
+        """ the Newton increment (B,2) of the junction toward the balance of the axial and
+            radial tensions (eqs. A.24, A.25), its derivative by differences """
+        def f(J):
+            Tx, Ty = self._walls(y, J)[:2]
+            return(np.stack([Tx.sum(axis=1), Ty.sum(axis=1)], axis=1))
+        f0    = f(junction)
+        # steps of 1e-6 of the septal volume (at least 1e-5 m^3, 10 mL) and of the radius
+        scale = np.stack([np.abs(junction[:, 0]) + 1.0e-5, junction[:, 1]], axis=1) * 1.0e-6
+        cols  = []
+        for k in range(2):
+            moved       = junction.copy()
+            moved[:, k] += scale[:, k]
+            cols.append((f(moved) - f0) / scale[:, k:k + 1])
+        jac   = np.stack(cols, axis=2)
+        return(-np.linalg.solve(jac, f0[..., None])[..., 0])
+
     def _chambers(self, V: np.ndarray, Lsc: np.ndarray, C: np.ndarray) -> tuple:
         """ pressure, flow area, wave impedance and sarcomere length of chambers of volumes
             V, contractile lengths Lsc and contractilities C, (B,4) """
@@ -253,8 +357,7 @@ class CircAdapt(AbstractCirculation):
         p       = stress * wall * Cm / Am
         if v['pericardium_pressure'] != 0.0:
             # eqs. A.29-A.31; a cavity of the solid takes the pressure of the solid instead
-            volume = V.sum(axis=1, keepdims=True) + wall.sum() + v['septum_wall_volume']
-            p      = p + self._alone * v['pericardium_pressure'] * (volume / v['pericardium_volume'])**v['pericardium_exponent']
+            p      = p + self._alone * self._pericardium(V)
         length  = 2.0 * mid**(1.0 / 3.0)
         area    = (np.maximum(V, 1.0e-9) + 0.1 * wall) / length
         Z       = np.sqrt(v['blood_density'] * length * np.abs(kappa)) / (5.0 * area)
@@ -267,6 +370,24 @@ class CircAdapt(AbstractCirculation):
         V, q       = y[:, :8], self._forward(y[:, 8:14])
         Lsc, C     = y[:, 14:18], y[:, 18:22]
         pc, Ac, Zc, Ls = self._chambers(V[:, :4], Lsc, C)
+        if self._triseg:
+            # the junction at the balance of the tensions, from the last one. The relaxation
+            # of eq. A.26 (time constant 5 ms) instead was 5.8 mL away from the reference's
+            # tool in the left ventricle (30 beats, the last one), the balance 1.6 mL
+            junction = self._settle(y)
+            Tx, _, Vm, Lw, kappa = self._walls(y, junction)
+            pc[:, 0], pc[:, 1] = -2.0 * Tx[:, 0] / junction[:, 1], 2.0 * Tx[:, 1] / junction[:, 1]
+            if v['pericardium_pressure'] != 0.0:
+                pc[:, :2] += self._pericardium(V)
+            # eqs. A.27, A.28 and A.19 with the free wall and the septum: the midwall volume
+            # plus a twentieth of the walls (with V + 0.1 W of the spheres, 6.5 mL against
+            # 1.6 mL in the left ventricle with the balance)
+            wall    = v['wall_volume'][:2] + v['septum_wall_volume']
+            middle  = np.maximum(V[:, :2], 1.0e-9) + 0.5 * wall
+            length  = 2.0 * middle**(1.0 / 3.0)
+            Ac[:, :2] = (middle + 0.05 * wall) / length
+            Zc[:, :2] = np.sqrt(v['blood_density'] * length * np.abs(kappa[:, :2])) / (5.0 * Ac[:, :2])
+            Ls        = np.concatenate([Lw[:, :2], Ls[:, 2:]], axis=1)
         pc[:, self._index] = cavity
         Zc         = Zc * self._impedance
         pt, At, Zt = self._tubes(V[:, 4:])
@@ -310,6 +431,14 @@ class CircAdapt(AbstractCirculation):
         # eqs. 27, 28: the sarcomeres of the chambers of zero dimension
         dLsc       = v['shortening_velocity'] * ((Ls - Lsc) / LS_ISO - 1.0) * self._alone
         dC         = self._contraction(t, Lsc, C) * self._alone
+        if self._triseg:
+            # the septum contracts as the left ventricle; the junction is not integrated
+            # (its slots keep the last balance, the start of the next one)
+            dJ   = np.zeros_like(junction)
+            Lsv, Csv = y[:, 24:25], y[:, 25:26]
+            dLsv = v['shortening_velocity'][0] * ((Lw[:, 2:3] - Lsv) / LS_ISO - 1.0)
+            dCsv = self._contraction(t, np.repeat(Lsv, 4, axis=1), np.repeat(Csv, 4, axis=1))[:, :1]
+            return(np.concatenate([net, dq, dLsc, dC, dJ, dLsv, dCsv], axis=1), p)
         return(np.concatenate([net, dq, dLsc, dC], axis=1), p)
 
     @staticmethod
@@ -362,6 +491,8 @@ class CircAdapt(AbstractCirculation):
             Y  = Y + h / 6.0 * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
             # through a valve that does not leak, a flow that would turn back stops
             Y[:, 8:14] = self._forward(Y[:, 8:14])
+            if self._triseg:
+                Y[:, 22:24] = self._settle(Y)
         if not np.all(np.isfinite(Y)):
             raise RuntimeError('CircAdapt: the integration failed; reduce the substep')
         return(Y)
