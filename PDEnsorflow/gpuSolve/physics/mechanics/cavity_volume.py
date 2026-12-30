@@ -177,9 +177,9 @@ class CavityVolume:
         ring, degree = np.unique(open_[:, :2], return_counts=True)
         if np.any(degree > 2):
             # two openings that share a vertex were one, with one cap whose apex is the mean
-            # of both rings: the cones crossed the cavity (a volume 2.2% away, with no word)
-            raise ValueError('CavityVolume: {} vertices are on the border of two openings, or where the ring '
-                             'of one opening passes twice; the rings must not touch'.format(int(np.sum(degree > 2))))
+            # of both rings: the cones crossed the cavity (a volume 2.2% away, with no word).
+            # Their rings are told apart by the facets around the shared vertex
+            return(self._close_touching(facets, open_, order))
         graph  = sp.coo_matrix((np.ones(open_.shape[0]), (open_[:, 0], open_[:, 1])), shape=(n, n))
         _, label = connected_components(graph, directed=False)
         loops, label = np.unique(label[ring], return_inverse=True)
@@ -198,6 +198,76 @@ class CavityVolume:
             middle = n + loops.shape[0] + np.array([where[a] for a in open_[:, 0]])
             cap   += [open_[:, 2], middle, n + loops.shape[0] + np.array([where[b] for b in open_[:, 1]])]
         return(self._mean_nodes(np.stack(cap, axis=1), rows, n, loops.shape[0]))
+
+    def _close_touching(self, facets: np.ndarray, open_: np.ndarray, order: int) -> tuple:
+        """ the caps of two openings whose rings share vertices: each ring is walked along
+            its border edges. At a shared vertex two border edges leave; turning through the
+            facets of the lining around the vertex from the edge that arrives leads to the
+            edge of the other opening (the lining lies between the two openings), so the
+            ring goes on along the other edge. Three openings at one vertex are refused:
+            their order around it is not known from the facets alone """
+        n      = self._nreal
+        tri    = facets[:, :3]
+        local  = np.array([[0, 1], [1, 2], [2, 0]])
+        # the vertex that follows each directed edge in its facet
+        code   = (tri[:, local[:, 0]] * n + tri[:, local[:, 1]]).ravel()
+        third  = tri[:, [2, 0, 1]].ravel()
+        keys, count = np.unique(code, return_counts=True)
+        follow = dict(zip(code.tolist(), third.tolist()))
+        border = {int(a) * n + int(b): i for i, (a, b) in enumerate(open_[:, :2])}
+        leaving = {}
+        for i, a in enumerate(open_[:, 0]):
+            leaving.setdefault(int(a), []).append(i)
+        if max(len(edges) for edges in leaving.values()) > 2:
+            raise ValueError('CavityVolume: three or more openings meet at a vertex')
+        label  = np.full(open_.shape[0], -1, dtype=np.int64)
+        loops  = []
+        for first in range(open_.shape[0]):
+            if label[first] >= 0:
+                continue
+            k, edge = len(loops), first
+            loops.append([])
+            while label[edge] < 0:
+                label[edge] = k
+                loops[k].append(edge)
+                u, v = int(open_[edge, 0]), int(open_[edge, 1])
+                out  = leaving.get(v, [])
+                if len(out) == 1:
+                    edge = out[0]
+                    continue
+                if len(out) == 0:
+                    raise ValueError('CavityVolume: a ring of an opening does not close')
+                # turn through the lining from u -> v to the border edge of the other opening
+                w = follow[u * n + v]
+                for _ in range(facets.shape[0]):
+                    if v * n + w in border:
+                        break
+                    if count[np.searchsorted(keys, w * n + v)] != 1:
+                        # two sheets of the lining meet along v -> w: no single way round
+                        raise ValueError('CavityVolume: openings touch where two sheets of the lining meet')
+                    w = follow[w * n + v]
+                else:
+                    raise ValueError('CavityVolume: a ring of an opening does not close')
+                other = border[v * n + w]
+                edge  = out[1] if out[0] == other else out[0]
+            if edge != loops[k][0]:
+                raise ValueError('CavityVolume: a ring of an opening does not close')
+        rows   = []
+        for edges in loops:
+            vertices = np.unique(open_[edges, :2])
+            rows.append((vertices, np.full(vertices.shape[0], 1.0 / vertices.shape[0])))
+        apex   = n + label
+        cap    = [open_[:, 1], open_[:, 0], apex]
+        if order == 2:
+            # the midpoints of the straight edges of each cone, one for each vertex of its ring
+            middle = {}
+            for k, (vertices, weights) in enumerate(list(rows)):
+                for node in vertices:
+                    middle[(k, int(node))] = n + len(loops) + len(middle)
+                    rows.append((np.append(vertices, node), np.append(0.5 * weights, 0.5)))
+            cap   += [open_[:, 2], np.array([middle[(k, int(a))] for k, a in zip(label, open_[:, 0])]),
+                      np.array([middle[(k, int(b))] for k, b in zip(label, open_[:, 1])])]
+        return(self._mean_nodes(np.stack(cap, axis=1), rows, n, len(loops)))
 
     @staticmethod
     def _mean_nodes(cap: np.ndarray, rows: list, n: int, openings: int) -> tuple:
