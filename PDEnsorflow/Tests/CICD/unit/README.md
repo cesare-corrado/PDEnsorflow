@@ -263,8 +263,10 @@ steps starts from 0 at w (1.17e-2); an interrupted `reset_supports` keeps the st
 mesh starts the clock of `TanhTension` again (9.9 kPa where a new run has 2.1). A first step
 that fails leaves the tension model at rest (it stayed started with the calcium of the failed
 step: a tip 36 times that of a new run, and a solve() had its tension), and the solvers take a `mesh_file_name` (the
-`__init__` of `ElasticitySolver` failed). A lining whose openings touch at a vertex is refused
-(one cap for both: a volume 2.2% away).
+`__init__` of `ElasticitySolver` failed). Two openings of a lining that touch at a vertex
+have one cap each (one cap for both was a volume 2.2% away): exact volume at rest, the
+volume of the closed box when their nodes stay flat, and the derivative against differences,
+for order 1 and 2.
 Damping of Rayleigh: the mass damping in the Jacobian, the stiffness of the volume against
 differences, a free flight slowed as the scalar ODE with the same scheme (a translation is
 not damped by the stiffness term), and the relaxation with the time constant

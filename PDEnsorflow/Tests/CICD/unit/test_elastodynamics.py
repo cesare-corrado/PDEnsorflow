@@ -1154,9 +1154,10 @@ def test_a_failed_first_step_and_a_mesh_file(tmp_path):
         np.testing.assert_array_equal(np.asarray(solver.Domain().Pts()), np.asarray(mesh.Pts()))
 
 
-def test_two_openings_that_touch_are_refused():
+def test_two_openings_that_touch(monkeypatch):
     """Two openings of a lining that share a vertex were one, with one cap whose apex is
-    the mean of both rings: a volume 2.2% away, with no word."""
+    the mean of both rings: a volume 2.2% away, with no word. Then they were refused; now
+    each has its own cap, as when they are apart."""
     from gpuSolve.physics.mechanics import CavityVolume
 
     def lining(holes):
@@ -1171,14 +1172,39 @@ def test_two_openings_that_touch_are_refused():
     apart.setup(space)
     assert apart.openings() == 2
     np.testing.assert_allclose(apart.volume(np.zeros((space.nnodes(), 3))), 1.0, rtol=1.0e-13)
-    touch  = CavityVolume(lining([((0.0, 0.0, 0.0), (0.0, 0.5, 0.5)), ((0.0, 0.5, 0.0), (0.5, 1.0, 0.0))]))
-    with pytest.raises(ValueError, match='two openings'):
-        touch.setup(space)
+    for order in (1, 2):
+        bent   = FunctionSpace(box_mesh((4, 4, 4)), {'order': order, 'ncomp': 3})
+        touch  = CavityVolume(lining([((0.0, 0.0, 0.0), (0.0, 0.5, 0.5)), ((0.0, 0.5, 0.0), (0.5, 1.0, 0.0))]))
+        touch.setup(bent)
+        assert touch.openings() == 2
+        # the whole box (the caps close the two openings, whatever the mesh)
+        whole  = CavityVolume(lambda x: np.ones(x.shape[0], dtype=bool))
+        whole.setup(bent)
+        rng    = np.random.default_rng(order)
+        u      = 0.02 * rng.standard_normal((bent.nnodes(), 3))
+        np.testing.assert_allclose(touch.volume(np.zeros((bent.nnodes(), 3))), 1.0, rtol=1.0e-13)
+        # moved, the caps of the touching openings still close them: the same volume as the
+        # whole box when its two openings are pushed flat back (a displacement zero on them)
+        x      = bent.coordinates()
+        holes  = [((0.0, 0.0, 0.0), (0.0, 0.5, 0.5)), ((0.0, 0.5, 0.0), (0.5, 1.0, 0.0))]
+        on     = ~np.any([np.all((x > np.asarray(low) - 1.0e-9) & (x < np.asarray(high) + 1.0e-9), axis=1)
+                          for low, high in holes], axis=0)
+        np.testing.assert_allclose(touch.volume(u * on[:, None]), whole.volume(u * on[:, None]), rtol=1.0e-12)
+        # the exact derivative, by differences
+        du     = 1.0e-6 * rng.standard_normal((bent.nnodes(), 3))
+        change = (touch.volume(u + du) - touch.volume(u - du)) / 2.0
+        np.testing.assert_allclose(change, np.sum(touch.gradient(u).reshape(-1, 3) * du), rtol=1.0e-7)
     # a set-up that fails leaves no cavity: half set up (the caps of the old mesh) it gave
     # the volume of a surface that they do not close
     other  = FunctionSpace(box_mesh((4, 4, 4), (2.0, 2.0, 2.0)), {'order': 1, 'ncomp': 3})
-    with pytest.raises(ValueError, match='two openings'):
+
+    def broken(*args):
+        raise ValueError('no caps')
+
+    monkeypatch.setattr(CavityVolume, '_close', broken)
+    with pytest.raises(ValueError, match='no caps'):
         apart.setup(other)
+    monkeypatch.undo()
     with pytest.raises(RuntimeError, match='not set up'):
         apart.volume(np.zeros((other.nnodes(), 3)))
     # the other public results too: the force on the caps was zeros of the new mesh
