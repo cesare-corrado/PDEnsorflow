@@ -170,7 +170,7 @@ from.
 `mregion[]` (neo-Hooke, type 2, and Guccione, type 9, with `mech_vol_function` 1 or
 5), the fixed nodes of `mechanic_dbc[]` (`.vtx`), the pressures and the springs of
 `mechanic_nbc[]` and `mechanic_bs[]` (`.surf`), the cavities of `cavities[]` and
-`surfVols[]` joined to CircAdapt (`CVS_mode = 1`, the `cvs_*` keys), and the active
+`surfVols[]` (with their lid files, `lid_vtx_file`) joined to CircAdapt (`CVS_mode = 1`, the `cvs_*` keys), and the active
 tension of the `TanhStress` plugin of `imp_region[].plugins`. The activation of
 that tension comes from a monodomain run of the same parameters on the elements of
 the intracellular `phys_region`, as in the reference simulator; it is written in

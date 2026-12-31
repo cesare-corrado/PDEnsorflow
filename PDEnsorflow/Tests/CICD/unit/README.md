@@ -150,6 +150,7 @@ a cube with three openings keeps its exact volume under affine maps, and the for
 pressure has no resultant and no moment; closed surface and rigid motion; inflation of a
 ventricle with the force on the cap. The loads kept for the last displacement give the
 values of a new cavity, also when the caller changes its array in place.
+Lids given as rims in order (two openings in one hole, either way round, order 1 and 2): two caps, the volume of the whole box with the hole flat, the derivative against differences; lids that do not close the lining, or are short, or out of order, are refused. In `test_mechanics_front_end.py`, `surfVols[].lid_vtx_file` gives the same volume as the openings found by the solver.
 
 ### `test_circadapt.py` &mdash; `CircAdapt`
 TriSeg starts balanced at the junction with the strains and pressures of the reference's tool at t = 0, conserves the blood, and refuses a ventricle of the solid. The optional pericardium adds p_ref (V/V_ref)^k to the chambers of zero dimension only (1e-12), keeps the blood, and fills the chambers less.

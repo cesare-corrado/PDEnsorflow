@@ -367,6 +367,40 @@ def test_a_cavity_and_its_circulation(tmp_path, monkeypatch):
     assert volumes[1] > 1.02 * volumes[0] > 0.0
 
 
+def test_the_lids_of_a_cavity(tmp_path, monkeypatch):
+    """surfVols[].lid_vtx_file gives the rim of each opening in order, as in the reference
+    simulator: the rim of the base found by the solver, given as a lid file (reversed: a
+    .vtx may run either way), gives the same cap and volume."""
+    monkeypatch.chdir(tmp_path)
+    _write_ventricle(str(tmp_path))
+    faces = np.loadtxt(os.path.join(str(tmp_path), 'lv_endo.surf'), skiprows=1, usecols=(1, 2, 3), dtype=np.int64)
+    edges = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+    keys, count = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
+    border = keys[count == 1]
+    nexts  = {}
+    for a, b in border:
+        nexts.setdefault(int(a), []).append(int(b))
+        nexts.setdefault(int(b), []).append(int(a))
+    rim = [int(border[0, 0]), int(border[0, 1])]
+    while True:
+        step = [v for v in nexts[rim[-1]] if v != rim[-2]][0]
+        if step == rim[0]:
+            break
+        rim.append(step)
+    assert len(rim) == border.shape[0]
+    with open(os.path.join(str(tmp_path), 'lv_lid.vtx'), 'w') as f:
+        f.write('{}\nintra\n'.format(len(rim)))
+        np.savetxt(f, rim[::-1], fmt='%d')
+    volumes = []
+    for extra in ('', 'surfVols[0].num_lid_files = 1\nsurfVols[0].lid_vtx_file[0] = lv_lid\n'):
+        runner = _runner(str(tmp_path), VENTRICLE.format(0.0) + extra)
+        runner.build()
+        cavity = runner.solver().cavities()[0]
+        assert cavity.openings() == 1
+        volumes.append(cavity.volume(np.zeros((runner.solver().space().nnodes(), 3))))
+    np.testing.assert_allclose(volumes[1], volumes[0], rtol=1.0e-13)
+
+
 SPRING = """num_mechanic_bs = 1
 mechanic_bs[0].value = 0.002
 """

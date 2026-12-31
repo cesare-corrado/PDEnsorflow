@@ -386,7 +386,8 @@ class MechanicsMapper:
     def cavities(self) -> list:
         """ cavities() returns, for each cavity in the order of the file, a dict: name (LV,
             RV, LA, RA), faces of its lining, closed (True when the lining has no opening),
-            pressure (kPa) at the beginning """
+            pressure (kPa) at the beginning, lids (the rim nodes of each opening in order,
+            from surfVols[].lid_vtx_file, or None) """
         m, out = self._mapper, []
         for i in range(m.count('cavities')):
             key   = 'cavities[{}].'.format(i)
@@ -403,8 +404,13 @@ class MechanicsMapper:
             if not np.array_equal(np.unique(np.sort(lining, axis=1), axis=0), np.unique(np.sort(loaded, axis=1), axis=0)):
                 raise ValueError('{}: the surface of its volume (surfVols[{}]) and that of its pressure '
                                  '(mechanic_nbc[{}]) differ; gpuSolve uses one lining for both'.format(key, vol, wall))
+            # the rims of its openings, in order (surfVols[].lid_vtx_file): None lets the
+            # solver find them from the border of the lining
+            nlids = m.value('surfVols[{}].num_lid_files'.format(vol))
+            lids  = [VtxReader().read(self.__file(m.value('surfVols[{}].lid_vtx_file[{}]'.format(vol, j)), '.vtx'))
+                     for j in range(nlids)] if nlids > 0 else None
             out.append({'name': CAVITY_TYPES[kind], 'faces': lining, 'closed': is_closed(lining),
-                        'pressure': m.value(key + 'p0_cav') * MMHG_TO_KPA})
+                        'pressure': m.value(key + 'p0_cav') * MMHG_TO_KPA, 'lids': lids})
         names = [cavity['name'] for cavity in out]
         if len(set(names)) != len(names):
             raise ValueError('cavities[].cav_type: a chamber is given twice ({})'.format(names))

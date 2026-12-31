@@ -142,7 +142,9 @@ class MechanicsRunner:
             for cavity in cavities:
                 # a lining with openings is closed by caps for its volume; one without (the
                 # valve planes and the caps of the veins are tissue) needs none
-                solver.add_cavity(face_selector(points, cavity['faces']), cavity['pressure'], {'caps': not cavity['closed']})
+                # the lids of the file close the openings as given (two valves in one hole)
+                solver.add_cavity(face_selector(points, cavity['faces']), cavity['pressure'],
+                                  {'caps': not cavity['closed'], 'lids': cavity['lids']})
                 self._cavity_names.append(cavity['name'])
             if circulation is not None:
                 solver.set_circulation(CircAdapt(circulation))
