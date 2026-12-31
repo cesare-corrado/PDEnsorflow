@@ -48,3 +48,29 @@ def test_thirty_beats_against_the_reference_tool():
     assert abs(np.ptp(V[:, 2]) / np.diff(REFERENCE['la_volume'])[0] - 1.0) < 0.04
     assert abs(np.ptp(V[:, 3]) / np.diff(REFERENCE['ra_volume'])[0] - 1.0) < 0.04
     assert abs(history['flow'][last, 5].min() / REFERENCE['po_backflow'] - 1.0) < 0.15
+
+
+# the 30th beat of the reference tool with TriSeg (the septum as a third wall), no
+# pericardium: pressures in mmHg, volumes in mL
+TRISEG = {'lv_pressure': (1.80, 112.28), 'lv_volume': (75.72, 142.40), 'rv_pressure': (-0.39, 27.70),
+          'rv_volume': (40.93, 107.59), 'la_pressure': (-1.24, 12.80), 'ra_pressure': (-1.54, 5.43)}
+
+
+def test_thirty_beats_with_triseg_against_the_reference_tool():
+    """ TriSeg (opt-in): the septum moves with the pressures of the two ventricles. Measured
+        on 30 December 2026: peaks -2.2% (LV), -2.0% (RV), -0.8% (LA), -1.5% (RA); strokes
+        -1.6% (LV) and -0.6% (RV). About 20 minutes """
+    model   = CircAdapt({'cavities': [], 'triseg': True})
+    start   = model.blood_volume()
+    model.advance(29 * 850.0)
+    model.advance(850.0, 1.0)
+    history = model.history()
+    p, V    = history['pressure'] / MMHG, history['volume'] / 1.0e3
+    print('TriSeg LV p', p[:, 0].min(), p[:, 0].max(), 'V', V[:, 0].min(), V[:, 0].max(), 'RV p', p[:, 1].max(),
+          'V', V[:, 1].min(), V[:, 1].max(), 'LA', p[:, 2].max(), 'RA', p[:, 3].max())
+    assert abs(model.blood_volume() - start) < 1.0e-9 * start
+    for column, name in ((0, 'lv'), (1, 'rv'), (2, 'la'), (3, 'ra')):
+        assert abs(p[:, column].max() / TRISEG[name + '_pressure'][1] - 1.0) < 0.03, name
+    for column, name in ((0, 'lv'), (1, 'rv')):
+        stroke = np.ptp(V[:, column])
+        assert abs(stroke / np.diff(TRISEG[name + '_volume'])[0] - 1.0) < 0.03, name
