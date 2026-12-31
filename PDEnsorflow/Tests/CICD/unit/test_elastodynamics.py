@@ -1410,3 +1410,33 @@ def test_amg_in_single_precision_gives_the_same_solution():
         solver.set_material(NeoHooke({'mu': 1.0}))
         solver.impose(lambda x: x[:, 0] < 1.0e-9)
         solver.finalize_for_run()
+
+
+@pytest.mark.parametrize('method,rho', [('bossak', 0.5), ('generalized_alpha', 0.6)])
+def test_second_order_with_a_dt_that_changes(method, rho):
+    """Steps of dt and dt/2 in turn on u'' + 0.3 u' + 4 u = sin t: the kept acceleration
+    belonged to the time of the old dt, and the order fell toward 1 (1.25 to 1.08 for
+    Bossak); moved to the new dt it is 2. A step solved again is not moved twice."""
+    from gpuSolve.physics.mechanics.time_scheme import TimeScheme
+    from scipy.integrate import solve_ivp
+    exact = solve_ivp(lambda t, y: [y[1], np.sin(t) - 0.3 * y[1] - 4.0 * y[0]], (0.0, 3.0), [1.0, 0.0],
+                      rtol=1.0e-12, atol=1.0e-12).y[0, -1]
+
+    def run(n, again=False):
+        scheme = TimeScheme(True, rho, method)
+        scheme.reset(tf.constant([[0.0]], dtype=tf.float64))
+        u, t = tf.constant([[1.0]], dtype=tf.float64), 0.0
+        steps = np.array([1.0 if i % 2 == 0 else 0.5 for i in range(n)])
+        for dt in steps * 3.0 / steps.sum():
+            af = scheme.alpha_f()
+            for _ in range(2 if again else 1):
+                rate, v0, accel, a0 = scheme.start(dt, u)
+            force = (1.0 - af) * np.sin(t + dt) + af * np.sin(t)
+            u = scheme.finish((force - a0 - 0.3 * v0) / (accel + 0.3 * rate + 4.0))
+            t += dt
+        return(abs(float(u[0, 0]) - exact))
+
+    errors = [run(n) for n in (160, 320, 640)]
+    orders = np.log2(np.array(errors[:-1]) / np.array(errors[1:]))
+    assert np.all(orders > 1.9), orders
+    assert run(160, again=True) == errors[0]
