@@ -350,6 +350,26 @@ class MechanicsMapper:
     def __faces(self, key: str) -> np.ndarray:
         return(SurfReader().read(self.__file(self._mapper.value(key), '.surf')))
 
+    def __lids(self, vol: int) -> list:
+        """ the rims of the lids of surfVols[vol], or None without lid files. The count is
+            the larger of num_lid_files and the highest lid_vtx_file slot given, as the
+            reference parser resolves a counter: a file past the counter, or one without
+            it, was dropped with no word; a slot that the count claims and no file fills
+            is an error """
+        m     = self._mapper
+        head  = 'surfVols[{}].lid_vtx_file['.format(vol)
+        slots = [int(key[len(head):].split(']')[0]) for key in m.assigned() if key.startswith(head)]
+        count = max([int(m.value('surfVols[{}].num_lid_files'.format(vol)))] + [j + 1 for j in slots])
+        if count == 0:
+            return(None)
+        lids  = []
+        for j in range(count):
+            key = '{}{}]'.format(head, j)
+            if j not in slots or m.value(key) == '':
+                raise ValueError('{}: no file, and the lids of surfVols[{}] are {}'.format(key, vol, count))
+            lids.append(VtxReader().read(self.__file(m.value(key), '.vtx')))
+        return(lids)
+
     def __cavity_loads(self) -> set:
         """ the mechanic_nbc that are the walls of a cavity """
         return(set(self._mapper.value('cavities[{}].cavP'.format(i)) for i in range(self._mapper.count('cavities'))))
@@ -406,9 +426,9 @@ class MechanicsMapper:
                                  '(mechanic_nbc[{}]) differ; gpuSolve uses one lining for both'.format(key, vol, wall))
             # the rims of its openings, in order (surfVols[].lid_vtx_file): None lets the
             # solver find them from the border of the lining
-            nlids = m.value('surfVols[{}].num_lid_files'.format(vol))
-            lids  = [VtxReader().read(self.__file(m.value('surfVols[{}].lid_vtx_file[{}]'.format(vol, j)), '.vtx'))
-                     for j in range(nlids)] if nlids > 0 else None
+            lids  = self.__lids(vol)
+            if lids is not None and is_closed(lining):
+                raise ValueError('surfVols[{}]: lid files for a lining with no opening'.format(vol))
             out.append({'name': CAVITY_TYPES[kind], 'faces': lining, 'closed': is_closed(lining),
                         'pressure': m.value(key + 'p0_cav') * MMHG_TO_KPA, 'lids': lids})
         names = [cavity['name'] for cavity in out]
