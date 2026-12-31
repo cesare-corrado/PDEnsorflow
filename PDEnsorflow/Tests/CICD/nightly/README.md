@@ -53,7 +53,14 @@ conda run -n <gpu-env> python -m pytest PDEnsorflow/Tests/CICD/unit PDEnsorflow/
   circulation tool of the reference simulator (same parameters, no septum, no
   pericardium, blood conserved): left ventricle and aorta within 2-3%, right ventricle
   and left atrium within 3%, right atrium 5%, atrial strokes 4%, backward flow at the
-  pulmonary venous orifice 15%. Marked `nightly`; needs no GPU (about 100 s).
+  pulmonary venous orifice 15%. With TriSeg (the septum as a third wall, opt-in) the
+  peak pressures of the four chambers within 3% and the strokes of the ventricles within
+  3% of the tool run with TriSeg (measured: 2.2% at most). Marked `nightly`; needs no GPU
+  (about 100 s, and 20 minutes with TriSeg).
+- `test_parfile_mechanics.py` &mdash; the mechanics of a parameter file run as the
+  PDEnsorflow executable runs it (`Tests/FEM/Elasticity/parfile.py`): a block activated
+  by the monodomain and contracted by the TanhStress tension. The free end moves back
+  steadily (-1155 um of 4000 at 60 ms). Marked `nightly` + `gpu` (about 60 s).
 - `test_closed_loop.py` &mdash; a beat of the ventricle of the 2025 benchmark as the left
   ventricle of `CircAdapt` (`Tests/FEM/Elasticity/closedloop.py`): the phases of a beat,
   the volume of the cavity equal to that of the chamber of the model, the blood conserved.
