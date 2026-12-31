@@ -41,6 +41,15 @@ class CavityVolume:
     (cap_residual, with its derivative cap_jacobian: it joins all the nodes of an opening,
     since its apex is their mean, and is not in the pattern of the Jacobian).
 
+    The openings are found from the border of the lining. config 'lids' (opt-in, default
+    None) gives them instead, as the reference simulator does (surfVols[].lid_vtx_file):
+    a list with, for each opening, its rim vertices in order around it (mesh node ids).
+    Each lid is the cone from its rim to the mean of the rim vertices. Use it when two
+    openings share an edge (two valves in one hole, with no tissue between them): each
+    rim then has a chord across the hole, which the two lids run in opposite directions,
+    and the search would find one ring. The lids must close the lining: every edge of
+    the closed surface is run as often one way as the other.
+
     Example: the volume of the left ventricle of EllipsoidVentricle
         cavity = solver.add_cavity(shape.endocardium, 1.0)
         solver.solve()
@@ -52,6 +61,9 @@ class CavityVolume:
         self._caps : bool             = True
         # the cavity pressure, which the load factor multiplies
         self._pressure : float        = 0.0
+        # the rim vertices of each opening, in order (opt-in): None finds the openings
+        # from the border of the lining
+        self._lids : list             = None
         if config is not None:
             for attribute in self.__dict__.keys():
                 if attribute[1:] in config.keys():
@@ -101,7 +113,10 @@ class CavityVolume:
             flip         = np.sum(out * (np.mean(self._coords[facets[:, :nv]], axis=1) - far), axis=1) < 0.0
             facets[flip] = facets[flip][:, self._FLIP[(dim, order)]]
             self._lining = facets
-            self._cap, self._means, self._openings = self._close(facets, dim, order)
+            if self._lids is None:
+                self._cap, self._means, self._openings = self._close(facets, dim, order)
+            else:
+                self._cap, self._means, self._openings = self._close_lids(facets, order, space.coordinates().shape[0] if order == 1 else int(space.vertices().max()) + 1)
             if self._openings > 0 and not self._caps:
                 raise ValueError('CavityVolume: the lining has {} openings and caps is False'.format(self._openings))
             etype        = {2: 'Edges', 3: 'Trias'}[dim]
@@ -268,6 +283,63 @@ class CavityVolume:
             cap   += [open_[:, 2], np.array([middle[(k, int(a))] for k, a in zip(label, open_[:, 0])]),
                       np.array([middle[(k, int(b))] for k, b in zip(label, open_[:, 1])])]
         return(self._mean_nodes(np.stack(cap, axis=1), rows, n, len(loops)))
+
+    def _close_lids(self, facets: np.ndarray, order: int, nvertices: int) -> tuple:
+        """ the caps of the lids given in config: one cone for each rim, from its edges
+            to the mean of its vertices, as the lids of the reference simulator """
+        n      = self._nreal
+        if self._dim != 3:
+            raise ValueError('CavityVolume: lids are for a solid in 3D')
+        local  = np.array([[0, 1, 3], [1, 2, 4], [2, 0, 5]]) if order == 2 else np.array([[0, 1], [1, 2], [2, 0]])
+        edges  = facets[:, local].reshape(-1, local.shape[1])
+        # the directed edges of the lining, with their midpoint at order 2
+        lining = dict(zip((edges[:, 0] * n + edges[:, 1]).tolist(), edges[:, -1].tolist()))
+        rims, rows = [], []
+        for k, lid in enumerate(self._lids):
+            rim = np.asarray(lid, dtype=np.int64).ravel()
+            if rim.shape[0] < 3 or np.unique(rim).shape[0] != rim.shape[0]:
+                raise ValueError('CavityVolume: lid {} needs 3 or more different vertices'.format(k))
+            if rim.min() < 0 or rim.max() >= nvertices:
+                raise ValueError('CavityVolume: lid {} has a node that is not a vertex of the mesh'.format(k))
+            a, b    = rim, np.roll(rim, -1)
+            forward = sum(int(i) * n + int(j) in lining for i, j in zip(a, b))
+            back    = sum(int(j) * n + int(i) in lining for i, j in zip(a, b))
+            if forward + back == 0:
+                raise ValueError('CavityVolume: lid {} has no edge on the lining'.format(k))
+            if forward > 0 and back > 0:
+                raise ValueError('CavityVolume: the rim of lid {} is not in order around the opening'.format(k))
+            # the rim in the direction of the border of the lining (a .vtx gives either)
+            rims.append(rim if forward > 0 else rim[::-1].copy())
+            rows.append((rims[-1], np.full(rim.shape[0], 1.0 / rim.shape[0])))
+        cap, chords = [], {}
+        for k, rim in enumerate(rims):
+            for i, j in zip(rim, np.roll(rim, -1)):
+                facet = [int(j), int(i), n + k]
+                if order == 2:
+                    key = int(i) * n + int(j)
+                    if key in lining:
+                        middle = lining[key]
+                    else:
+                        # a chord across the hole: one midpoint for the two lids that run it
+                        pair = (min(i, j), max(i, j))
+                        if pair not in chords:
+                            chords[pair] = n + len(rows)
+                            rows.append((np.array(pair), np.array([0.5, 0.5])))
+                        middle = chords[pair]
+                    for node in (i, j):
+                        rows.append((np.append(rims[k], node), np.append(rows[k][1] * 0.5, 0.5)))
+                    facet += [middle, n + len(rows) - 2, n + len(rows) - 1]
+                cap.append(facet)
+        cap    = np.array(cap, dtype=np.int64)
+        # closed: each directed edge of the vertices as often as its reverse
+        tri    = np.vstack([facets[:, :3], cap[:, :3]])
+        code   = tri[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+        m      = n + len(rows)
+        keys, count = np.unique(code[:, 0] * m + code[:, 1], return_counts=True)
+        rkeys, rcount = np.unique(code[:, 1] * m + code[:, 0], return_counts=True)
+        if not (np.array_equal(keys, rkeys) and np.array_equal(count, rcount)):
+            raise ValueError('CavityVolume: the lids do not close the lining')
+        return(self._mean_nodes(cap, rows, n, len(rims)))
 
     @staticmethod
     def _mean_nodes(cap: np.ndarray, rows: list, n: int, openings: int) -> tuple:

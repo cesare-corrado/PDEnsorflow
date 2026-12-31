@@ -102,6 +102,8 @@ MECHANICS_REGISTRY = {
     'surfVols[].vecf_y':            ('float', 0.333333, False),
     'surfVols[].vecf_z':            ('float', 0.333333, False),
     'surfVols[].scaling':           ('float', 1.0,     True),
+    'surfVols[].num_lid_files':     ('int',   0,       True),
+    'surfVols[].lid_vtx_file[]':    ('str',   '',      True),
     'numElemVols':                  ('int',   0,       False),
     'elemVols[].name':              ('str',   '',      False),
     'elemVols[].grid':              ('int',   7,       False),

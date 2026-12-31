@@ -1216,6 +1216,55 @@ def test_two_openings_that_touch(monkeypatch):
             result()
 
 
+def test_lids_of_two_openings_in_one_hole():
+    """Two valves in one hole, with no tissue between them: the search finds one ring. With
+    config lids (the rims in order, as the lid_vtx_file of the reference simulator) each
+    has its own cone; the chord between them is run once each way. The rims may be given
+    either way round; lids that do not close the lining are refused."""
+    from gpuSolve.physics.mechanics import CavityVolume
+    low, high = (0.0, 0.0, 0.0), (0.0, 1.0, 0.5)
+
+    def lining(x):
+        return(~np.all((x > np.asarray(low) - 1.0e-9) & (x < np.asarray(high) + 1.0e-9), axis=1))
+
+    def rim(space, y0, y1, z0, z1):
+        """ the vertices on the border of the rectangle [y0,y1] x [z0,z1] of x = 0, in order """
+        corners = [(y0, z0), (y1, z0), (y1, z1), (y0, z1), (y0, z0)]
+        walk    = []
+        for (ya, za), (yb, zb) in zip(corners[:-1], corners[1:]):
+            steps = int(round(max(abs(yb - ya), abs(zb - za)) / 0.25))
+            walk += [(ya + (yb - ya) * t / steps, za + (zb - za) * t / steps) for t in range(steps)]
+        x = space.coordinates()[:np.max(space.vertices()) + 1]
+        return([int(np.argmin(np.sum((x - [0.0, y, z])**2, axis=1))) for y, z in walk])
+    for order in (1, 2):
+        space  = FunctionSpace(box_mesh((4, 4, 4)), {'order': order, 'ncomp': 3})
+        search = CavityVolume(lining)
+        search.setup(space)
+        assert search.openings() == 1
+        left, right = rim(space, 0.0, 0.5, 0.0, 0.5), rim(space, 0.5, 1.0, 0.0, 0.5)
+        cavity = CavityVolume(lining, {'lids': [left, right[::-1]]})
+        cavity.setup(space)
+        assert cavity.openings() == 2
+        whole  = CavityVolume(lambda x: np.ones(x.shape[0], dtype=bool))
+        whole.setup(space)
+        x      = space.coordinates()
+        hole   = np.all((x > np.asarray(low) - 1.0e-9) & (x < np.asarray(high) + 1.0e-9), axis=1)
+        rng    = np.random.default_rng(order)
+        u      = 0.02 * rng.standard_normal((space.nnodes(), 3))
+        np.testing.assert_allclose(cavity.volume(np.zeros((space.nnodes(), 3))), 1.0, rtol=1.0e-13)
+        # the hole pushed flat back: the volume of the whole box
+        np.testing.assert_allclose(cavity.volume(u * ~hole[:, None]), whole.volume(u * ~hole[:, None]), rtol=1.0e-12)
+        # moved, two cones are not one: the volume differs from the one of the search
+        assert abs(cavity.volume(u) - search.volume(u)) > 1.0e-6
+        du     = 1.0e-6 * rng.standard_normal((space.nnodes(), 3))
+        change = (cavity.volume(u + du) - cavity.volume(u - du)) / 2.0
+        np.testing.assert_allclose(change, np.sum(cavity.gradient(u).reshape(-1, 3) * du), rtol=1.0e-7)
+        for lids, message in (([left], 'do not close'), ([left[:2], right], '3 or more'),
+                              ([left[:1] + [left[2], left[1]] + left[3:], right], 'not in order')):
+            with pytest.raises(ValueError, match=message):
+                CavityVolume(lining, {'lids': lids}).setup(space)
+
+
 def test_a_closed_lining_in_two_dimensions():
     """A closed curve in 2D could not be set up (the mean nodes of no opening raised),
     while a closed surface in 3D could."""
