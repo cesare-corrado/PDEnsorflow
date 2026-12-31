@@ -370,7 +370,7 @@ def test_a_cavity_and_its_circulation(tmp_path, monkeypatch):
 def test_the_lids_of_a_cavity(tmp_path, monkeypatch):
     """surfVols[].lid_vtx_file gives the rim of each opening in order, as in the reference
     simulator: the rim of the base found by the solver, given as a lid file (reversed: a
-    .vtx may run either way), gives the same cap and volume."""
+    .vtx may run either way), gives the same cap and volume, with or without num_lid_files."""
     monkeypatch.chdir(tmp_path)
     _write_ventricle(str(tmp_path))
     faces = np.loadtxt(os.path.join(str(tmp_path), 'lv_endo.surf'), skiprows=1, usecols=(1, 2, 3), dtype=np.int64)
@@ -392,13 +392,26 @@ def test_the_lids_of_a_cavity(tmp_path, monkeypatch):
         f.write('{}\nintra\n'.format(len(rim)))
         np.savetxt(f, rim[::-1], fmt='%d')
     volumes = []
-    for extra in ('', 'surfVols[0].num_lid_files = 1\nsurfVols[0].lid_vtx_file[0] = lv_lid\n'):
+    # without the counter the file counts too: it was dropped with no word
+    for extra in ('', 'surfVols[0].num_lid_files = 1\nsurfVols[0].lid_vtx_file[0] = lv_lid\n',
+                  'surfVols[0].lid_vtx_file[0] = lv_lid\n'):
         runner = _runner(str(tmp_path), VENTRICLE.format(0.0) + extra)
         runner.build()
         cavity = runner.solver().cavities()[0]
         assert cavity.openings() == 1
         volumes.append(cavity.volume(np.zeros((runner.solver().space().nnodes(), 3))))
-    np.testing.assert_allclose(volumes[1], volumes[0], rtol=1.0e-13)
+    np.testing.assert_allclose(volumes[1:], [volumes[0]] * 2, rtol=1.0e-13)
+    # read without the counter: half a rim is refused (it was ignored)
+    with open(os.path.join(str(tmp_path), 'lv_half.vtx'), 'w') as f:
+        f.write('{}\nintra\n'.format(len(rim) // 2))
+        np.savetxt(f, rim[:len(rim) // 2], fmt='%d')
+    runner = _runner(str(tmp_path), VENTRICLE.format(0.0) + 'surfVols[0].lid_vtx_file[0] = lv_half\n')
+    with pytest.raises(ValueError, match='do not close'):
+        runner.build()
+    # a count with a slot that no file fills names the slot (it was 'cannot find  (nor .vtx)')
+    runner = _runner(str(tmp_path), VENTRICLE.format(0.0) + 'surfVols[0].num_lid_files = 2\nsurfVols[0].lid_vtx_file[0] = lv_lid\n')
+    with pytest.raises(ValueError, match=r'lid_vtx_file\[1\]: no file'):
+        runner.build()
 
 
 SPRING = """num_mechanic_bs = 1
