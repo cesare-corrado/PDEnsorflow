@@ -9,12 +9,13 @@
     active stress of the benchmark begins at 160 ms, when the ventricles of the
     circulation are activated, and repeats every cycle of 850 ms.
 
-    A neo-Hookean ventricle is no good here: at a given pressure its inflation has a
-    largest pressure, about 1.24 mu h / R, beyond which no equilibrium exists. The volume
-    is what the circulation controls, so the coupled problem is still well posed, but each
-    iteration of BorderedNewton solves with the stiffness at a given pressure, which is
-    singular there (measured: GMRES stalls at 22, 57 and 118 mmHg for mu = 5, 15 and 30 kPa,
-    3.8 to 4.4 mmHg per kPa). The exponential law of the myocardium stiffens first.
+    A neo-Hookean ventricle is no good here. At a given pressure its inflation has a
+    largest pressure, about 1.24 mu h / R, beyond which no equilibrium exists. In
+    December 2026 GMRES stalled at 22, 57 and 118 mmHg for mu = 5, 15 and 30 kPa; on
+    31 December 2026, with mu = 5 kPa and dt = 5 ms, Newton stops at 425 ms instead
+    (about 75 mmHg, during ejection). One GMRES on the solid and the cavities together
+    (not kept) stopped at the same time and took twice as long, so the cause is not the
+    bordering. The exponential law of the myocardium stiffens first.
 
     Usage: python closedloop.py [beats [dt [scheme [output.npz]]]]
         beats (default 1), dt in ms (5), scheme bossak (default) or generalized_alpha
