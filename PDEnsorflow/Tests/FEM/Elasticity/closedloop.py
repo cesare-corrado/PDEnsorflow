@@ -15,7 +15,12 @@
     31 December 2026, with mu = 5 kPa and dt = 5 ms, Newton stops at 425 ms instead
     (about 75 mmHg, during ejection). One GMRES on the solid and the cavities together
     (not kept) stopped at the same time and took twice as long, so the cause is not the
-    bordering. The exponential law of the myocardium stiffens first.
+    bordering. The Jacobian is not singular there (its smallest eigenvalues, and those
+    with the cavity, are as in the steps that converge); the residual that is left sits
+    at the endocardial apex, whose tetrahedra are inverted (det F down to -1.9) and whose
+    pressure is +-114 kPa. A finer mesh (6, 12, 3) stops sooner (385 ms, 63 mmHg): the
+    soft wall folds at the apex, where the fibres meet. The exponential law of the
+    myocardium stiffens first.
 
     Usage: python closedloop.py [beats [dt [scheme [output.npz]]]]
         beats (default 1), dt in ms (5), scheme bossak (default) or generalized_alpha
