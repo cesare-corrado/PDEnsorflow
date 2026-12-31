@@ -38,11 +38,14 @@ class TimeScheme:
     the stress of their energy-momentum method): a spinning and stretching square of
     neo-Hookean material, which should keep its energy, changed it by 5.7e-3 at dt 0.05
     and 9.6e-4 at dt 0.025, to second order.
-    Both are of second order with a constant dt. With a dt that changes, the displacement
-    of Bossak and of the generalized-alpha method with rho_inf < 1 falls toward first
-    order (the acceleration kept is that of a time shifted by (am - af) dt_old; steps of
-    dt and dt/2 in turn: orders 1.6 to 1.25 for Bossak 0.5); the mid-point rule
-    (rho_inf = 1) stays of second order. rho_inf is the factor by which a step multiplies the fastest
+    Both are of second order with a constant dt, and with a dt that changes: the
+    acceleration kept is that of the time t_old + (am - af) dt_old, and the next step
+    needs the one of t_old + (am - af) dt, so it is moved by (am - af) (dt - dt_old) times
+    its slope, (a_old - a_older) / dt_old. Without the move the displacement fell toward
+    first order (steps of dt and dt/2 in turn, u'' + 0.3 u' + 4 u = sin t: orders 1.08
+    for Bossak 0.5 and 1.17 for the generalized-alpha method 0.6, against 2.00 for both
+    with it, and errors 19 and 8 times smaller at 1280 steps). With a constant dt the
+    move is zero. rho_inf is the factor by which a step multiplies the fastest
     vibrations: 1 keeps them, 0 removes them.
     The first step after a rest uses the backward Euler method (af = am = 0), since the
     acceleration at the beginning is not known; the method is still of second order. The
@@ -66,7 +69,11 @@ class TimeScheme:
         self._u : tf.Tensor      = None
         self._v : tf.Tensor      = None
         self._a : tf.Tensor      = None
-        # the step in progress: dt, beta, keep, drift, a, rate, v0, af
+        # the acceleration that the last step kept from the one before (moved), and its dt:
+        # the slope of the move to a new dt. None when unknown
+        self._a_used : tf.Tensor = None
+        self._dt_old : float     = None
+        # the step in progress: dt, beta, keep, drift, a, rate, v0, af, known
         self._step : tuple       = None
 
     def method(self) -> str:
@@ -76,16 +83,18 @@ class TimeScheme:
     def reset(self, velocity: tf.Tensor = None):
         """ reset(velocity) forgets the past: the next step starts with this velocity,
             zero by default """
-        self._v = velocity
-        self._a = None
+        self._v      = velocity
+        self._a      = None
+        self._a_used = None
+        self._dt_old = None
 
     def state(self) -> tuple:
         """ state() returns what set_state needs to go back to the present time """
-        return((self._v, self._a))
+        return((self._v, self._a, self._a_used, self._dt_old))
 
     def set_state(self, state: tuple):
         """ set_state(state) goes back to a time saved with state() """
-        self._v, self._a = state
+        self._v, self._a, self._a_used, self._dt_old = state
 
     def velocity(self) -> tf.Tensor:
         """ velocity() returns the velocity at the end of the last step, None at rest """
@@ -119,13 +128,18 @@ class TimeScheme:
         af, am, gamma, beta  = self._parameters()
         # the terms with the old acceleration vanish when it is not known
         a, keep         = (tf.zeros_like(u), 0.0) if self._a is None or not self._inertia else (self._a, 0.5 / beta - 1.0)
+        known           = self._a is not None and self._inertia
+        if known and self._a_used is not None and self._dt_old is not None and dt != self._dt_old and am != af:
+            # the kept acceleration to the time of this dt (see the class); not stored, so
+            # that a step solved again is not moved twice
+            a = a + ((am - af) * (dt - self._dt_old) / self._dt_old) * (a - self._a_used)
         rate, accel     = gamma / (beta * dt), (1.0 - am) / (beta * dt * dt)
         # a_new = (u_new - u - dt v) / (beta dt^2) - keep a; v_new = rate u_new + v0 and
         # (1 - am) a_new + am a = accel u_new + a0
         drift           = u + dt * v
         v0              = v + dt * (1.0 - gamma - gamma * keep) * a - rate * drift
         a0              = (am - (1.0 - am) * keep) * a - accel * drift
-        self._step      = (dt, beta, keep, drift, a, rate, v0, af)
+        self._step      = (dt, beta, keep, drift, a, rate, v0, af, known)
         if af == 0.0:
             return(rate, v0, accel, a0)
         # u_new = (w - af u) / (1 - af): (1 - af) v_new + af v = rate w + v0_w
@@ -134,7 +148,7 @@ class TimeScheme:
 
     def finish(self, w: tf.Tensor) -> tf.Tensor:
         """ finish(w) ends the step with the w found; returns the displacement u_new """
-        dt, beta, keep, drift, a, rate, v0, af = self._step
+        dt, beta, keep, drift, a, rate, v0, af, known = self._step
         u       = w if af == 0.0 else (w - af * self._u) / (1.0 - af)
         old     = tf.zeros_like(u) if self._v is None else self._v
         self._v = rate * u + v0
@@ -148,4 +162,6 @@ class TimeScheme:
             self._a = (self._v - old) / dt
         else:
             self._a = (u - drift) / (beta * dt * dt) - keep * a
+        # the slope of the next move: from the acceleration this step used, if it knew one
+        self._a_used, self._dt_old = (a if known else None), dt
         return(u)

@@ -267,6 +267,7 @@ step: a tip 36 times that of a new run, and a solve() had its tension), and the 
 have one cap each (one cap for both was a volume 2.2% away): exact volume at rest, the
 volume of the closed box when their nodes stay flat, and the derivative against differences,
 for order 1 and 2.
+Second order of Bossak and of the generalized-alpha method with steps of dt and dt/2 in turn, and a step started twice is not moved twice.
 Damping of Rayleigh: the mass damping in the Jacobian, the stiffness of the volume against
 differences, a free flight slowed as the scalar ODE with the same scheme (a translation is
 not damped by the stiffness term), and the relaxation with the time constant
